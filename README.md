@@ -1,6 +1,6 @@
 # CPathFind
 
-C Pathfind is a native pathfinding worker for a Luanti (Minetest) server.
+CPathfind is a native pathfinding worker for a Luanti (Minetest) server.
 Other mods call `cpathfind.find_path` and get a callback later. The search
 itself runs on worker threads inside a native C++ library (`cpathfind.so`
 on Linux), so a long query does not block the server step the way
