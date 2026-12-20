@@ -61,9 +61,8 @@ sudo apt install g++ make pkg-config libluajit-5.1-dev libboost-context-dev
 `luantiserver` binary on this host. Autobuild compiles against those
 headers.
 
-**3. Put the mod in the server's `mods/` folder.** The directory must be
-named `cpathfind` and contain `mod.conf` and `init.lua`
-(`mods/cpathfind/mod.conf`).
+**3. Put the mod in the server's `mods/` folder.** The directory must contain
+`mod.conf` and `init.lua` (like so: `mods/cpathfind/mod.conf`).
 
 **4. Edit host `minetest.conf`.** Add `cpathfind` to `secure.trusted_mods`
 and point autobuild at the engine source:
@@ -145,7 +144,7 @@ environment variables. Other knobs still require the process environment.
   `-MMD -MP` and `-I$(CPATHFIND_INCLUDEDIR)` to whatever `CPPFLAGS` is
   already set.
 - **`CPATHFIND_BINDIR`** — where the library (`cpathfind.so`) is written.
-  Default (no-arg CLI): `mods/cpathfind/bin`. Autobuild
+  Default (no-arg CLI): `cpathfind/bin`. Autobuild
   (`build.sh "$worldpath"`) sets this to `$worldpath/bin`.
 - **`CPATHFIND_BUILDDIR`** — object files and the `host_probe` binary.
   Default (no-arg CLI): `src/` for the library, `src/deps/` for the probe.
@@ -205,7 +204,7 @@ On first load of the process, if `cpathfind` is in `secure.trusted_mods`, the
 mod runs:
 
 ```bash
-bash mods/cpathfind/build.sh "$worldpath" [ENGINE_ROOT=...] [BOOST_INCLUDE=...] [BOOST_LIBDIR=...]
+bash cpathfind/build.sh "$worldpath" [ENGINE_ROOT=...] [BOOST_INCLUDE=...] [BOOST_LIBDIR=...]
 ```
 
 The worldpath argument switches output to the **world** tree (the game
@@ -249,21 +248,21 @@ it with `ENGINE_ROOT` (and any other overrides from
 [Environment Variables](#environment-variables)):
 
 ```bash
-ENGINE_ROOT=/path/to/your/luanti/source bash mods/cpathfind/build.sh
+ENGINE_ROOT=/path/to/your/luanti/source bash cpathfind/build.sh
 ```
 
-That writes the library at `mods/cpathfind/bin/cpathfind.so`, objects
+That writes the library at `cpathfind/bin/cpathfind.so`, objects
 under `src/`, and `src/deps/vmanip_layout.hpp` plus `src/deps/host_probe`.
 Use this to compile without starting Luanti, or to refresh the layout
 header after an engine checkout.
 
 If you compile without using the `build.sh` script, remember not to skip the
-probe step. `make -C mods/cpathfind/src` alone does not generate
+probe step. `make -C cpathfind/src` alone does not generate
 `vmanip_layout.hpp`. To force the probe against a new engine tree:
 
 ```bash
-ENGINE_ROOT=/path/to/your/luanti/source make -C mods/cpathfind/src/deps clean all
-bash mods/cpathfind/build.sh
+ENGINE_ROOT=/path/to/your/luanti/source make -C cpathfind/src/deps clean all
+bash cpathfind/build.sh
 ```
 
 A development library is **not** what a running server loads. In-game
@@ -305,7 +304,7 @@ It is **not** linked into the main mod library.
    array.
 5. If those engine headers are missing, the Makefile writes a stub with
    `CPATHFIND_HAVE_HOST_LAYOUT 0`. Ingest then falls back to Lua
-   `get_data` (correct, slower).
+   `get_data` (correct, but probably slower).
 
 That is why a self-compiled engine matters: the probe has to see the
 **same C++ layout** the running server was built with.
@@ -314,14 +313,15 @@ That is why a self-compiled engine matters: the probe has to see the
 
 - This is an **unofficial C++ layout ABI**. Luanti does not promise
   VoxelManip offsets to mods. A real engine C export of `m_data` would
-  replace this workaround.
-- **Ship the library and the server as a pair.** A binary built against
+  replace this workaround. (Hint, hint!)
+- **The built library is ABI-compatible only with the server it compiled
+  against.** A binary built against
   engine commit A is not safe on engine commit B, or on a binary built
   with a different compiler, libstdc++, or ABI.
 - Wrong offsets do not fail politely. You can crash the process or
-  ingest garbage map. After an engine rebuild, run the probe again,
-  rebuild the library, and restart Luanti. Then confirm once in-game
-  with `/cpathfind_vmanip` (see
+  ingest garbage map, or worse, produce nasal demons. After an engine rebuild,
+  run the probe again, rebuild the library, and restart Luanti. Then confirm
+  once in-game with `/cpathfind_vmanip` (see
   [Confirming a working build](#confirming-a-working-build)).
 - `offsetof` on these types is a GCC/Clang extension. The probe is not
   a portable C++ standard-layout dump. The `static_assert`s catch a
@@ -340,13 +340,13 @@ That is why a self-compiled engine matters: the probe has to see the
 ## Confirming A Working Build
 
 `/cpathfind_vmanip` is a **one-shot smoke test** of the VoxelManip
-snapshot copy against the running server. It is for **server operators**
-who just compiled this library with this Luanti, not for players, and
-not a periodic health check.
+snapshot copy against the running server. It is a test command for
+**server operators** who have compiled this library against the system's Luanti
+headers.
 
 Run it **once** after the native library first loads, standing in the
 world, with the `server` privilege. Run it again after you rebuild the
-engine or the library (full process restart first).
+engine or the library, to make sure nothing broke.
 
 ### What It Promises
 
@@ -368,9 +368,8 @@ With `host_layout=true`, a successful run means:
   or mapgen VoxelManips. One loaded mapblock is all it copies.
 - That the layout stays valid after an engine rebuild, a different
   compiler, or copying the library from another machine.
-- A polite failure if offsets are wildly wrong. You can still crash
-  the process. Matching data is evidence the peek worked on that
-  block, not a proof of the C++ ABI.
+- A reasonable failure mode if offsets are wildly wrong. You can still crash
+  the process.
 
 `host_layout=false` with an OK line only means the slow Lua `get_data`
 path ran. It does **not** confirm the fast peek. If you expected
@@ -397,8 +396,8 @@ Typical failures:
 - Other copy errors (`VoxelManip has been deleted`, `m_data/m_flags is
   null`, not mapblock-aligned) also raise.
 - Chat `false` messages: volume not 4096, packed content ids differ
-  from `get_data`, min/max mismatch, or `host_layout` disagreeing with
-  the library.
+  from `get_data`, min/max mismatch, or `host_layout` being `false` instead of
+  `true`.
 
 ## Test Tools And Chat Commands
 
@@ -406,7 +405,7 @@ Operator-only helpers live under `tests/`, not `lua/`. They are not
 the public client API ([API.md](API.md)). Using a tool or these chat
 commands requires the `server` privilege.
 
-### Punch Tools
+### Test Tools
 
 Each tool records a start on the first punch and a goal on the
 second. A found path is drawn as particles for 60 seconds. Give the
@@ -423,8 +422,8 @@ items with `/giveme` (`give` privilege):
 There is no tool GUI, so this item is **intended to be
 user-modified** for more advanced testing (algorithm, jump, flying,
 body size, and the rest of the options in [API.md](API.md)). Edit
-`tests/test_tool.lua` and restart the server. Sample PathOpts are commented in
-that file. It ships as `"Bidirectional A*"` with defaults.
+`tests/test_tool.lua` and restart the server. A few sample options are commented
+in that file.
 
 The other three call the matching `begin_*` package with native
 defaults:
