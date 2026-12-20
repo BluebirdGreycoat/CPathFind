@@ -28,3 +28,5 @@ Makefile~
 *.ods
 *.ods#
 
+# Compiler output
+*.so
