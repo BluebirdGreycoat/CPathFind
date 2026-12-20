@@ -6,7 +6,7 @@ itself runs on worker threads inside a native C++ library (`cpathfind.so`
 on Linux), so a long query does not block the server step the way
 `core.find_path` does.
 
-It can run Dijkstra, `A*`, or `Bidirectional A*` over a cached copy of the
+It can run `Dijkstra`, `A*`, or `Bidirectional A*` over a cached copy of the
 map. Jump, drop, climb, flying, diagonals, and body size are options on
 the request. Client details live in [API.md](API.md).
 
