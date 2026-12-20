@@ -34,8 +34,8 @@ reasons, you also need Linux.
 ## Who This Mod Is Not For
 
 - Players. Nothing here is a player-facing item or node.
-- A ContentDB / “drop a folder in `mods/`” install. There is no portable
-  prebuilt library that works on every Luanti.
+- A ContentDB install. There is no portable prebuilt library that works on every
+  Luanti.
 - Distro or downloaded Luanti binaries **without** matching engine
   headers. If you cannot point the build at the source of *this* server
   binary, do not expect host-layout ingest to be safe.
