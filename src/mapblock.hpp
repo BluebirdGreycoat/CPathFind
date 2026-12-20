@@ -1,0 +1,127 @@
+#pragma once
+
+// Read-only 16^3 MapNode snapshot. Does not know its BlockPos or any
+// cache metadata; those live beside it (MapManager, later composition).
+
+#include <array>
+#include <compare>
+#include <cstddef>
+#include <cstdint>
+
+namespace cpp {
+
+constexpr int kMapBlockSize = 16;
+constexpr int kMapBlockSizeBits = 4;
+constexpr int kMapBlockNodes = kMapBlockSize * kMapBlockSize * kMapBlockSize;
+static_assert(kMapBlockSize == (1 << kMapBlockSizeBits));
+
+// Engine MapNode layout: u16 content, u8 param1, u8 param2.
+struct MapNode {
+	std::uint16_t param0 = 0;
+	std::uint8_t param1 = 0;
+	std::uint8_t param2 = 0;
+
+	friend bool operator==(const MapNode&, const MapNode&) = default;
+};
+
+static_assert(sizeof(MapNode) == 4);
+static_assert(offsetof(MapNode, param0) == 0);
+static_assert(offsetof(MapNode, param1) == 2);
+static_assert(offsetof(MapNode, param2) == 3);
+
+// Node coordinates, matching engine v3s16. The engine world edge is
+// MAX_MAP_GENERATION_LIMIT (31007), so a neighbor of a legal node still
+// fits in int16 (32767). Open/closed sets can store this without
+// widening to int32.
+struct WorldPos {
+	std::int16_t x = 0;
+	std::int16_t y = 0;
+	std::int16_t z = 0;
+
+	friend bool operator==(const WorldPos&, const WorldPos&) = default;
+	friend auto operator<=>(const WorldPos&, const WorldPos&) = default;
+};
+
+// Mapblock coordinates (node pos / 16), matching engine v3s16.
+struct BlockPos {
+	std::int16_t x = 0;
+	std::int16_t y = 0;
+	std::int16_t z = 0;
+
+	friend bool operator==(const BlockPos&, const BlockPos&) = default;
+};
+
+// Floor-div by 16. Arithmetic >> matches engine getContainerPos
+// (p.X >> MAP_BLOCKSIZE_BITS). Do not use toward-zero / 16: node -1
+// belongs in block -1.
+inline BlockPos world_to_block(WorldPos p)
+{
+	return BlockPos {
+		static_cast<std::int16_t>(p.x >> kMapBlockSizeBits),
+		static_cast<std::int16_t>(p.y >> kMapBlockSizeBits),
+		static_cast<std::int16_t>(p.z >> kMapBlockSizeBits),
+	};
+}
+
+// Local 0..15 inside the mapblock. Two's complement & 15 matches engine
+// (p.X & (MAP_BLOCKSIZE - 1)).
+inline int world_local(std::int16_t n)
+{
+	return n & (kMapBlockSize - 1);
+}
+
+struct BlockPosHash {
+	std::size_t operator()(BlockPos p) const noexcept
+	{
+		const auto ux = static_cast<std::uint16_t>(p.x);
+		const auto uy = static_cast<std::uint16_t>(p.y);
+		const auto uz = static_cast<std::uint16_t>(p.z);
+		return static_cast<std::size_t>(
+			static_cast<std::uint64_t>(ux)
+			| (static_cast<std::uint64_t>(uy) << 16)
+			| (static_cast<std::uint64_t>(uz) << 32));
+	}
+};
+
+struct WorldPosHash {
+	std::size_t operator()(WorldPos p) const noexcept
+	{
+		const auto ux = static_cast<std::uint16_t>(p.x);
+		const auto uy = static_cast<std::uint16_t>(p.y);
+		const auto uz = static_cast<std::uint16_t>(p.z);
+		return static_cast<std::size_t>(
+			static_cast<std::uint64_t>(ux)
+			| (static_cast<std::uint64_t>(uy) << 16)
+			| (static_cast<std::uint64_t>(uz) << 32));
+	}
+};
+
+// VoxelArea / x-fastest layout: index = lz * 256 + ly * 16 + lx.
+class MapBlock {
+public:
+	explicit MapBlock(std::array<MapNode, kMapBlockNodes> nodes)
+		: nodes_(std::move(nodes))
+	{
+	}
+
+	std::uint16_t cid(int lx, int ly, int lz) const
+	{
+		return node(lx, ly, lz).param0;
+	}
+
+	const MapNode& node(int lx, int ly, int lz) const
+	{
+		return nodes_[static_cast<std::size_t>(
+			(lz * kMapBlockSize + ly) * kMapBlockSize + lx)];
+	}
+
+	const std::array<MapNode, kMapBlockNodes>& data() const
+	{
+		return nodes_;
+	}
+
+private:
+	std::array<MapNode, kMapBlockNodes> nodes_ {};
+};
+
+} // namespace cpp

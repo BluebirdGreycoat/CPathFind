@@ -1,0 +1,337 @@
+# cpathfind.find_path
+
+High-level non-blocking pathfind. Multi-threaded implementation stays inside
+the binary. The client callback sees a result table (or `nil`) plus stats.
+
+This is not `core.find_path`: it does not block the server thread, and it has no
+`"A*_noprefetch"` algorithm.
+
+## Call
+
+```lua
+local job_id, err = cpathfind.find_path(args, on_done, userdata)
+```
+
+`args` is copied; the caller table is not mutated. Unknown keys on `args` are
+ignored.
+
+### Immediate returns
+
+- `job_id` (number): queued. The callback runs later from the poll loop.
+- `nil, err` (string):
+  - `"cpathfind: not loaded"` — native library missing.
+  - `"cpathfind: expected argument table"`
+  - `"cpathfind: expected callback"`
+  - `"cpathfind: expected centerline"` — `centerline` set and not a boolean.
+  - `"cpathfind: unknown algorithm"` — not `"A*"`, `"Dijkstra"`, or `"Bidirectional A*"`.
+  - `"cpathfind: failed to queue"` — worker would not accept the job.
+  - `"cpathfind: not initialized"` — library closed.
+
+Bad field types/ranges on the options table __raise__ (`luaL_error`) instead of
+returning `nil, err`. Do not pass malformed arguments.
+
+There is no cancel API. Dropping the callback is not supported once posted.
+
+### Callback
+
+```lua
+function on_done(result, userdata, stats)
+```
+
+Called __once__, on the final result only.
+
+- `result`: `nil` if no path, otherwise a table:
+  - `path`: 1-based array of `{x, y, z}` node waypoints, __start first, goal last__.
+    Integers (engine `v3s16`) unless `centerline` is on and
+    `path_xz > 1`, in which case x/z may be `n+0.5`.
+  Later keys (edge flags, metadata) land on this table. Empty paths and
+  other internal failures all result in the callback receiving `nil`.
+- `userdata`: the third argument to `find_path`, or `nil`.
+- `stats`: table of running totals for that job (see below). Present on success
+  and on `nil` result.
+
+Same `start` and `goal`: `result.path` is a single waypoint.
+
+## Options (`args`)
+
+Required: `start`, `goal`, `algorithm`. Everything else may be omitted (`nil`).
+
+Positions are tables with numeric `x`, `y`, `z` in __int16__ range
+(`-32768..32767`). Use integer node coordinates; fractions truncate toward zero.
+
+If `start` or `goal` is not itself a standable/climbable origin but lies
+inside the body prism of a nearby one (`path_xz` × `path_height` AABB), it
+is replaced by the nearest such origin. The callback `result.path` is still
+__start first, goal last__ after that snap.
+
+| Field | Default | Notes |
+| --- | --- | --- |
+| `start` | required | `{x, y, z}` |
+| `goal` | required | `{x, y, z}` |
+| `algorithm` | required | `"A*"`, `"Dijkstra"`, or `"Bidirectional A*"` |
+| `max_jump` | `1` | integer `0..32` |
+| `max_drop` | `1` | integer `0..32` |
+| `path_height` | `1` | body cells above the waypoint, integer `1..16` |
+| `path_xz` | `1` | footprint width/depth, integer `1..16` |
+| `centerline` | `false` | shift finished waypoints to the XZ body center. No-op when `path_xz` is 1 |
+| `dangerous_paths` | `false` | allow liquid / hurt as floor or body |
+| `diagonal_paths` | `false` | same-Y 8-dir (ground) or 26-dir (flying) |
+| `closed_diagonals` | `true` | skip closed-corner squeezes; no-op if `diagonal_paths` is off |
+| `closed_verticals` | `true` | skip vertical L-squeezes on jump/drop |
+| `enable_climbing` | `false` | ground only: emit `±Y` climb neighbors |
+| `jump_climb` | `true` | jump from a climbable non-standable pose |
+| `jump_drop` | `true` | drop from a climbable non-standable pose |
+| `flying_paths` | `false` | air lattice instead of ground jump/drop/climb |
+| `heuristic` | auto | `A*` and `Bidirectional A*`; Dijkstra parses and ignores |
+| `step_cost` | `"Fixed"` | `A*`, `Bidirectional A*`, and Dijkstra |
+| `heuristic_weight` | `1` | `A*` and `Bidirectional A*`; Dijkstra parses and ignores |
+| `side_pick` | `"Cardinality"` | `Bidirectional A*` only; `A*` and Dijkstra parse and ignore |
+| `max_expansions` | `50000` | integer `0..2^32-1` |
+| `expansions_per_slice` | `4096` | integer `1..2^32-1`; yield the worker after this many closes |
+| `search_distance` | `0` | integer `0..65535`; `0` = unlimited |
+| `avoid_positions` | none | dense array of `{x, y, z}`; those nodes are do-not-enter |
+
+### Neighborhood
+
+__Ground__ (`flying_paths` false): standable cells (walkable floor under a
+`path_height` × `path_xz` body). Same-Y steps are 4-dir, or 8-dir when
+`diagonal_paths` is on. Jump/drop are 4-dir cardinal XZ per Y offset in
+`[-max_drop, -1] ∪ [1, max_jump]`. Climb is pure `±Y` when `enable_climbing`
+is on. Typical walk: stand at a ladder base, then climb.
+
+__Flying__ (`flying_paths` true): exclusive of that ground lattice. 6-dir unit
+steps, or 26-dir when `diagonal_paths` is on. Jump/drop/climb offsets are not
+mixed in. Destinations use body space only (no floor).
+
+`closed_diagonals` on ground skips a same-Y diagonal whose two adjacent body
+columns both fail standable. On flying 26-dir it skips a multi-axis step that
+clips the unit box.
+
+Ground hDiag4 and flying 26-dir also require the destination and every
+clipped body cell to allow cid `corner_entry` (on for every node except
+doors). Cardinal neighbors (card4, air6, jump/drop, climb) do not consult
+that flag.
+
+### `step_cost`
+
+- omit / `"Fixed"`: every neighbor costs `1`.
+- `"Euclidean"`: 3D length of the `WorldPos` delta (cardinal `1`, face diagonal
+  `√2`, a jump like `(1,3,0)` ~`3.16`).
+- Unknown names error.
+
+### `heuristic` (`A*` and `Bidirectional A*`)
+
+Valid strings are "Manhattan", "Chebyshev", "Distance".
+
+Omitting this lets the algorithm choose a default. The string `"Default"` is not
+accepted. Unknown names raise an error. Inadmissible names for the current
+neighborhood settings reverts to auto.
+
+__Fixed auto:__ flying 6-dir Manhattan; flying 26-dir Chebyshev; ground
+jump/drop. Flying 26-dir bans Manhattan and Distance. Ground bans Distance;
+Manhattan unless 4-dir and `max_jump=max_drop=1`; Chebyshev unless
+`max_jump=max_drop=1`.
+
+__Euclidean auto:__ flying 6-dir Manhattan, otherwise Distance. Chebyshev and
+Distance always allowed. Manhattan only if 6-connected (flying 4/6-dir, or
+ground 4-dir with `max_jump=max_drop=1`).
+
+Dijkstra errors on an unknown `heuristic` string, otherwise ignores the field.
+
+`Bidirectional A*` uses the same resolved heuristic in both directions.
+The backward search estimates start→n in G (`heuristic(start, n)`), which
+matters for Default ground auto when `max_jump ≠ max_drop`.
+
+### `heuristic_weight` (`A*` and `Bidirectional A*`)
+
+omit / `1`: classic `A*` (`f = g + h`). `>1`: weighted `A*` (`f = g + w*h`); fewer
+expansions, not guaranteed shortest. Must be finite and `> 0`. Typical game
+weights `1.5`–`3`. Dijkstra ignores this. Weighted `Bidirectional A*` uses the
+same inflated f on both sides and does not claim `C*`.
+
+### `side_pick` (`Bidirectional A*`)
+
+Which search to expand next. Each pick still expands that side's min-`f`
+node. Omit / `"Cardinality"`: Pohl's smaller OPEN (unexpanded discovered
+nodes, not lazy heap size). Ties go forward.
+
+Valid strings are `"Cardinality"`, `"Alternating"`, `"Min-f"`, `"Min-g"`.
+The string `"Default"` is not accepted. Unknown names raise an error. `A*` and
+Dijkstra error on an unknown `side_pick` string, otherwise ignore the field.
+
+| String | Policy |
+| --- | --- |
+| `"Cardinality"` | smaller unexpanded frontier (Pohl 1971 BHPA) |
+| `"Alternating"` | round-robin; one expansion each side |
+| `"Min-f"` | side whose current top `f` is smaller |
+| `"Min-g"` | side whose current top `g` is smaller |
+
+`"Min-f"` treats both fringes as one best-first queue and can starve a small
+disconnected start while a vast goal plain keeps producing lower `f`.
+`"Cardinality"` and `"Alternating"` do not. `"Min-g"` compares the `g` of each
+side's current min-`f` node (the heap top), not a second min-`g` heap.
+
+### `max_expansions`
+
+Hard cap on fully resolved closes. Hitting the cap finishes as no path (`nil`
+in the callback). Ground searches sit on a 2D sheet so `50000` is usually
+plenty; flying 26-dir fills a 3D volume and can burn it on a modest path length.
+Raise the cap or use `heuristic_weight > 1` for long flying queries.
+
+### `expansions_per_slice`
+
+Max expansions on one worker slice before the job yields the pool thread.
+Defaults to `4096` if not set. Smaller values cause a pathfind job to yield more
+frequently during a search (so other jobs can run); larger values finish
+a long search faster (if the cache is warm) at the expense of temporarily
+hogging a worker thread.
+
+### `search_distance`
+
+Similar to Luanti `searchdistance`: the path must stay inside a cuboid,
+AABB(`start`, `goal`) grown by this padding on all six sides. `1` confines
+search between start and goal. omit / `0`: no cuboid prune.
+
+Unlike `core.find_path`, this argument is optional.
+
+### `avoid_positions`
+
+omit / `nil` / `{}`: no extra blocked nodes. Otherwise a dense 1-based array of
+`{x, y, z}` int16 node coordinates (same as `start` / `goal`). Duplicate
+positions are ignored.
+
+Each listed node is __do-not-enter__: not floor, not body, not climb, even when
+`dangerous_paths` is on. The path will route around them, or fail if they close
+every corridor. Coordinates must be exact. Rasterize entity collision (and any
+other positions you want the path to route around) into the list.
+
+Do not put `start` or `goal` in the set: seed then fails and the callback gets
+`nil`. When pathing _to_ an entity, omit that entity’s cells or use an adjacent
+goal.
+
+## Stats
+
+Third callback argument. Counters are job lifetime totals.
+
+| Field | Meaning |
+| --- | --- |
+| `open` | discovered nodes not yet expanded (`Bidirectional A*` sums both sides; a join node counts twice) |
+| `closed` | same as `expansions` |
+| `heap` | lazy open-set size (`Bidirectional A*` sums both heaps) |
+| `mapblocks` | blocks in this job's map view |
+| `expansions` | fully resolved closes (`Bidirectional A*`: sum of both searches) |
+| `parks` | need-data or time-slice yields |
+| `need` | mapblocks requested on the last park (`0` on finish) |
+| `path_len` | waypoint count (`0` if `result` is `nil`) |
+| `ms` | wall time from post to this result, includes server delays |
+| `work_ms` | time actually running the algorithm |
+| `hits` / `misses` | map-view index found vs missing |
+| `cache_hits` / `cache_misses` | pull from the process map cache vs miss |
+| `last_hits` | last-block shortcut |
+
+If your API call hits `max_expansions` and returns a nil result, that means you
+flooded the zone. It is not the same as failure to read the map.
+
+## Example
+
+```lua
+local job_id, err = cpathfind.find_path({
+	start = startpos,
+	goal = goalpos,
+	algorithm = "A*",
+	max_jump = 1,
+	max_drop = 2,
+	path_height = 2,
+}, function(result, user, stats)
+	if result then
+		-- walk result.path[1] .. result.path[#result.path]
+	else
+		-- no path
+	end
+end, userdata)
+```
+
+# Map cache
+
+Process-lifetime 16³ MapBlock snapshots. Pathfind jobs read this cache
+and yield to other jobs whenever a block it needs is missing. (The cache and
+supporting Lua-side mod code is responsible for fetching blocks from the
+server.) These APIs pre-warm or invalidate the cache.
+
+If the map cache is modified while a pathfind job holds a snapshot of its
+blocks, that job continues to use its existing snapshot until completion.
+
+## `cpathfind.push_blocks`
+
+```lua
+-- Requires vm:read_from_map() first!
+local ok, err = cpathfind.push_blocks(vm)
+```
+
+Copies __every__ aligned 16³ tile in `vm` into the cache. There is no
+BlockPos argument; extra VoxelManip coverage is ingested, not ignored. A
+same BlockPos replaces the previous snapshot.
+
+`vm` is engine `VoxelManip` userdata. `VoxelManip:read_from_map` always
+covers complete mapblocks (one node still yields volume 4096). Unaligned
+extents __raise__. An empty vm is a no-op.
+
+### Returns
+
+- `true`: inserted (or nothing to insert).
+- `nil, "cpathfind: not loaded"` — native library missing.
+
+A malformed `vm` __raises__ a Lua error.
+
+## `cpathfind.evict_blocks`
+
+```lua
+local ok, err = cpathfind.evict_blocks()
+```
+
+Drops cache entries whose last access time is older than __30 minutes__.
+In-flight pathfind jobs keep their block snapshots until they're done with them.
+
+The mod already runs this every 60s (via `minetest.after`).
+
+### Returns
+
+- `true`
+- `nil, "cpathfind: not loaded"` — native library missing.
+
+## `cpathfind.drop_blocks`
+
+```lua
+local ok, err = cpathfind.drop_blocks(positions)
+```
+
+Erases the listed keys immediately. `positions` is a dense 1-based array of
+`{x, y, z}` __mapblock__ coordinates (floor-div by 16; node `-1` is block
+`-1`), int16 range (`-32768..32767`). Fractions truncate toward zero. These
+are not node coordinates; `core.get_position_from_hash` on
+`register_on_mapblocks_changed` hashes is already BlockPos.
+
+Empty array is a no-op. Sparse tables truncate at the first hole.
+
+The mod already drops dirty blocks from the engine's
+`register_on_mapblocks_changed`. It is unlikely you will ever need to use this.
+
+### Returns
+
+- `true`
+- `nil, "cpathfind: not loaded"` — native library missing.
+
+Bad types/ranges __raise__ a Lua error.
+
+## Example
+
+```lua
+local vm = minetest.get_voxel_manip()
+vm:read_from_map(minp, maxp)
+cpathfind.push_blocks(vm)
+
+cpathfind.drop_blocks({
+	{x = 0, y = 0, z = 0},
+})
+```
+

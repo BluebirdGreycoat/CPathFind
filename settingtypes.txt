@@ -1,0 +1,11 @@
+# Host minetest.conf keys. Autobuild path keys use the same names as the
+# environment variables, prefixed with cpathfind. Empty path means omit
+# the argument and keep the process environment / Makefile default.
+
+cpathfind.ENGINE_ROOT (Luanti source tree used by host_probe) string ""
+cpathfind.BOOST_INCLUDE (Boost headers directory) string ""
+cpathfind.BOOST_LIBDIR (directory containing libboost_context) string ""
+
+# Number of native worker threads. Read once when the library starts.
+# Restart the Luanti process after changing this.
+cpathfind.THREAD_COUNT (pathfinding worker thread count) int 2 1

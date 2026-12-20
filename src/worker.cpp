@@ -1,0 +1,127 @@
+#include "worker.hpp"
+
+namespace cpp {
+
+thread_local JobId WorkerManager::current_job_id_ = 0;
+
+WorkerManager& WorkerManager::instance()
+{
+	static WorkerManager manager;
+	return manager;
+}
+
+bool WorkerManager::closed() const
+{
+	return closed_.load(std::memory_order_acquire);
+}
+
+void WorkerManager::start(std::size_t thread_count)
+{
+	bool expected = false;
+	if (!started_.compare_exchange_strong(expected, true)) {
+		return;
+	}
+	if (thread_count == 0) {
+		thread_count = kWorkerThreadCount;
+	}
+	thread_count_ = thread_count;
+	closed_.store(false, std::memory_order_release);
+	threads_.reserve(thread_count_);
+	for (std::size_t i = 0; i < thread_count_; ++i) {
+		threads_.emplace_back([this] { loop(); });
+	}
+}
+
+void WorkerManager::stop()
+{
+	closed_.store(true, std::memory_order_release);
+	jobs_cv_.notify_all();
+	for (std::thread& thread : threads_) {
+		if (thread.joinable()) {
+			thread.join();
+		}
+	}
+	threads_.clear();
+	std::lock_guard<std::mutex> lock(jobs_mu_);
+	parked_.clear();
+	pending_resume_.clear();
+	in_flight_.clear();
+}
+
+void WorkerManager::loop()
+{
+	for (;;) {
+		JobItem job;
+		{
+			std::unique_lock<std::mutex> lock(jobs_mu_);
+			jobs_cv_.wait(lock, [this] {
+				return closed_.load(std::memory_order_acquire)
+					|| !jobs_.empty();
+			});
+			if (closed_.load(std::memory_order_acquire) && jobs_.empty()) {
+				return;
+			}
+			if (jobs_.empty()) {
+				continue;
+			}
+			job = std::move(jobs_.front());
+			jobs_.pop();
+			in_flight_.insert(job.id);
+		}
+		JobReturn jr;
+		if (job.work) {
+			current_job_id_ = job.id;
+			jr = job.work(job.params.get(), job.resume.get(), job.id);
+			current_job_id_ = 0;
+		}
+		job.resume.reset();
+		settle_after_work(std::move(job), jr);
+	}
+}
+
+// Resume-race mailbox.
+//
+// Why: Lua can poll a need-data result and call resume_job before this
+// thread has parked the JobItem. That is allowed (Lua may delay, or it
+// may fulfill in the same globalstep). A resume that only looked in
+// parked_ would miss and fail.
+//
+// What: After work() returns, either drop the job, park it until a later
+// resume_job, or requeue immediately if resume_job already ran.
+//
+// How: in_flight_ holds ids currently in work() on any pool thread, so
+// resume_job stashes into pending_resume_ instead of failing. This helper,
+// under jobs_mu_, consumes that stash or parks, then erases only this
+// job's id. closed_ or !suspend drops the job (in-flight post_result is a
+// no-op once the worker is shut down).
+void WorkerManager::settle_after_work(JobItem job, JobReturn jr)
+{
+	std::lock_guard<std::mutex> lock(jobs_mu_);
+	const bool closed = closed_.load(std::memory_order_acquire);
+	if (closed || !jr.suspend) {
+		pending_resume_.erase(job.id);
+	} else if (auto pending = pending_resume_.find(job.id);
+			pending != pending_resume_.end()) {
+		job.resume = std::move(pending->second);
+		pending_resume_.erase(pending);
+		jobs_.push(std::move(job));
+		jobs_cv_.notify_one();
+	} else {
+		parked_.emplace(job.id, std::move(job));
+	}
+	in_flight_.erase(job.id);
+}
+
+std::vector<JobResult> WorkerManager::drain_results()
+{
+	std::vector<JobResult> out;
+	std::lock_guard<std::mutex> lock(results_mu_);
+	out.reserve(results_.size());
+	while (!results_.empty()) {
+		out.push_back(std::move(results_.front()));
+		results_.pop();
+	}
+	return out;
+}
+
+} // namespace cpp
