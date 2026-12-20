@@ -5,13 +5,6 @@
 *.kate-swp
 *.lua~
 
-# Native module build output (make -C mods/cpathfind/src).
-mods/cpathfind/bin/*.so
-mods/cpathfind/src/*.o
-mods/cpathfind/src/*.d
-mods/cpathfind/src/deps/vmanip_layout.hpp
-mods/cpathfind/src/deps/host_probe
-
 # More backup files.
 *.cpp~
 *.hpp~
