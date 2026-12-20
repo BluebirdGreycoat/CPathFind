@@ -106,13 +106,13 @@ This mod was developed on **Linux x86_64**: `g++` with `-std=c++23`, GNU Make,
 bash, and glibc. The native module is built as a shared
 library (`g++ -shared -pthread -fPIC`). LuaJIT 2.1 headers come from
 `pkg-config luajit`. Boost.Context is the distro library at
-`/usr/lib/x86_64-linux-gnu`. Those are the author's host, not a support
-matrix. Build knobs are listed under
+`/usr/lib/x86_64-linux-gnu`. That's my host env, and thus, probably
+won't be correct for you. You will need to adjust the build knobs listed under
 [Environment Variables](#environment-variables).
 
 There is currently **no Windows port**. There is no MSVC or MinGW build path at
-this time. The author does not own a Windows machine and is unable to provide a
-build path for Windows.
+this time. I do not own a Windows machine and am unable to provide a build path
+for Windows.
 
 ## Environment Variables
 
