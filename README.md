@@ -295,13 +295,15 @@ It is **not** linked into the main mod library.
 3. It measures `sizeof` / `offsetof` (VoxelManip userdata →
    `LuaVoxelManip*` → `MMVManip*` / `VoxelManipulator` → `m_data`, plus
    MapNode and VoxelArea fields). It does **not** construct engine
-   objects or call their methods. `static_assert`s refuse to compile if
-   `MMVManip` no longer shares `VoxelManipulator` member offsets, if
+   objects or call their methods.
+
+   Some safety-net `static_assert`s refuse to
+   compile if `MMVManip` no longer shares `VoxelManipulator` member offsets, if
    `vm` / `m_data` / `m_flags` are no longer raw pointers, or if
    `MapNode` / `v3s16` layout no longer matches the memcpy path.
 4. It writes `vmanip_layout.hpp`. The library includes that generated
    header only — not Luanti’s own headers — and `memcpy`s the node
-   array.
+   array when it gets a VoxelManipulator at runtime.
 5. If those engine headers are missing, the Makefile writes a stub with
    `CPATHFIND_HAVE_HOST_LAYOUT 0`. Ingest then falls back to Lua
    `get_data` (correct, but probably slower).
@@ -369,7 +371,7 @@ With `host_layout=true`, a successful run means:
 - That the layout stays valid after an engine rebuild, a different
   compiler, or copying the library from another machine.
 - A reasonable failure mode if offsets are wildly wrong. You can still crash
-  the process.
+  the process. Don't forget about the nasal demons.
 
 `host_layout=false` with an OK line only means the slow Lua `get_data`
 path ran. It does **not** confirm the fast peek. If you expected
