@@ -280,7 +280,7 @@ files from the mod's source tree, NOT the world directory.
 
 Luanti has no C API that hands a loadable module the VoxelManip node
 array. Lua `VoxelManip:get_data()` builds a table of one integer per
-node. That is fine for small tools and too slow for bulk map ingest.
+node. That is fine for small tools and *probably* too slow for bulk map ingest.
 
 `host_probe` is a **separate small program** (`src/deps/host_probe.cpp`).
 It is **not** linked into the main mod library.
