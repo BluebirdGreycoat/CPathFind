@@ -28,8 +28,8 @@ To get a dedicated server running, start at [Quickstart](#quickstart).
   producing a minimum of lag.
 
 You will need a C++23 compiler (`g++`), GNU make, bash, LuaJIT headers
-(`pkg-config luajit`), and Boost.Context (`libboost_context`). Linux is
-the supported host.
+(`pkg-config luajit`), and Boost.Context (`libboost_context`). For obvious
+reasons, you also need Linux.
 
 ## Who This Mod Is Not For
 
