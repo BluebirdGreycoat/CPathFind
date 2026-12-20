@@ -446,6 +446,9 @@ defaults:
 
 [BluebirdGreycoat](https://github.com/BluebirdGreycoat)
 
+This mod is developed primarily for the Enyekala server (formerly *Must test*),
+and runs live there as the mob path-finding backend.
+
 ## License
 
 MIT License. Code and documentation are covered by [LICENSE.txt](LICENSE.txt)
