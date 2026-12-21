@@ -27,7 +27,6 @@ extern "C" {
 #include <boost/scope_exit.hpp>
 
 #include <algorithm>
-#include <array>
 #include <chrono>
 #include <cstdint>
 #include <memory>
@@ -77,8 +76,8 @@ struct FindNodesParams {
 	MapView view;
 	std::vector<std::string> queries;
 	std::string error;
-	std::array<std::uint8_t, kCidCount> wanted {};
-	std::array<std::uint32_t, kCidCount> counts {};
+	std::vector<std::uint8_t> wanted;
+	std::vector<std::uint32_t> counts;
 	std::vector<FindNodesHit> hits;
 	std::vector<GroupQuery> groups;
 	std::vector<BlockPos> need_blocks;
@@ -572,6 +571,10 @@ void find_nodes_main(FindNodesParams& p, coro_t::pull_type& yield)
 		finish_error(p);
 		return;
 	}
+	// CID tables are 64k slots. Begin leaves them empty so the server
+	// thread does not allocate them; the job sizes them if it will scan.
+	p.wanted.assign(kCidCount, 0);
+	p.counts.assign(kCidCount, 0);
 	translate_queries(p);
 	ensure_coverage(p);
 	if (!p.need_blocks.empty()) {
