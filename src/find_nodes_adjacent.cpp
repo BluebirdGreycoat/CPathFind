@@ -108,43 +108,6 @@ struct FindAdjacentResult {
 // Do not keep pointers into resume (use-after-free after settle).
 struct FindAdjacentResume {};
 
-// Copy query strings only. Name/group -> CID is translate_queries on
-// the worker. Bad types set params.error; do not luaL_error so the
-// callback can report API misuse.
-void copy_nodenames(lua_State* L, int table, const char* field,
-	std::vector<std::string>& out, std::string& error)
-{
-	lua_getfield(L, table, field);
-	const int t = lua_type(L, -1);
-	if (t == LUA_TSTRING) {
-		std::size_t n = 0;
-		const char* s = lua_tolstring(L, -1, &n);
-		out.emplace_back(s, n);
-		lua_pop(L, 1);
-		return;
-	}
-	if (t != LUA_TTABLE) {
-		error = kApiMisuse;
-		lua_pop(L, 1);
-		return;
-	}
-	const int n = static_cast<int>(lua_objlen(L, -1));
-	out.reserve(static_cast<std::size_t>(n));
-	for (int i = 1; i <= n; ++i) {
-		lua_rawgeti(L, -1, i);
-		if (lua_type(L, -1) != LUA_TSTRING) {
-			error = kApiMisuse;
-			lua_pop(L, 2);
-			return;
-		}
-		std::size_t len = 0;
-		const char* s = lua_tolstring(L, -1, &len);
-		out.emplace_back(s, len);
-		lua_pop(L, 1);
-	}
-	lua_pop(L, 1);
-}
-
 void clear_need(FindAdjacentParams& p)
 {
 	p.need_blocks.clear();
@@ -475,9 +438,9 @@ static int l_begin_find_nodes_adjacent(lua_State* L)
 	params->minp = check_named_pos(L, 1, "minp");
 	params->maxp = check_named_pos(L, 1, "maxp");
 	detail::sort_aabb(params->minp, params->maxp);
-	copy_nodenames(L, 1, "nodenames", params->queries, params->error);
-	if (params->error.empty()) {
-		copy_nodenames(L, 1, "nearby", params->nearby_queries, params->error);
+	if (!copy_named_string_list(L, 1, "nodenames", params->queries)
+		|| !copy_named_string_list(L, 1, "nearby", params->nearby_queries)) {
+		params->error = detail::kApiMisuse;
 	}
 	params->all_positions = optional_bool(L, 1, "all_positions", false);
 	params->counts_only = optional_bool(L, 1, "counts_only", false);

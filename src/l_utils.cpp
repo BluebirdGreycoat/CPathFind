@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstddef>
 #include <limits>
+#include <string>
 #include <vector>
 
 extern "C" {
@@ -130,6 +131,45 @@ bool optional_bool(lua_State* L, int table, const char* name, bool def)
 	const auto v = lua_toboolean(L, -1);
 	lua_pop(L, 1);
 	return static_cast<bool>(v);
+}
+
+bool copy_string_list(lua_State* L, int index, std::vector<std::string>& out)
+{
+	index = absindex(L, index);
+	const int t = lua_type(L, index);
+	if (t == LUA_TSTRING) {
+		std::size_t n = 0;
+		const char* s = lua_tolstring(L, index, &n);
+		out.emplace_back(s, n);
+		return true;
+	}
+	if (t != LUA_TTABLE) {
+		return false;
+	}
+	const int n = static_cast<int>(lua_objlen(L, index));
+	out.reserve(out.size() + static_cast<std::size_t>(n));
+	for (int i = 1; i <= n; ++i) {
+		lua_rawgeti(L, index, i);
+		if (lua_type(L, -1) != LUA_TSTRING) {
+			lua_pop(L, 1);
+			return false;
+		}
+		std::size_t len = 0;
+		const char* s = lua_tolstring(L, -1, &len);
+		out.emplace_back(s, len);
+		lua_pop(L, 1);
+	}
+	return true;
+}
+
+bool copy_named_string_list(lua_State* L, int table, const char* name,
+	std::vector<std::string>& out)
+{
+	table = absindex(L, table);
+	lua_getfield(L, table, name);
+	const bool ok = copy_string_list(L, -1, out);
+	lua_pop(L, 1);
+	return ok;
 }
 
 std::uint16_t optional_u16(lua_State* L, int table, const char* name,
