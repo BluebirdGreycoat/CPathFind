@@ -216,7 +216,7 @@ void add_group_query(FindNodesParams& p, std::string_view query)
 		}
 	}
 	GroupQuery g;
-	g.key.assign(query.data(), query.size());
+	g.key = query;
 	const std::string_view group = query.substr(kGroupPrefix.size());
 	CidLibrary& lib = CidLibrary::instance();
 	// Worker-thread translation: expand this group to member CIDs once.
@@ -269,7 +269,7 @@ void copy_nodenames(lua_State* L, int table, FindNodesParams& p)
 		return;
 	}
 	if (t != LUA_TTABLE) {
-		p.error.assign(kApiMisuse.data(), kApiMisuse.size());
+		p.error = kApiMisuse;
 		lua_pop(L, 1);
 		return;
 	}
@@ -278,7 +278,7 @@ void copy_nodenames(lua_State* L, int table, FindNodesParams& p)
 	for (int i = 1; i <= n; ++i) {
 		lua_rawgeti(L, -1, i);
 		if (lua_type(L, -1) != LUA_TSTRING) {
-			p.error.assign(kApiMisuse.data(), kApiMisuse.size());
+			p.error = kApiMisuse;
 			lua_pop(L, 2);
 			return;
 		}
@@ -461,7 +461,7 @@ void finish_ok(FindNodesParams& p)
 void finish_error(FindNodesParams& p)
 {
 	if (p.error.empty()) {
-		p.error.assign(kApiMisuse.data(), kApiMisuse.size());
+		p.error = kApiMisuse;
 	}
 	clear_need(p);
 	find_nodes_post(p, false);
@@ -633,7 +633,7 @@ void find_nodes_main(FindNodesParams& p, coro_t::pull_type& yield)
 		return;
 	}
 	if (aabb_volume(p.minp, p.maxp) > kMaxWorkingVolume) {
-		p.error.assign(kApiMisuse.data(), kApiMisuse.size());
+		p.error = kApiMisuse;
 		finish_error(p);
 		return;
 	}
