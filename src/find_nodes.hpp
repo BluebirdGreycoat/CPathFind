@@ -6,8 +6,8 @@
 // the Lua `suspended` vs JobReturn.suspend split.
 //
 // Copy this package for later "find nodes under conditions" jobs: keep the
-// bulk-ensure + CID-only scan, and replace the voxel predicate. Names and
-// groups translate only at job entry and job finish.
+// bulk-ensure + CID-only scan, and replace the voxel predicate. Lua copies
+// nodenames as-is; name/group -> CID runs on the worker.
 
 struct lua_State;
 

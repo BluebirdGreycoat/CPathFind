@@ -254,7 +254,8 @@ end, userdata)
 # cpathfind.find_nodes_in_area
 
 High-level non-blocking find-nodes-in-area. The scan work runs asynchronously
-inside the binary. The client callback sees a result table plus stats.
+inside the binary. The client callback sees a result table (or `nil`) plus
+stats.
 
 This is not `core.find_nodes_in_area`: it does not block the server thread
 for the scan, it always returns positions grouped by nodename (no `grouped`
@@ -280,8 +281,10 @@ on `args` are ignored.
   - `"cpathfind: failed to queue"` — worker would not accept the job.
   - `"cpathfind: not initialized"` — library closed.
 
-Bad field types/ranges on the options table __raise__ (`luaL_error`) instead
-of returning `nil, err`. Do not pass malformed arguments.
+Bad `minp` / `maxp` / `all_positions` types/ranges __raise__ (`luaL_error`)
+instead of returning `nil, err`. Bad `nodenames` (missing, not a string,
+or not a dense string array) and oversize AABB still queue; the callback
+receives `nil` with `stats.error`.
 
 There is no cancel API. Dropping the callback is not supported once posted.
 
@@ -293,7 +296,7 @@ function on_done(result, userdata, stats)
 
 Called __once__, on the final result only.
 
-- `result`: table
+- `result`: table, or `nil` on API misuse (bad `nodenames`, oversize AABB)
   - `nodes`: `{ ["mod:stone"] = { {x, y, z}, ... }, ... }` only for names
     with hits. Integers (engine `v3s16`). Count of a name is
     `#result.nodes[name]` (missing key means 0). Scan order inside each
@@ -305,7 +308,7 @@ Called __once__, on the final result only.
     in `result.nodes[name]`, not a copy.
 - `userdata`: the third argument to `find_nodes_in_area`, or `nil`.
 - `stats`: table of running totals for that job (see below). Present on
-  success.
+  success and on `nil` result. `stats.error` is set when `result` is `nil`.
 
 An empty `nodenames` list still yields this table (empty maps), not `nil`.
 
@@ -319,8 +322,13 @@ Positions are tables with numeric `x`, `y`, `z` in __int16__ range
 zero. `minp` and `maxp` may be given in any order; each axis is sorted.
 
 Inclusive AABB volume must be ≤ 150000000 (engine `MAX_WORKING_VOLUME`).
-Over that __raises__. A max-size scan can occupy a worker until it
-finishes: this call does not time-slice.
+Over that the callback receives `nil` with `stats.error` `"API misuse"`.
+A max-size scan can occupy a worker until it finishes: this call does
+not time-slice.
+
+`nodenames` is copied as strings and translated to content ids on the
+worker thread. Unknown names/groups are skipped. A missing or non-string
+`nodenames` value is API misuse (callback `nil`, `stats.error`).
 
 | Field | Default | Notes |
 | --- | --- | --- |
@@ -342,6 +350,7 @@ Third callback argument. Counters are job lifetime totals.
 | `work_ms` | time actually running the scan |
 | `scanned` | voxels visited |
 | `matches` | voxels that matched the CID filter |
+| `error` | present on abort (`"API misuse"`); omitted on success |
 
 ## Example
 
@@ -352,6 +361,10 @@ local job_id, err = cpathfind.find_nodes_in_area({
 	nodenames = {"default:stone", "group:tree"},
 	all_positions = true,
 }, function(result, user, stats)
+	if not result then
+		-- stats.error
+		return
+	end
 	-- #result.nodes["default:stone"]
 	-- result.groups["group:tree"]
 	-- result.positions[1] == result.nodes["default:stone"][1]

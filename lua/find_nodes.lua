@@ -17,10 +17,15 @@ function cpathfind.resume_find_nodes(job_id)
 end
 
 -- Parks and resume stay inside this mod. Client callback sees the
--- final result table only.
+-- final result table, or nil on API misuse.
 local function find_nodes_callback(status, params)
 	local resume = params.resume
 	if cpathfind.finish_or_resume(status, resume) then
+		return
+	end
+	local stats = status.stats
+	if stats and stats.error then
+		params.finisher(nil, params.userdata, stats)
 		return
 	end
 	-- Pass the native tables through so result.positions[i] aliases
@@ -32,7 +37,7 @@ local function find_nodes_callback(status, params)
 	if status.positions then
 		result.positions = status.positions
 	end
-	params.finisher(result, params.userdata, status.stats)
+	params.finisher(result, params.userdata, stats)
 end
 
 -- Client docs: mods/cpathfind/API.md (`cpathfind.find_nodes_in_area`).
