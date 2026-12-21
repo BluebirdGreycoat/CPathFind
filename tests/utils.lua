@@ -30,8 +30,12 @@ end
 
 function cpathfind.format_stats(t)
 	local s = ""
+	local c = false
+	local y = ""
 	for k, v in pairs(t) do
-		s = s .. ("%s=%s"):format(tostring(k), tostring(v))
+		if c then y = " " end
+		s = s .. ("%s%s=%s"):format(y, tostring(k), tostring(v))
+		c = true
 	end
 	return s
 end
