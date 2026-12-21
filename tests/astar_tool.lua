@@ -65,6 +65,7 @@ if not cpathfind.astar_tool then
 	minetest.register_tool("cpathfind:astar", {
 		description = "A* Path Test Tool (Punch Start, Then Goal)",
 		inventory_image = "bubble.png",
+		range = 20,
 		on_use = function(...)
 			return cpathfind._astar_tool(...)
 		end,

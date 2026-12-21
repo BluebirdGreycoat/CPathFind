@@ -65,6 +65,7 @@ if not cpathfind.dijkstra_tool then
 	minetest.register_tool("cpathfind:dijkstra", {
 		description = "Dijkstra Path Test Tool (Punch Start, Then Goal)",
 		inventory_image = "heart.png",
+		range = 20,
 		on_use = function(...)
 			return cpathfind._dijkstra_tool(...)
 		end,

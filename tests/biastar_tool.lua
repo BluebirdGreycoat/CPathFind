@@ -65,6 +65,7 @@ if not cpathfind.biastar_tool then
 	minetest.register_tool("cpathfind:biastar", {
 		description = "Bidirectional A* Path Test Tool (Punch Start, Then Goal)",
 		inventory_image = "bubble.png",
+		range = 20,
 		on_use = function(...)
 			return cpathfind._biastar_tool(...)
 		end,
