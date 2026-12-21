@@ -1,5 +1,7 @@
 # CPathFind
 
+![A found path highlighted as red particles.](cpathfind.png)
+
 CPathfind is a native pathfinding worker for a Luanti (Minetest) server.
 Other mods call `cpathfind.find_path` and get a callback later. The search
 itself runs on worker threads inside a native C++ library (`cpathfind.so`
@@ -454,4 +456,5 @@ and runs live there as the mob path-finding backend.
 
 MIT License. Code and documentation are covered by [LICENSE.txt](LICENSE.txt)
 (`Copyright (C) 2026 Must Test Survival contributors`). This mod has no
-textures, models, or other media.
+in-game textures, models, or other media. The README screenshot is
+documentation.
