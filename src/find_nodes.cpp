@@ -643,6 +643,10 @@ void scan_area_impl(FindNodesParams& p)
 	}
 }
 
+// TODO: this pick uses only unique CID count (kCompactWanted). AABB
+// volume can flip the tradeoff: a huge box favors flags[cid] even for
+// small N, and a tiny box can make the 64k tables more expensive than
+// the scan. Worth measuring if this job is ever a bottleneck.
 void scan_area(FindNodesParams& p)
 {
 	// One-time pick after translate. Do not test compact() in the voxel
