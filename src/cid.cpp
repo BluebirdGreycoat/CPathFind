@@ -215,11 +215,7 @@ void meta_from_subtable(lua_State* L, int index, int k, CidLoadData& src,
 	}
 	std::size_t len = 0;
 	const char* s = lua_tolstring(L, -1, &len);
-	if (len > kCidNameMax) {
-		luaL_error(L, LERR_CID_NAME_TOO_LONG, k,
-			static_cast<int>(kCidNameMax));
-	}
-	src.names[cid].assign(s, static_cast<CidName::size_type>(len));
+	src.names[cid].assign(s, len);
 	if (len > 0) {
 		const std::string_view sv(src.names[cid].data(),
 			src.names[cid].size());
