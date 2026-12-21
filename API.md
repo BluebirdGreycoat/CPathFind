@@ -257,8 +257,8 @@ High-level non-blocking find-nodes-in-area. The scan work runs asynchronously
 inside the binary. The client callback sees a result table plus stats.
 
 This is not `core.find_nodes_in_area`: it does not block the server thread
-for the scan, it always returns the three-key table below (no `grouped`
-flag), it includes group counts, and missing mapblocks are loaded through
+for the scan, it always returns positions grouped by nodename (no `grouped`
+flag), it includes group totals, and missing mapblocks are loaded through
 the map cache instead of treated as `ignore`.
 
 ## Call
@@ -294,20 +294,20 @@ function on_done(result, userdata, stats)
 Called __once__, on the final result only.
 
 - `result`: table
-  - `node_counts`: `{ ["mod:stone"] = 12, ... }`. Explicitly named nodes
-    appear even at 0. Nodes found only via `"group:..."` appear only if
-    count > 0.
-  - `group_counts`: `{ ["group:tree"] = 4, ... }` keyed by the query
-    string as given. Requested groups appear even at 0.
-  - `node_positions`: `{ ["mod:stone"] = { {x, y, z}, ... }, ... }` only
-    for names with hits. Integers (engine `v3s16`). Scan order is
-    mapblock Z, Y, X then local z, y, x (x-fastest).
+  - `nodes`: `{ ["mod:stone"] = { {x, y, z}, ... }, ... }` only for names
+    with hits. Integers (engine `v3s16`). Count of a name is
+    `#result.nodes[name]` (missing key means 0). Scan order inside each
+    list is mapblock Z, Y, X then local z, y, x (x-fastest).
+  - `groups`: `{ ["group:tree"] = 4, ... }` keyed by the query string as
+    given. Requested groups appear even at 0.
+  - `positions`: present only if `all_positions` is true. A 1-based array
+    of every hit in scan order. Each `{x, y, z}` is the **same table** as
+    in `result.nodes[name]`, not a copy.
 - `userdata`: the third argument to `find_nodes_in_area`, or `nil`.
 - `stats`: table of running totals for that job (see below). Present on
   success.
 
-An empty `nodenames` list still yields this table (empty/zero maps), not
-`nil`.
+An empty `nodenames` list still yields this table (empty maps), not `nil`.
 
 ## Options (`args`)
 
@@ -326,7 +326,8 @@ finishes: this call does not time-slice.
 | --- | --- | --- |
 | `minp` | required | `{x, y, z}` |
 | `maxp` | required | `{x, y, z}` |
-| `nodenames` | required | a string, or an array of strings. |
+| `nodenames` | required | a string, or an array of strings. Mix of `"mod:node"` and `"group:foo"`. Unknown names/groups are skipped. |
+| `all_positions` | `false` | if true, `result.positions` is a flat array of every hit. Each entry aliases the table already stored under `result.nodes`. |
 
 ## Stats
 
@@ -349,10 +350,11 @@ local job_id, err = cpathfind.find_nodes_in_area({
 	minp = {x = 0, y = 0, z = 0},
 	maxp = {x = 15, y = 15, z = 15},
 	nodenames = {"default:stone", "group:tree"},
+	all_positions = true,
 }, function(result, user, stats)
-	-- result.node_counts["default:stone"]
-	-- result.group_counts["group:tree"]
-	-- result.node_positions["default:stone"]
+	-- #result.nodes["default:stone"]
+	-- result.groups["group:tree"]
+	-- result.positions[1] == result.nodes["default:stone"][1]
 end, userdata)
 ```
 
@@ -360,9 +362,11 @@ Operator smoke test (`server` privilege):
 `/cpathfind_find_nodes [radius] [nodenames...]`. After C++ changes, fully exit
 Luanti so autobuild remaps `cpathfind.so`. Compare a modest AABB with
 `core.find_nodes_in_area(..., true)` for the same names: positions per nodename
-should match (order may differ). Group counts should equal the sum of member
-node counts. A cold cache parks once (`stats.parks == 1`); a repeat of the same
-AABB parks 0.
+should match (order may differ). `result.groups["group:tree"]` should equal
+the sum of `#result.nodes[name]` over members. A cold cache parks once
+(`stats.parks == 1`); a repeat of the same AABB parks 0. With
+`all_positions`, `#result.positions` equals `stats.matches`, and those
+entries are the same tables as in `result.nodes`.
 
 # Map cache
 

@@ -63,14 +63,19 @@ struct FindNodesStats {
 	std::uint32_t matches = 0;
 };
 
+struct FindNodesHit {
+	std::uint16_t cid = 0;
+	WorldPos pos {};
+};
+
 struct FindNodesParams {
 	WorldPos minp {};
 	WorldPos maxp {};
+	bool all_positions = false;
 	MapView view;
 	std::array<std::uint8_t, kCidCount> wanted {};
 	std::array<std::uint32_t, kCidCount> counts {};
-	std::unordered_map<std::uint16_t, std::vector<WorldPos>> positions;
-	std::vector<std::uint16_t> named_cids;
+	std::vector<FindNodesHit> hits;
 	std::vector<GroupQuery> groups;
 	std::vector<BlockPos> need_blocks;
 	std::unordered_set<BlockPos, BlockPosHash> need_seen;
@@ -87,11 +92,11 @@ struct FindNodesParams {
 
 struct FindNodesResult {
 	bool suspended = false;
+	bool all_positions = false;
 	std::vector<BlockPos> need_blocks;
-	std::vector<std::uint16_t> named_cids;
 	std::vector<GroupQuery> groups;
 	std::unordered_map<std::uint16_t, std::uint32_t> counts;
-	std::unordered_map<std::uint16_t, std::vector<WorldPos>> positions;
+	std::vector<FindNodesHit> hits;
 	FindNodesStats stats;
 };
 
@@ -141,6 +146,21 @@ WorldPos check_named_pos(lua_State* L, int table, const char* name)
 	return pos;
 }
 
+bool optional_bool(lua_State* L, int table, const char* name, bool def)
+{
+	lua_getfield(L, table, name);
+	if (lua_isnil(L, -1)) {
+		lua_pop(L, 1);
+		return def;
+	}
+	if (!lua_isboolean(L, -1)) {
+		luaL_error(L, LERR_EXPECTED_FIELD, name);
+	}
+	const auto v = lua_toboolean(L, -1);
+	lua_pop(L, 1);
+	return static_cast<bool>(v);
+}
+
 void sort_aabb(WorldPos& minp, WorldPos& maxp)
 {
 	if (minp.x > maxp.x) {
@@ -181,12 +201,6 @@ void add_named_query(FindNodesParams& p, std::string_view name)
 		return;
 	}
 	p.wanted[*cid] = 1;
-	for (std::uint16_t seen : p.named_cids) {
-		if (seen == *cid) {
-			return;
-		}
-	}
-	p.named_cids.push_back(*cid);
 }
 
 void add_group_query(FindNodesParams& p, std::string_view query)
@@ -321,39 +335,53 @@ void find_nodes_to_lua(lua_State* L, FindNodesResult& r)
 	}
 
 	CidLibrary& lib = CidLibrary::instance();
+	const int result_i = lua_gettop(L);
 
-	// node_counts: named queries even at 0; group members only if hit.
-	lua_createtable(L, 0,
-		static_cast<int>(r.named_cids.size() + r.counts.size()));
-	std::unordered_set<std::uint16_t> emitted;
-	emitted.reserve(r.named_cids.size() + r.counts.size());
-	for (std::uint16_t cid : r.named_cids) {
-		const std::string_view name = lib.name(cid);
+	lua_createtable(L, 0, static_cast<int>(r.counts.size()));
+	const int nodes_i = lua_gettop(L);
+	int pos_i = 0;
+	if (r.all_positions) {
+		lua_createtable(L, static_cast<int>(r.hits.size()), 0);
+		pos_i = lua_gettop(L);
+	}
+
+	// One {x,y,z} table per hit. If all_positions is on, the same table
+	// is stored in result.positions (scan order) and in result.nodes[name]
+	// (lua_pushvalue alias, not a second allocation).
+	std::unordered_map<std::uint16_t, int> name_len;
+	name_len.reserve(r.counts.size());
+	int flat_i = 0;
+	for (const FindNodesHit& hit : r.hits) {
+		const std::string_view name = lib.name(hit.cid);
 		if (name.empty()) {
 			continue;
 		}
-		std::uint32_t n = 0;
-		if (const auto it = r.counts.find(cid); it != r.counts.end()) {
-			n = it->second;
+		push_xyz(L, hit.pos.x, hit.pos.y, hit.pos.z);
+		if (pos_i != 0) {
+			lua_pushvalue(L, -1);
+			lua_rawseti(L, pos_i, ++flat_i);
 		}
 		lua_pushlstring(L, name.data(), name.size());
-		lua_pushnumber(L, static_cast<lua_Number>(n));
-		lua_settable(L, -3);
-		emitted.insert(cid);
-	}
-	for (const auto& [cid, n] : r.counts) {
-		if (!emitted.insert(cid).second) {
-			continue;
+		lua_rawget(L, nodes_i);
+		if (lua_type(L, -1) == LUA_TNIL) {
+			lua_pop(L, 1);
+			std::uint32_t hint = 0;
+			if (const auto it = r.counts.find(hit.cid); it != r.counts.end()) {
+				hint = it->second;
+			}
+			lua_createtable(L, static_cast<int>(hint), 0);
+			lua_pushlstring(L, name.data(), name.size());
+			lua_pushvalue(L, -2);
+			lua_rawset(L, nodes_i);
 		}
-		const std::string_view name = lib.name(cid);
-		if (name.empty()) {
-			continue;
-		}
-		lua_pushlstring(L, name.data(), name.size());
-		lua_pushnumber(L, static_cast<lua_Number>(n));
-		lua_settable(L, -3);
+		lua_insert(L, -2);
+		lua_rawseti(L, -2, ++name_len[hit.cid]);
+		lua_pop(L, 1);
 	}
-	lua_setfield(L, -2, "node_counts");
+	if (pos_i != 0) {
+		lua_setfield(L, result_i, "positions");
+	}
+	lua_setfield(L, result_i, "nodes");
 
 	lua_createtable(L, 0, static_cast<int>(r.groups.size()));
 	for (const GroupQuery& g : r.groups) {
@@ -367,22 +395,7 @@ void find_nodes_to_lua(lua_State* L, FindNodesResult& r)
 		lua_pushnumber(L, static_cast<lua_Number>(n));
 		lua_settable(L, -3);
 	}
-	lua_setfield(L, -2, "group_counts");
-
-	lua_createtable(L, 0, static_cast<int>(r.positions.size()));
-	for (const auto& [cid, pos] : r.positions) {
-		if (pos.empty()) {
-			continue;
-		}
-		const std::string_view name = lib.name(cid);
-		if (name.empty()) {
-			continue;
-		}
-		lua_pushlstring(L, name.data(), name.size());
-		push_pos_array(L, pos);
-		lua_settable(L, -3);
-	}
-	lua_setfield(L, -2, "node_positions");
+	lua_setfield(L, result_i, "groups");
 }
 
 void find_nodes_post(FindNodesParams& p, bool park)
@@ -393,16 +406,11 @@ void find_nodes_post(FindNodesParams& p, bool park)
 		++p.parks;
 		out->need_blocks = p.need_blocks;
 	} else {
-		out->named_cids = p.named_cids;
+		out->all_positions = p.all_positions;
 		out->groups = p.groups;
-		out->positions = std::move(p.positions);
-		for (const auto& [cid, pos] : out->positions) {
-			out->counts[cid] = p.counts[cid];
-		}
-		for (std::uint16_t cid : out->named_cids) {
-			if (p.counts[cid] != 0) {
-				out->counts[cid] = p.counts[cid];
-			}
+		out->hits = std::move(p.hits);
+		for (const FindNodesHit& hit : out->hits) {
+			out->counts[hit.cid] = p.counts[hit.cid];
 		}
 	}
 	out->stats = snapshot_stats(p);
@@ -558,10 +566,13 @@ void scan_area(FindNodesParams& p)
 							}
 							++p.counts[cid];
 							++p.matches;
-							p.positions[cid].push_back(WorldPos {
-								static_cast<std::int16_t>(ox + lx),
-								static_cast<std::int16_t>(oy + ly),
-								static_cast<std::int16_t>(oz + lz),
+							p.hits.push_back(FindNodesHit {
+								cid,
+								WorldPos {
+									static_cast<std::int16_t>(ox + lx),
+									static_cast<std::int16_t>(oy + ly),
+									static_cast<std::int16_t>(oz + lz),
+								},
 							});
 						}
 					}
@@ -645,6 +656,7 @@ static int l_begin_find_nodes(lua_State* L)
 		return luaL_error(L, LERR_AREA_VOLUME_EXCEEDS);
 	}
 	parse_nodenames(L, 1, *params);
+	params->all_positions = optional_bool(L, 1, "all_positions", false);
 
 	const PostStatus st = begin_find_nodes(std::move(params));
 	if (!st.success) {

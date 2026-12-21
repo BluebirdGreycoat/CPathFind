@@ -22,13 +22,20 @@ end
 
 local function callback(result, pname, stats)
 	chat_msg(pname, "find_nodes " .. cpathfind.format_stats(stats or {}))
-	chat_msg(pname, "node_counts " .. format_counts(result.node_counts or {}))
-	chat_msg(pname, "group_counts " .. format_counts(result.group_counts or {}))
+	local by_name = {}
 	local npos = 0
-	for _, list in pairs(result.node_positions or {}) do
+	for name, list in pairs(result.nodes or {}) do
+		by_name[name] = #list
 		npos = npos + #list
 	end
-	chat_msg(pname, ("node_positions %d"):format(npos))
+	chat_msg(pname, "nodes " .. format_counts(by_name))
+	chat_msg(pname, "groups " .. format_counts(result.groups or {}))
+	if result.positions then
+		chat_msg(pname, ("positions %d (nodes %d)"):format(
+			#result.positions, npos))
+	else
+		chat_msg(pname, ("positions omitted (nodes %d)"):format(npos))
+	end
 end
 
 if not cpathfind.find_nodes_test then
@@ -78,6 +85,7 @@ if not cpathfind.find_nodes_test then
 				minp = minp,
 				maxp = maxp,
 				nodenames = names,
+				all_positions = true,
 			}, callback, name)
 			if not job_id then
 				return false, err or "cpathfind: worker unavailable."

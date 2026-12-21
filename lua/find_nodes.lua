@@ -23,11 +23,16 @@ local function find_nodes_callback(status, params)
 	if cpathfind.finish_or_resume(status, resume) then
 		return
 	end
-	params.finisher({
-		node_counts = status.node_counts or {},
-		group_counts = status.group_counts or {},
-		node_positions = status.node_positions or {},
-	}, params.userdata, status.stats)
+	-- Pass the native tables through so result.positions[i] aliases
+	-- the same {x,y,z} as result.nodes[name][j] when all_positions is on.
+	local result = {
+		nodes = status.nodes or {},
+		groups = status.groups or {},
+	}
+	if status.positions then
+		result.positions = status.positions
+	end
+	params.finisher(result, params.userdata, status.stats)
 end
 
 -- Client docs: mods/cpathfind/API.md (`cpathfind.find_nodes_in_area`).
