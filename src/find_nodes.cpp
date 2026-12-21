@@ -23,11 +23,11 @@ extern "C" {
 #include "lua_errors.hpp"
 #include "macro_common.hpp"
 
+#include <boost/container/small_vector.hpp>
 #include <boost/coroutine2/coroutine.hpp>
 #include <boost/scope_exit.hpp>
 
 #include <algorithm>
-#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -47,8 +47,9 @@ using coro_t = boost::coroutines2::coroutine<void>;
 
 // Same cap as engine MAX_WORKING_VOLUME (inclusive AABB).
 constexpr std::uint64_t kMaxWorkingVolume = 150000000ULL;
-// Compact wanted-CID array. Raise this to keep larger specialized groups
-// on the list-walk scan; unique CIDs beyond it promote to the 64k tables.
+// Compact wanted-CID small_vector inline size. Raise this to keep larger
+// specialized groups on the list-walk scan; unique CIDs beyond it
+// promote to the 64k tables.
 constexpr std::size_t kCompactWanted = 8;
 constexpr std::string_view kGroupPrefix = "group:";
 constexpr std::string_view kApiMisuse = "API misuse";
@@ -74,17 +75,17 @@ struct FindNodesHit {
 	WorldPos pos {};
 };
 
-// Dense 64k tables and the compact CID array live together. Translate
-// starts on the array (specialized groups: lava, chest) and promotes to
-// dense if unique CIDs exceed kCompactWanted. Scan instantiates two
-// loops and picks once; the representations are different algorithms,
-// so they cannot share a pointer and do not branch per voxel.
+// Dense 64k tables and the compact CID list live together. Translate
+// starts on the small_vector (specialized groups: lava, chest) and
+// promotes to dense if unique CIDs exceed kCompactWanted. Scan
+// instantiates two loops and picks once; the representations are
+// different algorithms, so they cannot share a pointer and do not
+// branch per voxel.
 struct CidWanted {
 	std::vector<std::uint8_t> flags;
 	std::vector<std::uint32_t> counts;
-	std::array<std::uint16_t, kCompactWanted> list {};
-	std::array<std::uint32_t, kCompactWanted> list_counts {};
-	std::size_t list_n = 0;
+	boost::container::small_vector<std::uint16_t, kCompactWanted> list;
+	boost::container::small_vector<std::uint32_t, kCompactWanted> list_counts;
 
 	bool compact() const
 	{
@@ -166,10 +167,11 @@ void promote_dense(CidWanted& w)
 {
 	w.flags.assign(kCidCount, 0);
 	w.counts.assign(kCidCount, 0);
-	for (std::size_t i = 0; i < w.list_n; ++i) {
-		w.flags[w.list[i]] = 1;
+	for (const std::uint16_t cid : w.list) {
+		w.flags[cid] = 1;
 	}
-	w.list_n = 0;
+	w.list.clear();
+	w.list_counts.clear();
 }
 
 void mark_wanted(CidWanted& w, std::uint16_t cid)
@@ -178,19 +180,18 @@ void mark_wanted(CidWanted& w, std::uint16_t cid)
 		w.flags[cid] = 1;
 		return;
 	}
-	for (std::size_t i = 0; i < w.list_n; ++i) {
-		if (w.list[i] == cid) {
+	for (const std::uint16_t x : w.list) {
+		if (x == cid) {
 			return;
 		}
 	}
-	if (w.list_n >= kCompactWanted) {
+	if (w.list.size() >= kCompactWanted) {
 		promote_dense(w);
 		w.flags[cid] = 1;
 		return;
 	}
-	w.list[w.list_n] = cid;
-	w.list_counts[w.list_n] = 0;
-	++w.list_n;
+	w.list.push_back(cid);
+	w.list_counts.push_back(0);
 }
 
 void add_named_query(FindNodesParams& p, std::string_view name)
@@ -427,7 +428,7 @@ void find_nodes_post(FindNodesParams& p, bool park)
 		out->groups = p.groups;
 		out->hits = std::move(p.hits);
 		if (p.wanted.compact()) {
-			for (std::size_t i = 0; i < p.wanted.list_n; ++i) {
+			for (std::size_t i = 0; i < p.wanted.list.size(); ++i) {
 				const std::uint32_t n = p.wanted.list_counts[i];
 				if (n != 0) {
 					out->counts[p.wanted.list[i]] = n;
@@ -546,7 +547,7 @@ template<bool Compact>
 bool match_cid(CidWanted& w, std::uint16_t cid)
 {
 	if constexpr (Compact) {
-		for (std::size_t i = 0; i < w.list_n; ++i) {
+		for (std::size_t i = 0; i < w.list.size(); ++i) {
 			if (w.list[i] != cid) {
 				continue;
 			}
