@@ -46,12 +46,15 @@ class CidLibrary;
 // Intern-id list for one CID. Names resolve through CidLibrary.
 class CidGroups {
 public:
+	// How many groups this CID belongs to (rating > 0 at load).
 	std::size_t size() const
 	{
 		return ids_.size();
 	}
 
+	// Interned group name at i, or empty if i is out of range.
 	std::string_view operator[](std::size_t i) const;
+	// True if this CID is in `name` (intern lookup + scan of ids_).
 	bool contains(std::string_view name) const;
 
 	void push_id(std::uint16_t id)
@@ -81,9 +84,11 @@ public:
 	// Returns false if already loaded.
 	bool load(CidLoadData&& src);
 
-	// Worker threads. Zero until load(); cid is MapNode.param0 (u16).
+	// Worker threads. Raw flag byte from flags_[cid]. Zero until load()
+	// and for unused CIDs. cid is MapNode.param0 (u16).
 	std::uint8_t get(std::uint16_t cid) const;
 
+	// Flag helpers. Each tests one bit of get(cid). False until load().
 	bool walkable(std::uint16_t cid) const
 	{
 		return (get(cid) & kCidWalkable) != 0;
@@ -113,10 +118,15 @@ public:
 		return (get(cid) & kCidCornerEntry) != 0;
 	}
 
-	// Empty until load(), and for unused CIDs.
+	// Registered node name for cid ("mod:node"). Empty until load()
+	// and for unused CIDs. View is valid for process lifetime after load.
 	std::string_view name(std::uint16_t cid) const;
+	// Reverse of name(): engine cid for a registered nodename, or
+	// nullopt if unknown / empty / not loaded.
 	std::optional<std::uint16_t> cid_of(std::string_view name) const;
+	// Group list for cid. Empty object until load() and for unused CIDs.
 	const CidGroups& groups(std::uint16_t cid) const;
+	// True if cid's def.groups had `group` with rating > 0.
 	bool in_group(std::uint16_t cid, std::string_view group) const;
 
 private:
