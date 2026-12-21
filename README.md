@@ -456,5 +456,4 @@ and runs live there as the mob path-finding backend.
 
 MIT License. Code and documentation are covered by [LICENSE.txt](LICENSE.txt)
 (`Copyright (C) 2026 Must Test Survival contributors`). This mod has no
-in-game textures, models, or other media. The README screenshot is
-documentation.
+in-game textures, models, or other media.
