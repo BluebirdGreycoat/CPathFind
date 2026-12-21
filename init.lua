@@ -27,6 +27,7 @@ local TESTS = {
 	"echo.lua",
 	"echo_coro.lua",
 	"find_nodes.lua",
+	"find_nodes_under_air.lua",
 	"vmanip_test.lua",
 	"path_highlight.lua",
 	"dijkstra_tool.lua",
