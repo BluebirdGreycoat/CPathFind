@@ -1,7 +1,7 @@
 # cpathfind.find_path
 
-High-level non-blocking pathfind. Multi-threaded implementation stays inside
-the binary. The client callback sees a result table (or `nil`) plus stats.
+High-level non-blocking pathfind. Algorithm work runs async inside the library.
+The client callback sees a result table (or `nil`) plus stats.
 
 This is not `core.find_path`: it does not block the server thread, and it has no
 `"A*_noprefetch"` algorithm.
@@ -253,9 +253,8 @@ end, userdata)
 
 # cpathfind.find_nodes_in_area
 
-High-level non-blocking find-nodes-in-area. The scan runs inside the binary.
-The client callback sees a result table plus stats. Parks stay inside this
-mod.
+High-level non-blocking find-nodes-in-area. The scan work runs asynchronously
+inside the binary. The client callback sees a result table plus stats.
 
 This is not `core.find_nodes_in_area`: it does not block the server thread
 for the scan, it always returns the three-key table below (no `grouped`
@@ -317,19 +316,17 @@ Required: `minp`, `maxp`, `nodenames`. Everything else may be omitted
 
 Positions are tables with numeric `x`, `y`, `z` in __int16__ range
 (`-32768..32767`). Use integer node coordinates; fractions truncate toward
-zero. `minp` and `maxp` may be given in any order; each axis is sorted
-internally like Luanti `sortBoxVerticies`.
+zero. `minp` and `maxp` may be given in any order; each axis is sorted.
 
 Inclusive AABB volume must be ≤ 150000000 (engine `MAX_WORKING_VOLUME`).
 Over that __raises__. A max-size scan can occupy a worker until it
-finishes: this call does not time-slice. The job bulk-ensures every
-covering mapblock first, so it parks at most once for missing map data.
+finishes: this call does not time-slice.
 
 | Field | Default | Notes |
 | --- | --- | --- |
 | `minp` | required | `{x, y, z}` |
 | `maxp` | required | `{x, y, z}` |
-| `nodenames` | required | one string, or a dense 1-based array of strings. Mix of `"mod:node"` and `"group:foo"`. Unknown names/groups are skipped. Sparse tables truncate at the first hole. |
+| `nodenames` | required | a string, or an array of strings. |
 
 ## Stats
 
@@ -359,7 +356,13 @@ local job_id, err = cpathfind.find_nodes_in_area({
 end, userdata)
 ```
 
-Operator smoke test (`server` privilege): `/cpathfind_find_nodes [radius] [nodenames...]`. After C++ changes, fully exit Luanti so autobuild remaps `cpathfind.so`. Compare a modest AABB with `core.find_nodes_in_area(..., true)` for the same names: positions per nodename should match (order may differ). Group counts should equal the sum of member node counts. A cold cache parks once (`stats.parks == 1`); a repeat of the same AABB parks 0.
+Operator smoke test (`server` privilege):
+`/cpathfind_find_nodes [radius] [nodenames...]`. After C++ changes, fully exit
+Luanti so autobuild remaps `cpathfind.so`. Compare a modest AABB with
+`core.find_nodes_in_area(..., true)` for the same names: positions per nodename
+should match (order may differ). Group counts should equal the sum of member
+node counts. A cold cache parks once (`stats.parks == 1`); a repeat of the same
+AABB parks 0.
 
 # Map cache
 
