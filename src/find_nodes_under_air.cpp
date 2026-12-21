@@ -5,11 +5,10 @@
 // register function. Keep the why/what/how on the two-flag park split
 // with the job() that sets both.
 //
-// Scan, CID membership, and covering-block ensure live in find_common.
-// This package keeps job/Lua/result wiring and passes UnderAir so a
-// wanted CID counts only if y+1 is CONTENT_AIR. Lua copies nodenames
-// as-is; name/group -> CID runs on the worker. to_lua still maps CID ->
-// name on the server thread.
+// Scan, CID membership, covering-block ensure, and result to_lua live in
+// find_common. This package keeps job/Lua wiring and passes UnderAir so
+// a wanted CID counts only if y+1 is CONTENT_AIR. Lua copies nodenames
+// as-is; name/group -> CID runs on the worker.
 
 extern "C" {
 #include <lua.h>
@@ -18,7 +17,6 @@ extern "C" {
 
 #include "find_nodes_under_air.hpp"
 #include "find_common.hpp"
-#include "cid.hpp"
 #include "map_view.hpp"
 #include "worker.hpp"
 #include "l_utils.hpp"
@@ -34,8 +32,6 @@ extern "C" {
 #include <memory>
 #include <optional>
 #include <string>
-#include <string_view>
-#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -45,26 +41,13 @@ namespace {
 
 using coro_t = boost::coroutines2::coroutine<void>;
 using detail::CidWanted;
+using detail::FindHit;
+using detail::FindResult;
+using detail::FindStats;
 using detail::GroupQuery;
 using detail::kApiMisuse;
 using detail::kMaxWorkingVolume;
 using detail::UnderAir;
-
-struct FindUnderAirStats {
-	std::uint32_t mapblocks = 0;
-	std::uint32_t parks = 0;
-	std::uint32_t need = 0;
-	std::uint32_t ms = 0;
-	std::uint32_t work_ms = 0;
-	std::uint32_t scanned = 0;
-	std::uint32_t matches = 0;
-	std::string error;
-};
-
-struct FindUnderAirHit {
-	std::uint16_t cid = 0;
-	WorldPos pos {};
-};
 
 struct FindUnderAirParams {
 	WorldPos minp {};
@@ -75,7 +58,7 @@ struct FindUnderAirParams {
 	std::vector<std::string> queries;
 	std::string error;
 	CidWanted wanted;
-	std::vector<FindUnderAirHit> hits;
+	std::vector<FindHit> hits;
 	std::vector<GroupQuery> groups;
 	std::vector<BlockPos> need_blocks;
 	std::unordered_set<BlockPos, BlockPosHash> need_seen;
@@ -91,14 +74,8 @@ struct FindUnderAirParams {
 };
 
 struct FindUnderAirResult {
-	bool suspended = false;
-	bool all_positions = false;
-	bool counts_only = false;
-	std::vector<BlockPos> need_blocks;
-	std::vector<GroupQuery> groups;
-	std::unordered_map<std::uint16_t, std::uint32_t> counts;
-	std::vector<FindUnderAirHit> hits;
-	FindUnderAirStats stats;
+	FindResult result;
+	FindStats stats;
 };
 
 // Empty dummy. Needed BlockPoses live on params.need_blocks across park.
@@ -111,23 +88,7 @@ void clear_need(FindUnderAirParams& p)
 	p.need_seen.clear();
 }
 
-void push_stats(lua_State* L, const FindUnderAirStats& s)
-{
-	lua_createtable(L, 0, s.error.empty() ? 7 : 8);
-	set_number_field(L, "mapblocks", s.mapblocks);
-	set_number_field(L, "parks", s.parks);
-	set_number_field(L, "need", s.need);
-	set_number_field(L, "ms", s.ms);
-	set_number_field(L, "work_ms", s.work_ms);
-	set_number_field(L, "scanned", s.scanned);
-	set_number_field(L, "matches", s.matches);
-	if (!s.error.empty()) {
-		lua_pushlstring(L, s.error.data(), s.error.size());
-		lua_setfield(L, -2, "error");
-	}
-}
-
-FindUnderAirStats snapshot_stats(const FindUnderAirParams& p)
+FindStats snapshot_stats(const FindUnderAirParams& p)
 {
 	using std::chrono::duration_cast;
 	using std::chrono::milliseconds;
@@ -138,7 +99,7 @@ FindUnderAirStats snapshot_stats(const FindUnderAirParams& p)
 	const auto total_ms = duration_cast<milliseconds>(elapsed).count();
 	const auto work_ms = p.work_ms + duration_cast<milliseconds>(live).count();
 
-	FindUnderAirStats s;
+	FindStats s;
 	s.mapblocks = static_cast<std::uint32_t>(p.view.block_count());
 	s.parks = p.parks;
 	s.need = static_cast<std::uint32_t>(p.need_blocks.size());
@@ -150,120 +111,30 @@ FindUnderAirStats snapshot_stats(const FindUnderAirParams& p)
 	return s;
 }
 
-void find_under_air_to_lua(lua_State* L, FindUnderAirResult& r)
-{
-	lua_pushboolean(L, r.suspended);
-	lua_setfield(L, -2, "suspended");
-	push_block_array(L, r.need_blocks);
-	lua_setfield(L, -2, "need_blocks");
-	push_stats(L, r.stats);
-	lua_setfield(L, -2, "stats");
-	if (r.suspended) {
-		return;
-	}
-	if (!r.stats.error.empty()) {
-		return;
-	}
-
-	CidLibrary& lib = CidLibrary::instance();
-	const int result_i = lua_gettop(L);
-
-	lua_createtable(L, 0, static_cast<int>(r.counts.size()));
-	if (r.counts_only) {
-		for (const auto& kv : r.counts) {
-			const std::string_view name = lib.name(kv.first);
-			if (name.empty()) {
-				continue;
-			}
-			lua_pushlstring(L, name.data(), name.size());
-			lua_pushnumber(L, static_cast<lua_Number>(kv.second));
-			lua_settable(L, -3);
-		}
-	} else {
-		const int nodes_i = lua_gettop(L);
-		int pos_i = 0;
-		if (r.all_positions) {
-			lua_createtable(L, static_cast<int>(r.hits.size()), 0);
-			pos_i = lua_gettop(L);
-		}
-
-		// One {x,y,z} table per hit. If all_positions is on, the same table
-		// is stored in result.positions (scan order) and in result.nodes[name]
-		// (lua_pushvalue alias, not a second allocation).
-		std::unordered_map<std::uint16_t, int> name_len;
-		name_len.reserve(r.counts.size());
-		int flat_i = 0;
-		for (const FindUnderAirHit& hit : r.hits) {
-			const std::string_view name = lib.name(hit.cid);
-			if (name.empty()) {
-				continue;
-			}
-			push_xyz(L, hit.pos.x, hit.pos.y, hit.pos.z);
-			if (pos_i != 0) {
-				lua_pushvalue(L, -1);
-				lua_rawseti(L, pos_i, ++flat_i);
-			}
-			lua_pushlstring(L, name.data(), name.size());
-			lua_rawget(L, nodes_i);
-			if (lua_type(L, -1) == LUA_TNIL) {
-				lua_pop(L, 1);
-				std::uint32_t hint = 0;
-				if (const auto it = r.counts.find(hit.cid); it != r.counts.end()) {
-					hint = it->second;
-				}
-				lua_createtable(L, static_cast<int>(hint), 0);
-				lua_pushlstring(L, name.data(), name.size());
-				lua_pushvalue(L, -2);
-				lua_rawset(L, nodes_i);
-			}
-			lua_insert(L, -2);
-			lua_rawseti(L, -2, ++name_len[hit.cid]);
-			lua_pop(L, 1);
-		}
-		if (pos_i != 0) {
-			lua_setfield(L, result_i, "positions");
-		}
-	}
-	lua_setfield(L, result_i, "nodes");
-
-	lua_createtable(L, 0, static_cast<int>(r.groups.size()));
-	for (const GroupQuery& g : r.groups) {
-		std::uint32_t n = 0;
-		for (std::uint16_t cid : g.members) {
-			if (const auto it = r.counts.find(cid); it != r.counts.end()) {
-				n += it->second;
-			}
-		}
-		lua_pushlstring(L, g.key.data(), g.key.size());
-		lua_pushnumber(L, static_cast<lua_Number>(n));
-		lua_settable(L, -3);
-	}
-	lua_setfield(L, result_i, "groups");
-}
-
 void find_under_air_post(FindUnderAirParams& p, bool park)
 {
 	auto out = std::make_unique<FindUnderAirResult>();
-	out->suspended = park;
+	out->result.suspended = park;
 	if (park) {
 		++p.parks;
-		out->need_blocks = p.need_blocks;
+		out->result.need_blocks = p.need_blocks;
 	} else if (p.error.empty()) {
-		out->all_positions = p.all_positions && !p.counts_only;
-		out->counts_only = p.counts_only;
-		out->groups = p.groups;
+		out->result.all_positions = p.all_positions && !p.counts_only;
+		out->result.counts_only = p.counts_only;
+		out->result.groups = p.groups;
 		if (!p.counts_only) {
-			out->hits = std::move(p.hits);
+			out->result.hits = std::move(p.hits);
 		}
-		detail::copy_wanted_counts(p.wanted, out->counts);
+		detail::copy_wanted_counts(p.wanted, out->result.counts);
 	}
 	out->stats = snapshot_stats(p);
 	if (park) {
-		out->stats.need = static_cast<std::uint32_t>(out->need_blocks.size());
+		out->stats.need = static_cast<std::uint32_t>(out->result.need_blocks.size());
 	} else {
 		out->stats.need = 0;
 	}
-	WorkerManager::instance().post_result(std::move(out), find_under_air_to_lua);
+	WorkerManager::instance().post_result(std::move(out),
+		detail::find_to_lua<FindUnderAirResult>);
 }
 
 void finish_ok(FindUnderAirParams& p)
@@ -339,7 +210,7 @@ void ensure_coverage(FindUnderAirParams& p)
 void scan_area(FindUnderAirParams& p)
 {
 	auto on_hit = [&](std::uint16_t cid, WorldPos pos) {
-		p.hits.push_back(FindUnderAirHit { cid, pos });
+		p.hits.push_back(FindHit { cid, pos });
 	};
 	detail::scan_area(p.view, p.minp, p.maxp, p.wanted, p.scanned, p.matches,
 		p.counts_only, UnderAir { &p.view }, on_hit);
