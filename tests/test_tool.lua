@@ -16,7 +16,7 @@ local function find_path_callback(result, params, stats)
 		cpathfind.highlight_path(path, pname)
 		return
 	end
-	chat_msg(pname, "A* failed to find path.")
+	chat_msg(pname, "Pathfinder failed to find path. Boo!")
 end
 
 function cpathfind._test_tool(itemstack, user, pointed_thing)
@@ -77,7 +77,7 @@ function cpathfind._test_tool(itemstack, user, pointed_thing)
 		chat_msg(pname, (err or "worker unavailable."))
 		return itemstack
 	end
-	chat_msg(pname, "A* job " .. job_id)
+	chat_msg(pname, "Path job " .. job_id)
 	return itemstack
 end
 
