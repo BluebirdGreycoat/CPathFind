@@ -15,7 +15,6 @@
 #include <vector>
 
 #include <boost/container/small_vector.hpp>
-#include <boost/static_string.hpp>
 #include <boost/unordered/unordered_flat_map.hpp>
 
 struct lua_State;
@@ -23,9 +22,54 @@ struct lua_State;
 namespace cpp {
 
 constexpr std::size_t kCidCount = 65536;
-constexpr std::size_t kCidNameMax = 63;
+constexpr std::size_t kCidNameInline = 40;
 
-using CidName = boost::static_strings::static_string<kCidNameMax>;
+// Nodename storage. Inline for the common case (<= 40 bytes); heap
+// if longer. Luanti has no nodename length cap besides serializeString16
+// (65535). Not null-terminated; use data()/size() or string_view.
+struct CidName {
+	void assign(const char* s, std::size_t n)
+	{
+		if (s == nullptr || n == 0) {
+			chars_.clear();
+			return;
+		}
+		chars_.assign(s, s + n);
+	}
+
+	void assign(std::string_view sv)
+	{
+		assign(sv.data(), sv.size());
+	}
+
+	const char* data() const
+	{
+		return chars_.data();
+	}
+
+	std::size_t size() const
+	{
+		return chars_.size();
+	}
+
+	bool empty() const
+	{
+		return chars_.empty();
+	}
+
+	void clear()
+	{
+		chars_.clear();
+	}
+
+	operator std::string_view() const
+	{
+		return {data(), size()};
+	}
+
+private:
+	boost::container::small_vector<char, kCidNameInline> chars_{};
+};
 
 enum CidFlag : std::uint8_t {
 	kCidWalkable    = 1 << 0,
