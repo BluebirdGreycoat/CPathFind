@@ -54,7 +54,7 @@ if not cpathfind.registered then
 	-- My custom game has a `reload` mod for hot-patching.
 	-- Only the `init.lua` needs to be registered.
 	-- Soft hook: optional, not a hard dependency.
-	if reload and reload.register_file then
+	if minetest.global_exists("reload") and reload.register_file then
 		reload.register_file("cpathfind:core",
 			cpathfind.modpath .. "/init.lua", false)
 	end
