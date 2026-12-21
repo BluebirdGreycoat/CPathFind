@@ -30,7 +30,6 @@ extern "C" {
 #include <array>
 #include <chrono>
 #include <cstdint>
-#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
@@ -108,63 +107,6 @@ struct FindNodesResult {
 // Empty dummy. Needed BlockPoses live on params.need_blocks across park.
 // Do not keep pointers into resume (use-after-free after settle).
 struct FindNodesResume {};
-
-lua_Number field_number(lua_State* L, int index, const char* name)
-{
-	lua_getfield(L, index, name);
-	if (!lua_isnumber(L, -1)) {
-		return luaL_error(L, LERR_EXPECTED_VECTOR_FIELD, name);
-	}
-	const lua_Number v = lua_tonumber(L, -1);
-	lua_pop(L, 1);
-	return v;
-}
-
-WorldPos check_world_pos(lua_State* L, int index)
-{
-	luaL_checktype(L, index, LUA_TTABLE);
-	const lua_Number nx = field_number(L, index, "x");
-	const lua_Number ny = field_number(L, index, "y");
-	const lua_Number nz = field_number(L, index, "z");
-	const lua_Number lo = static_cast<lua_Number>(
-		std::numeric_limits<std::int16_t>::min());
-	const lua_Number hi = static_cast<lua_Number>(
-		std::numeric_limits<std::int16_t>::max());
-	if (nx < lo || nx > hi || ny < lo || ny > hi || nz < lo || nz > hi) {
-		luaL_error(L, LERR_WORLDPOS_OUT_OF_RANGE);
-	}
-	return WorldPos {
-		static_cast<std::int16_t>(nx),
-		static_cast<std::int16_t>(ny),
-		static_cast<std::int16_t>(nz),
-	};
-}
-
-WorldPos check_named_pos(lua_State* L, int table, const char* name)
-{
-	lua_getfield(L, table, name);
-	if (!lua_istable(L, -1)) {
-		luaL_error(L, LERR_EXPECTED_FIELD, name);
-	}
-	const WorldPos pos = check_world_pos(L, -1);
-	lua_pop(L, 1);
-	return pos;
-}
-
-bool optional_bool(lua_State* L, int table, const char* name, bool def)
-{
-	lua_getfield(L, table, name);
-	if (lua_isnil(L, -1)) {
-		lua_pop(L, 1);
-		return def;
-	}
-	if (!lua_isboolean(L, -1)) {
-		luaL_error(L, LERR_EXPECTED_FIELD, name);
-	}
-	const auto v = lua_toboolean(L, -1);
-	lua_pop(L, 1);
-	return static_cast<bool>(v);
-}
 
 void sort_aabb(WorldPos& minp, WorldPos& maxp)
 {
@@ -306,20 +248,13 @@ void clear_need(FindNodesParams& p)
 void push_stats(lua_State* L, const FindNodesStats& s)
 {
 	lua_createtable(L, 0, s.error.empty() ? 7 : 8);
-	lua_pushnumber(L, static_cast<lua_Number>(s.mapblocks));
-	lua_setfield(L, -2, "mapblocks");
-	lua_pushnumber(L, static_cast<lua_Number>(s.parks));
-	lua_setfield(L, -2, "parks");
-	lua_pushnumber(L, static_cast<lua_Number>(s.need));
-	lua_setfield(L, -2, "need");
-	lua_pushnumber(L, static_cast<lua_Number>(s.ms));
-	lua_setfield(L, -2, "ms");
-	lua_pushnumber(L, static_cast<lua_Number>(s.work_ms));
-	lua_setfield(L, -2, "work_ms");
-	lua_pushnumber(L, static_cast<lua_Number>(s.scanned));
-	lua_setfield(L, -2, "scanned");
-	lua_pushnumber(L, static_cast<lua_Number>(s.matches));
-	lua_setfield(L, -2, "matches");
+	set_number_field(L, "mapblocks", s.mapblocks);
+	set_number_field(L, "parks", s.parks);
+	set_number_field(L, "need", s.need);
+	set_number_field(L, "ms", s.ms);
+	set_number_field(L, "work_ms", s.work_ms);
+	set_number_field(L, "scanned", s.scanned);
+	set_number_field(L, "matches", s.matches);
 	if (!s.error.empty()) {
 		lua_pushlstring(L, s.error.data(), s.error.size());
 		lua_setfield(L, -2, "error");
@@ -710,13 +645,7 @@ static int l_begin_find_nodes(lua_State* L)
 	params->all_positions = optional_bool(L, 1, "all_positions", false);
 
 	const PostStatus st = begin_find_nodes(std::move(params));
-	if (!st.success) {
-		lua_pushnil(L);
-		lua_pushliteral(L, LERR_FAILED_TO_QUEUE);
-		return 2;
-	}
-	lua_pushnumber(L, static_cast<lua_Number>(st.job_id));
-	return 1;
+	return push_job_id(L, st.success, st.job_id, LERR_FAILED_TO_QUEUE);
 }
 
 static int l_resume_find_nodes(lua_State* L)
@@ -725,23 +654,15 @@ static int l_resume_find_nodes(lua_State* L)
 
 	const JobId id = static_cast<JobId>(luaL_checknumber(L, 1));
 	const PostStatus st = resume_find_nodes(id);
-	if (!st.success) {
-		lua_pushnil(L);
-		lua_pushliteral(L, LERR_FAILED_TO_RESUME);
-		return 2;
-	}
-	lua_pushnumber(L, static_cast<lua_Number>(st.job_id));
-	return 1;
+	return push_job_id(L, st.success, st.job_id, LERR_FAILED_TO_RESUME);
 }
 
 } // extern "C"
 
 void register_find_nodes(lua_State* L)
 {
-	lua_pushcfunction(L, l_begin_find_nodes);
-	lua_setfield(L, -2, "begin_find_nodes");
-	lua_pushcfunction(L, l_resume_find_nodes);
-	lua_setfield(L, -2, "resume_find_nodes");
+	set_cfunction(L, "begin_find_nodes", l_begin_find_nodes);
+	set_cfunction(L, "resume_find_nodes", l_resume_find_nodes);
 }
 
 } // namespace cpp

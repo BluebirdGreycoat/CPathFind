@@ -7,6 +7,7 @@ extern "C" {
 }
 
 #include "path_opts.hpp"
+#include "l_utils.hpp"
 #include "lua_errors.hpp"
 
 #include <algorithm>
@@ -17,110 +18,6 @@ extern "C" {
 
 namespace cpp {
 namespace {
-
-int absindex(lua_State* L, int index)
-{
-	return (index > 0 || index <= LUA_REGISTRYINDEX)
-		? index
-		: lua_gettop(L) + index + 1;
-}
-
-lua_Number field_number(lua_State* L, int index, const char* name)
-{
-	lua_getfield(L, index, name);
-	if (!lua_isnumber(L, -1)) {
-		return luaL_error(L, LERR_EXPECTED_VECTOR_FIELD, name);
-	}
-	const lua_Number v = lua_tonumber(L, -1);
-	lua_pop(L, 1);
-	return v;
-}
-
-WorldPos check_world_pos(lua_State* L, int index)
-{
-	luaL_checktype(L, index, LUA_TTABLE);
-	const lua_Number nx = field_number(L, index, "x");
-	const lua_Number ny = field_number(L, index, "y");
-	const lua_Number nz = field_number(L, index, "z");
-	const lua_Number lo = static_cast<lua_Number>(
-		std::numeric_limits<std::int16_t>::min());
-	const lua_Number hi = static_cast<lua_Number>(
-		std::numeric_limits<std::int16_t>::max());
-	if (nx < lo || nx > hi || ny < lo || ny > hi || nz < lo || nz > hi) {
-		luaL_error(L, LERR_WORLDPOS_OUT_OF_RANGE);
-	}
-	return WorldPos {
-		static_cast<std::int16_t>(nx),
-		static_cast<std::int16_t>(ny),
-		static_cast<std::int16_t>(nz),
-	};
-}
-
-WorldPos check_named_pos(lua_State* L, int table, const char* name)
-{
-	lua_getfield(L, table, name);
-	if (!lua_istable(L, -1)) {
-		luaL_error(L, LERR_EXPECTED_FIELD, name);
-	}
-	const WorldPos pos = check_world_pos(L, -1);
-	lua_pop(L, 1);
-	return pos;
-}
-
-std::uint16_t optional_u16(lua_State* L, int table, const char* name,
-	std::uint16_t def, std::uint16_t lo, std::uint16_t hi)
-{
-	lua_getfield(L, table, name);
-	if (lua_isnil(L, -1)) {
-		lua_pop(L, 1);
-		return def;
-	}
-	if (!lua_isnumber(L, -1)) {
-		luaL_error(L, LERR_EXPECTED_FIELD, name);
-	}
-	const lua_Number v = lua_tonumber(L, -1);
-	lua_pop(L, 1);
-	if (v != std::floor(v) || v < static_cast<lua_Number>(lo)
-		|| v > static_cast<lua_Number>(hi)) {
-		luaL_error(L, LERR_FIELD_OUT_OF_RANGE, name);
-	}
-	return static_cast<std::uint16_t>(v);
-}
-
-std::uint32_t optional_u32(lua_State* L, int table, const char* name,
-	std::uint32_t def, std::uint32_t lo, std::uint32_t hi)
-{
-	lua_getfield(L, table, name);
-	if (lua_isnil(L, -1)) {
-		lua_pop(L, 1);
-		return def;
-	}
-	if (!lua_isnumber(L, -1)) {
-		luaL_error(L, LERR_EXPECTED_FIELD, name);
-	}
-	const lua_Number v = lua_tonumber(L, -1);
-	lua_pop(L, 1);
-	if (v != std::floor(v) || v < static_cast<lua_Number>(lo)
-		|| v > static_cast<lua_Number>(hi)) {
-		luaL_error(L, LERR_FIELD_OUT_OF_RANGE, name);
-	}
-	return static_cast<std::uint32_t>(v);
-}
-
-bool optional_bool(lua_State* L, int table, const char* name, bool def)
-{
-	lua_getfield(L, table, name);
-	if (lua_isnil(L, -1)) {
-		lua_pop(L, 1);
-		return def;
-	}
-	if (!lua_isboolean(L, -1)) {
-		luaL_error(L, LERR_EXPECTED_FIELD, name);
-	}
-	const auto v = lua_toboolean(L, -1);
-	lua_pop(L, 1);
-	return static_cast<bool>(v);
-}
 
 HeuristicKind optional_heuristic(lua_State* L, int table)
 {

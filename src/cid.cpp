@@ -8,6 +8,7 @@ extern "C" {
 }
 
 #include "cid.hpp"
+#include "l_utils.hpp"
 #include "worker.hpp"
 #include "macro_common.hpp"
 
@@ -304,8 +305,7 @@ static int l_load_cid_info(lua_State* L)
 
 void register_cid(lua_State* L)
 {
-	lua_pushcfunction(L, l_load_cid_info);
-	lua_setfield(L, -2, "load_cid_info");
+	set_cfunction(L, "load_cid_info", l_load_cid_info);
 }
 
 } // namespace cpp

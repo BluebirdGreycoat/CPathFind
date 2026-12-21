@@ -8,13 +8,12 @@ extern "C" {
 }
 
 #include "map_manager.hpp"
+#include "l_utils.hpp"
 #include "vmanip.hpp"
-#include "lua_errors.hpp"
 
 #include <array>
 #include <chrono>
 #include <cstring>
-#include <limits>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -164,41 +163,6 @@ void MapManager::drop_blocks(std::vector<BlockPos> pos)
 	}
 }
 
-namespace {
-
-lua_Number field_number(lua_State* L, int index, const char* name)
-{
-	lua_getfield(L, index, name);
-	if (!lua_isnumber(L, -1)) {
-		return luaL_error(L, LERR_EXPECTED_VECTOR_FIELD, name);
-	}
-	const lua_Number v = lua_tonumber(L, -1);
-	lua_pop(L, 1);
-	return v;
-}
-
-BlockPos check_block_pos(lua_State* L, int index)
-{
-	luaL_checktype(L, index, LUA_TTABLE);
-	const lua_Number nx = field_number(L, index, "x");
-	const lua_Number ny = field_number(L, index, "y");
-	const lua_Number nz = field_number(L, index, "z");
-	const lua_Number lo = static_cast<lua_Number>(
-		std::numeric_limits<std::int16_t>::min());
-	const lua_Number hi = static_cast<lua_Number>(
-		std::numeric_limits<std::int16_t>::max());
-	if (nx < lo || nx > hi || ny < lo || ny > hi || nz < lo || nz > hi) {
-		luaL_error(L, LERR_BLOCKPOS_OUT_OF_RANGE);
-	}
-	return BlockPos {
-		static_cast<std::int16_t>(nx),
-		static_cast<std::int16_t>(ny),
-		static_cast<std::int16_t>(nz),
-	};
-}
-
-} // namespace
-
 extern "C" {
 
 static int l_push_blocks(lua_State* L)
@@ -240,12 +204,9 @@ static int l_drop_blocks(lua_State* L)
 
 void register_map_manager(lua_State* L)
 {
-	lua_pushcfunction(L, l_push_blocks);
-	lua_setfield(L, -2, "push_blocks");
-	lua_pushcfunction(L, l_evict_blocks);
-	lua_setfield(L, -2, "evict_blocks");
-	lua_pushcfunction(L, l_drop_blocks);
-	lua_setfield(L, -2, "drop_blocks");
+	set_cfunction(L, "push_blocks", l_push_blocks);
+	set_cfunction(L, "evict_blocks", l_evict_blocks);
+	set_cfunction(L, "drop_blocks", l_drop_blocks);
 }
 
 } // namespace cpp
