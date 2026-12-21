@@ -1,9 +1,10 @@
 #pragma once
 
-// Worker-thread find-nodes scan shared by find_nodes job packages.
-// No lua_*. Templates and CidWanted live here so later "find under
-// conditions" jobs (e.g. under air) reuse the covering-block walk and
-// replace Extra rather than rewriting scan_block.
+// Find-nodes scan and result payload shared by find_nodes job packages.
+// Scan templates and CidWanted are worker-thread (no lua_*). Result
+// to_lua runs on the server thread from poll_results. Later "find under
+// conditions" jobs reuse the covering-block walk and replace Extra
+// rather than rewriting scan_block.
 
 #include "cid.hpp"
 #include "map_view.hpp"
@@ -20,6 +21,8 @@
 #include <unordered_set>
 #include <utility>
 #include <vector>
+
+struct lua_State;
 
 namespace cpp {
 namespace detail {
@@ -38,6 +41,42 @@ struct GroupQuery {
 	std::string key;
 	std::vector<std::uint16_t> members;
 };
+
+struct FindHit {
+	std::uint16_t cid = 0;
+	WorldPos pos {};
+};
+
+struct FindStats {
+	std::uint32_t mapblocks = 0;
+	std::uint32_t parks = 0;
+	std::uint32_t need = 0;
+	std::uint32_t ms = 0;
+	std::uint32_t work_ms = 0;
+	std::uint32_t scanned = 0;
+	std::uint32_t matches = 0;
+	std::string error;
+};
+
+// Shared find-nodes callback payload. Each job Result holds this plus
+// a FindStats member.
+struct FindResult {
+	bool suspended = false;
+	bool all_positions = false;
+	bool counts_only = false;
+	std::vector<BlockPos> need_blocks;
+	std::vector<GroupQuery> groups;
+	std::unordered_map<std::uint16_t, std::uint32_t> counts;
+	std::vector<FindHit> hits;
+};
+
+void find_result_to_lua(lua_State* L, FindResult& r, const FindStats& stats);
+
+template<typename Result>
+void find_to_lua(lua_State* L, Result& r)
+{
+	find_result_to_lua(L, r.result, r.stats);
+}
 
 // Dense 64k tables and the compact CID array live together. Translate
 // starts on the array (specialized groups: lava, chest) and promotes to

@@ -5,9 +5,9 @@
 // poll, register_* for Lua fields, one call from luaopen_cpathfind, and
 // the why/what/how on the Lua `suspended` vs JobReturn.suspend split.
 //
-// Scan lives in find_common. This package replaces Extra with UnderAir
-// and extends the ensure cuboid by one node in +Y. Lua copies nodenames
-// as-is; name/group -> CID runs on the worker.
+// Scan and result to_lua live in find_common. This package replaces Extra
+// with UnderAir and extends the ensure cuboid by one node in +Y. Lua
+// copies nodenames as-is; name/group -> CID runs on the worker.
 
 struct lua_State;
 
