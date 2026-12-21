@@ -104,42 +104,6 @@ struct FindNodesResult {
 // Do not keep pointers into resume (use-after-free after settle).
 struct FindNodesResume {};
 
-// Copy query strings only. Name/group -> CID is translate_queries on
-// the worker. Bad types set params.error; do not luaL_error so the
-// callback can report API misuse.
-void copy_nodenames(lua_State* L, int table, FindNodesParams& p)
-{
-	lua_getfield(L, table, "nodenames");
-	const int t = lua_type(L, -1);
-	if (t == LUA_TSTRING) {
-		std::size_t n = 0;
-		const char* s = lua_tolstring(L, -1, &n);
-		p.queries.emplace_back(s, n);
-		lua_pop(L, 1);
-		return;
-	}
-	if (t != LUA_TTABLE) {
-		p.error = kApiMisuse;
-		lua_pop(L, 1);
-		return;
-	}
-	const int n = static_cast<int>(lua_objlen(L, -1));
-	p.queries.reserve(static_cast<std::size_t>(n));
-	for (int i = 1; i <= n; ++i) {
-		lua_rawgeti(L, -1, i);
-		if (lua_type(L, -1) != LUA_TSTRING) {
-			p.error = kApiMisuse;
-			lua_pop(L, 2);
-			return;
-		}
-		std::size_t len = 0;
-		const char* s = lua_tolstring(L, -1, &len);
-		p.queries.emplace_back(s, len);
-		lua_pop(L, 1);
-	}
-	lua_pop(L, 1);
-}
-
 void clear_need(FindNodesParams& p)
 {
 	p.need_blocks.clear();
@@ -447,7 +411,9 @@ static int l_begin_find_nodes(lua_State* L)
 	params->minp = check_named_pos(L, 1, "minp");
 	params->maxp = check_named_pos(L, 1, "maxp");
 	detail::sort_aabb(params->minp, params->maxp);
-	copy_nodenames(L, 1, *params);
+	if (!copy_named_string_list(L, 1, "nodenames", params->queries)) {
+		params->error = detail::kApiMisuse;
+	}
 	params->all_positions = optional_bool(L, 1, "all_positions", false);
 	params->counts_only = optional_bool(L, 1, "counts_only", false);
 
