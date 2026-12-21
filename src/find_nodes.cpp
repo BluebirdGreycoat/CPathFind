@@ -7,7 +7,7 @@
 //
 // Copy this package for later "find nodes under conditions" jobs: keep
 // bulk-ensure and the CID-only voxel walk, and replace the predicate
-// inside scan_area. Names and groups translate only at entry and finish.
+// inside scan_block. Names and groups translate only at entry and finish.
 
 extern "C" {
 #include <lua.h>
@@ -494,6 +494,75 @@ void ensure_coverage(FindNodesParams& p)
 	}
 }
 
+// Overlap of local [0, 15] with [minp - origin, maxp - origin] on one
+// axis. origin is world of local 0 (block << 4). Interior blocks get
+// the full 16; edges clip to the AABB. False if this axis misses.
+bool clip_local(std::int32_t origin, int minp, int maxp, int& lo, int& hi)
+{
+	lo = std::max(0, minp - static_cast<int>(origin));
+	hi = std::min(kMapBlockSize - 1, maxp - static_cast<int>(origin));
+	return lo <= hi;
+}
+
+// One mapblock as a unit: local lookup, then dense CID walk of the AABB
+// overlap. Local z, y, x (x-fastest) so loads are sequential in
+// MapBlock::data() (index = lz * 256 + ly * 16 + lx). WorldPos is
+// origin + local, in int32 so a negative block index << 4 does not wrap
+// int16 early. Replace the wanted[] predicate here for later "find
+// under conditions" jobs.
+void scan_block(FindNodesParams& p, BlockPos bp)
+{
+	const std::int32_t ox = static_cast<std::int32_t>(bp.x)
+		<< kMapBlockSizeBits;
+	const std::int32_t oy = static_cast<std::int32_t>(bp.y)
+		<< kMapBlockSizeBits;
+	const std::int32_t oz = static_cast<std::int32_t>(bp.z)
+		<< kMapBlockSizeBits;
+	int lx0 = 0;
+	int lx1 = 0;
+	int ly0 = 0;
+	int ly1 = 0;
+	int lz0 = 0;
+	int lz1 = 0;
+	if (!clip_local(ox, p.minp.x, p.maxp.x, lx0, lx1)
+		|| !clip_local(oy, p.minp.y, p.maxp.y, ly0, ly1)
+		|| !clip_local(oz, p.minp.z, p.maxp.z, lz0, lz1)) {
+		return;
+	}
+	const MapBlock* blk = p.view.block(bp);
+	if (!blk) {
+		return;
+	}
+	const auto& data = blk->data();
+	for (int lz = lz0; lz <= lz1; ++lz) {
+		for (int ly = ly0; ly <= ly1; ++ly) {
+			const std::size_t row = static_cast<std::size_t>(
+				(lz * kMapBlockSize + ly) * kMapBlockSize + lx0);
+			const MapNode* node = data.data() + row;
+			for (int lx = lx0; lx <= lx1; ++lx, ++node) {
+				++p.scanned;
+				const std::uint16_t cid = node->param0;
+				if (!p.wanted[cid]) {
+					continue;
+				}
+				++p.counts[cid];
+				++p.matches;
+				p.hits.push_back(FindNodesHit {
+					cid,
+					WorldPos {
+						static_cast<std::int16_t>(ox + lx),
+						static_cast<std::int16_t>(oy + ly),
+						static_cast<std::int16_t>(oz + lz),
+					},
+				});
+			}
+		}
+	}
+}
+
+// Covering mapblocks in Z, Y, X. Each 16^3 is looked up once and
+// scanned as a unit. This is not a world-linear AABB walk, which would
+// hop between snapshots at every 16-node boundary.
 void scan_area(FindNodesParams& p)
 {
 	const BlockPos bmin = world_to_block(p.minp);
@@ -504,83 +573,15 @@ void scan_area(FindNodesParams& p)
 	const int y1 = bmax.y;
 	const int z0 = bmin.z;
 	const int z1 = bmax.z;
-	const int minx = p.minp.x;
-	const int miny = p.minp.y;
-	const int minz = p.minp.z;
-	const int maxx = p.maxp.x;
-	const int maxy = p.maxp.y;
-	const int maxz = p.maxp.z;
-
-	// Outer loops walk covering mapblocks in Z, Y, X. Inner loops walk
-	// local z, y, x (x-fastest) so CID loads are sequential in
-	// MapBlock::data() (index = lz * 256 + ly * 16 + lx).
-	//
-	// Edge blocks are clipped to the node AABB: lx0..lx1 is the overlap
-	// of [0,15] with [minp - origin, maxp - origin]. Interior blocks
-	// use the full 16^3. WorldPos is origin + local, computed in int32
-	// so a negative block index shifted by 4 does not wrap int16 early.
 	for (int bz = z0; bz <= z1; ++bz) {
-		const std::int32_t oz = static_cast<std::int32_t>(bz)
-			<< kMapBlockSizeBits;
-		const int lz0 = std::max(0, minz - static_cast<int>(oz));
-		const int lz1 = std::min(kMapBlockSize - 1,
-			maxz - static_cast<int>(oz));
-		if (lz0 > lz1) {
-			continue;
-		}
 		for (int by = y0; by <= y1; ++by) {
-			const std::int32_t oy = static_cast<std::int32_t>(by)
-				<< kMapBlockSizeBits;
-			const int ly0 = std::max(0, miny - static_cast<int>(oy));
-			const int ly1 = std::min(kMapBlockSize - 1,
-				maxy - static_cast<int>(oy));
-			if (ly0 > ly1) {
-				continue;
-			}
 			for (int bx = x0; bx <= x1; ++bx) {
-				const std::int32_t ox = static_cast<std::int32_t>(bx)
-					<< kMapBlockSizeBits;
-				const int lx0 = std::max(0, minx - static_cast<int>(ox));
-				const int lx1 = std::min(kMapBlockSize - 1,
-					maxx - static_cast<int>(ox));
-				if (lx0 > lx1) {
-					continue;
-				}
 				const BlockPos bp {
 					static_cast<std::int16_t>(bx),
 					static_cast<std::int16_t>(by),
 					static_cast<std::int16_t>(bz),
 				};
-				const MapBlock* blk = p.view.block(bp);
-				if (!blk) {
-					continue;
-				}
-				const auto& data = blk->data();
-				for (int lz = lz0; lz <= lz1; ++lz) {
-					for (int ly = ly0; ly <= ly1; ++ly) {
-						const std::size_t row = static_cast<std::size_t>(
-							(lz * kMapBlockSize + ly) * kMapBlockSize
-								+ lx0);
-						const MapNode* node = data.data() + row;
-						for (int lx = lx0; lx <= lx1; ++lx, ++node) {
-							++p.scanned;
-							const std::uint16_t cid = node->param0;
-							if (!p.wanted[cid]) {
-								continue;
-							}
-							++p.counts[cid];
-							++p.matches;
-							p.hits.push_back(FindNodesHit {
-								cid,
-								WorldPos {
-									static_cast<std::int16_t>(ox + lx),
-									static_cast<std::int16_t>(oy + ly),
-									static_cast<std::int16_t>(oz + lz),
-								},
-							});
-						}
-					}
-				}
+				scan_block(p, bp);
 			}
 		}
 	}
