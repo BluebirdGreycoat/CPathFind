@@ -9,3 +9,8 @@ cpathfind.BOOST_LIBDIR (directory containing libboost_context) string ""
 # Number of native worker threads. Read once when the library starts.
 # Restart the Luanti process after changing this.
 cpathfind.THREAD_COUNT (pathfinding worker thread count) int 2 1
+
+# Unused MapBlock cache entries older than this many seconds are dropped
+# on the 60s evict tick. Read once when the library starts. Restart the
+# Luanti process after changing this. Default 1800 (30 minutes); minimum 60.
+cpathfind.MAPCACHE_TIMEOUT (map cache unused-block timeout in seconds) int 1800 60

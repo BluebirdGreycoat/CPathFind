@@ -187,6 +187,14 @@ The library's worker thread pool size is `cpathfind.THREAD_COUNT`
 cpathfind.THREAD_COUNT = 2
 ```
 
+Unused map-cache blocks older than `cpathfind.MAPCACHE_TIMEOUT` seconds
+are dropped (default **1800**, 30 minutes). Values below 60 are raised to
+60. Changing it requires a restart.
+
+```
+cpathfind.MAPCACHE_TIMEOUT = 1800
+```
+
 ## Building
 
 `build.sh` always runs `host_probe` (`make -C src/deps`) and then the

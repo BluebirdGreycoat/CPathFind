@@ -5,6 +5,8 @@
 -- from host minetest.conf and passes them as NAME=VALUE arguments.
 -- build.sh exports those and overrides the process environment.
 -- Worker pool size is cpathfind.THREAD_COUNT (default 2), read at initialize.
+-- Map-cache unused-block age is cpathfind.MAPCACHE_TIMEOUT (default 1800
+-- seconds), read at initialize.
 
 local BUILD_PATH_KEYS = {
 	"ENGINE_ROOT",
@@ -53,6 +55,8 @@ function cpathfind.run_build(secenv)
 end
 
 local DEFAULT_THREAD_COUNT = 2
+local DEFAULT_MAPCACHE_TIMEOUT = 30 * 60
+local MIN_MAPCACHE_TIMEOUT = 60
 
 local function worker_thread_count()
 	local raw = minetest.settings:get("cpathfind.THREAD_COUNT")
@@ -68,14 +72,38 @@ local function worker_thread_count()
 	return n
 end
 
+local function mapcache_timeout()
+	local raw = minetest.settings:get("cpathfind.MAPCACHE_TIMEOUT")
+	local n = tonumber(raw)
+	if type(n) ~= "number" or n ~= math.floor(n)
+			or n == math.huge then
+		if raw ~= nil and raw ~= "" then
+			minetest.log("warning", "[cpathfind] invalid cpathfind.MAPCACHE_TIMEOUT="
+				.. tostring(raw) .. ", using " .. DEFAULT_MAPCACHE_TIMEOUT)
+		end
+		return DEFAULT_MAPCACHE_TIMEOUT
+	end
+	if n < MIN_MAPCACHE_TIMEOUT then
+		if raw ~= nil and raw ~= "" then
+			minetest.log("warning", "[cpathfind] cpathfind.MAPCACHE_TIMEOUT="
+				.. tostring(raw) .. " is below " .. MIN_MAPCACHE_TIMEOUT
+				.. ", using " .. MIN_MAPCACHE_TIMEOUT)
+		end
+		return MIN_MAPCACHE_TIMEOUT
+	end
+	return n
+end
+
 function cpathfind.initialize()
 	local native = cpathfind.native
 	if not native then
 		return nil
 	end
 	local n = worker_thread_count()
+	local timeout = mapcache_timeout()
 	minetest.log("action", "[cpathfind] worker thread count: " .. n)
-	return native.initialize(n)
+	minetest.log("action", "[cpathfind] map cache timeout: " .. timeout .. "s")
+	return native.initialize(n, timeout)
 end
 
 function cpathfind.shutdown()

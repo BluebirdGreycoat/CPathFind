@@ -21,7 +21,9 @@ extern "C" {
 #include "l_utils.hpp"
 #include "macro_common.hpp"
 
+#include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <limits>
 #include <vector>
 
@@ -39,6 +41,15 @@ static int l_initialize(lua_State* L)
 		}
 	}
 	cpp::WorkerManager::instance().start(n);
+	if (lua_gettop(L) >= 2 && lua_isnumber(L, 2)) {
+		const lua_Number v = lua_tonumber(L, 2);
+		if (v >= 0.0 && v == std::floor(v)
+				&& v <= static_cast<lua_Number>(
+					std::numeric_limits<std::int64_t>::max())) {
+			cpp::MapManager::instance().set_evict_age(
+				std::chrono::seconds(static_cast<std::int64_t>(v)));
+		}
+	}
 	lua_pushboolean(L, 1);
 	return 1;
 }
