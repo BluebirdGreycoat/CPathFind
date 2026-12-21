@@ -1,0 +1,51 @@
+function cpathfind.begin_find_nodes(opts, on_done, userdata)
+	local E = cpathfind.native
+	if not E then
+		return nil, "cpathfind: not loaded"
+	end
+	local job_id, err = E.begin_find_nodes(opts)
+	cpathfind.record_job_callback(job_id, on_done, userdata)
+	return job_id, err
+end
+
+function cpathfind.resume_find_nodes(job_id)
+	local E = cpathfind.native
+	if not E then
+		return nil, "cpathfind: not loaded"
+	end
+	return E.resume_find_nodes(job_id)
+end
+
+-- Parks and resume stay inside this mod. Client callback sees the
+-- final result table only.
+local function find_nodes_callback(status, params)
+	local resume = params.resume
+	if cpathfind.finish_or_resume(status, resume) then
+		return
+	end
+	params.finisher({
+		node_counts = status.node_counts or {},
+		group_counts = status.group_counts or {},
+		node_positions = status.node_positions or {},
+	}, params.userdata, status.stats)
+end
+
+-- Client docs: mods/cpathfind/API.md (`cpathfind.find_nodes_in_area`).
+
+function cpathfind.find_nodes_in_area(args, finisher, userdata)
+	if not cpathfind.native then
+		return nil, "cpathfind: not loaded"
+	end
+	if type(args) ~= "table" then
+		return nil, "cpathfind: expected argument table"
+	end
+	if type(finisher) ~= "function" then
+		return nil, "cpathfind: expected callback"
+	end
+
+	return cpathfind.begin_find_nodes(args, find_nodes_callback, {
+		finisher = finisher,
+		userdata = userdata,
+		resume = cpathfind.resume_find_nodes,
+	})
+end

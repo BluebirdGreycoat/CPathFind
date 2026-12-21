@@ -1,7 +1,7 @@
 #pragma once
 
-// Per-job window onto MapManager snapshots. One pathfind job owns a
-// MapView in its params; the view is not shared and has no mutex.
+// Per-job window onto MapManager snapshots. One job owns a MapView in
+// its params; the view is not shared and has no mutex.
 
 #include "cid.hpp"
 #include "mapblock.hpp"
@@ -57,7 +57,7 @@ struct NodeInfo {
 
 // Lifetime counters for one job's MapView. hits/misses are index();
 // cache_hits/cache_misses are ensure() vs MapManager; last_hits is the
-// in-block shortcut inside block_at.
+// in-block shortcut inside block().
 struct MapViewCacheStats {
 	std::uint32_t hits = 0;
 	std::uint32_t misses = 0;
@@ -79,6 +79,11 @@ public:
 	// still a hit (cid flags, usually unwalkable).
 	std::optional<NodeInfo> index(WorldPos pos);
 
+	// Local lookup only. Nullptr means the block is not in this view;
+	// call ensure, then block again. Does not copy CID flags (unlike
+	// index). Use this for CID-only scans of MapBlock::data().
+	const MapBlock* block(BlockPos pos);
+
 	std::size_t block_count() const
 	{
 		return blocks_.size();
@@ -90,8 +95,6 @@ public:
 	}
 
 private:
-	const MapBlock* block_at(BlockPos pos);
-
 	std::unordered_map<BlockPos, std::shared_ptr<const MapBlock>, BlockPosHash>
 		blocks_;
 	BlockPos last_pos_ {};

@@ -251,15 +251,125 @@ local job_id, err = cpathfind.find_path({
 end, userdata)
 ```
 
+# cpathfind.find_nodes_in_area
+
+High-level non-blocking find-nodes-in-area. The scan runs inside the binary.
+The client callback sees a result table plus stats. Parks stay inside this
+mod.
+
+This is not `core.find_nodes_in_area`: it does not block the server thread
+for the scan, it always returns the three-key table below (no `grouped`
+flag), it includes group counts, and missing mapblocks are loaded through
+the map cache instead of treated as `ignore`.
+
+## Call
+
+```lua
+local job_id, err = cpathfind.find_nodes_in_area(args, on_done, userdata)
+```
+
+`args` is read immediately; the caller table is not mutated. Unknown keys
+on `args` are ignored.
+
+### Immediate returns
+
+- `job_id` (number): queued. The callback runs later from the poll loop.
+- `nil, err` (string):
+  - `"cpathfind: not loaded"` — native library missing.
+  - `"cpathfind: expected argument table"`
+  - `"cpathfind: expected callback"`
+  - `"cpathfind: failed to queue"` — worker would not accept the job.
+  - `"cpathfind: not initialized"` — library closed.
+
+Bad field types/ranges on the options table __raise__ (`luaL_error`) instead
+of returning `nil, err`. Do not pass malformed arguments.
+
+There is no cancel API. Dropping the callback is not supported once posted.
+
+### Callback
+
+```lua
+function on_done(result, userdata, stats)
+```
+
+Called __once__, on the final result only.
+
+- `result`: table
+  - `node_counts`: `{ ["mod:stone"] = 12, ... }`. Explicitly named nodes
+    appear even at 0. Nodes found only via `"group:..."` appear only if
+    count > 0.
+  - `group_counts`: `{ ["group:tree"] = 4, ... }` keyed by the query
+    string as given. Requested groups appear even at 0.
+  - `node_positions`: `{ ["mod:stone"] = { {x, y, z}, ... }, ... }` only
+    for names with hits. Integers (engine `v3s16`). Scan order is
+    mapblock Z, Y, X then local z, y, x (x-fastest).
+- `userdata`: the third argument to `find_nodes_in_area`, or `nil`.
+- `stats`: table of running totals for that job (see below). Present on
+  success.
+
+An empty `nodenames` list still yields this table (empty/zero maps), not
+`nil`.
+
+## Options (`args`)
+
+Required: `minp`, `maxp`, `nodenames`. Everything else may be omitted
+(`nil`).
+
+Positions are tables with numeric `x`, `y`, `z` in __int16__ range
+(`-32768..32767`). Use integer node coordinates; fractions truncate toward
+zero. `minp` and `maxp` may be given in any order; each axis is sorted
+internally like Luanti `sortBoxVerticies`.
+
+Inclusive AABB volume must be ≤ 150000000 (engine `MAX_WORKING_VOLUME`).
+Over that __raises__. A max-size scan can occupy a worker until it
+finishes: this call does not time-slice. The job bulk-ensures every
+covering mapblock first, so it parks at most once for missing map data.
+
+| Field | Default | Notes |
+| --- | --- | --- |
+| `minp` | required | `{x, y, z}` |
+| `maxp` | required | `{x, y, z}` |
+| `nodenames` | required | one string, or a dense 1-based array of strings. Mix of `"mod:node"` and `"group:foo"`. Unknown names/groups are skipped. Sparse tables truncate at the first hole. |
+
+## Stats
+
+Third callback argument. Counters are job lifetime totals.
+
+| Field | Meaning |
+| --- | --- |
+| `mapblocks` | blocks in this job's map view |
+| `parks` | need-data yields (`0` on a warm cache; `1` on a cold cuboid) |
+| `need` | mapblocks requested on the last park (`0` on finish) |
+| `ms` | wall time from post to this result, includes server delays |
+| `work_ms` | time actually running the scan |
+| `scanned` | voxels visited |
+| `matches` | voxels that matched the CID filter |
+
+## Example
+
+```lua
+local job_id, err = cpathfind.find_nodes_in_area({
+	minp = {x = 0, y = 0, z = 0},
+	maxp = {x = 15, y = 15, z = 15},
+	nodenames = {"default:stone", "group:tree"},
+}, function(result, user, stats)
+	-- result.node_counts["default:stone"]
+	-- result.group_counts["group:tree"]
+	-- result.node_positions["default:stone"]
+end, userdata)
+```
+
+Operator smoke test (`server` privilege): `/cpathfind_find_nodes [radius] [nodenames...]`. After C++ changes, fully exit Luanti so autobuild remaps `cpathfind.so`. Compare a modest AABB with `core.find_nodes_in_area(..., true)` for the same names: positions per nodename should match (order may differ). Group counts should equal the sum of member node counts. A cold cache parks once (`stats.parks == 1`); a repeat of the same AABB parks 0.
+
 # Map cache
 
-Process-lifetime 16³ MapBlock snapshots. Pathfind jobs read this cache
-and yield to other jobs whenever a block it needs is missing. (The cache and
-supporting Lua-side mod code is responsible for fetching blocks from the
-server.) These APIs pre-warm or invalidate the cache.
+Process-lifetime 16³ MapBlock snapshots. Jobs read this cache and yield
+whenever a block they need is missing. (The cache and supporting Lua-side
+mod code is responsible for fetching blocks from the server.) These APIs
+pre-warm or invalidate the cache.
 
-If the map cache is modified while a pathfind job holds a snapshot of its
-blocks, that job continues to use its existing snapshot until completion.
+If the map cache is modified while a job holds a snapshot of its blocks,
+that job continues to use its existing snapshot until completion.
 
 ## `cpathfind.push_blocks`
 

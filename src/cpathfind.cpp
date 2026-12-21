@@ -12,6 +12,7 @@ extern "C" {
 #include "dijkstra.hpp"
 #include "echo.hpp"
 #include "echo_coro.hpp"
+#include "find_nodes.hpp"
 #include "map_manager.hpp"
 #include "vmanip.hpp"
 #include "worker.hpp"
@@ -67,7 +68,7 @@ static int l_poll_results(lua_State* L)
 // Library opener.
 int luaopen_cpathfind(lua_State* L)
 {
-	lua_createtable(L, 0, 20);
+	lua_createtable(L, 0, 24);
 	lua_pushcfunction(L, l_initialize);
 	lua_setfield(L, -2, "initialize");
 	lua_pushcfunction(L, l_shutdown);
@@ -82,6 +83,7 @@ int luaopen_cpathfind(lua_State* L)
 	cpp::register_dijkstra(L);
 	cpp::register_astar(L);
 	cpp::register_biastar(L);
+	cpp::register_find_nodes(L);
 	return 1;
 }
 

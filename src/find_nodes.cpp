@@ -1,0 +1,684 @@
+// Stackful-coroutine find-nodes-in-area job. Work runs on the worker
+// thread and must not call lua_*. to_lua runs on the server thread from
+// poll_results and fills an existing table. register_* owns
+// lua_pushcfunction / lua_setfield; luaopen_cpathfind only calls that
+// register function. Keep the why/what/how on the two-flag park split
+// with the job() that sets both.
+//
+// Copy this package for later "find nodes under conditions" jobs: keep
+// bulk-ensure and the CID-only voxel walk, and replace the predicate
+// inside scan_area. Names and groups translate only at entry and finish.
+
+extern "C" {
+#include <lua.h>
+#include <lauxlib.h>
+}
+
+#include "find_nodes.hpp"
+#include "cid.hpp"
+#include "map_view.hpp"
+#include "worker.hpp"
+#include "l_utils.hpp"
+#include "lua_errors.hpp"
+#include "macro_common.hpp"
+
+#include <boost/coroutine2/coroutine.hpp>
+#include <boost/scope_exit.hpp>
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cstdint>
+#include <limits>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+
+namespace cpp {
+namespace {
+
+using coro_t = boost::coroutines2::coroutine<void>;
+
+// Same cap as engine MAX_WORKING_VOLUME (inclusive AABB).
+constexpr std::uint64_t kMaxWorkingVolume = 150000000ULL;
+constexpr std::string_view kGroupPrefix = "group:";
+
+struct GroupQuery {
+	std::string key;
+	std::vector<std::uint16_t> members;
+};
+
+struct FindNodesStats {
+	std::uint32_t mapblocks = 0;
+	std::uint32_t parks = 0;
+	std::uint32_t need = 0;
+	std::uint32_t ms = 0;
+	std::uint32_t work_ms = 0;
+	std::uint32_t scanned = 0;
+	std::uint32_t matches = 0;
+};
+
+struct FindNodesParams {
+	WorldPos minp {};
+	WorldPos maxp {};
+	MapView view;
+	std::array<std::uint8_t, kCidCount> wanted {};
+	std::array<std::uint32_t, kCidCount> counts {};
+	std::unordered_map<std::uint16_t, std::vector<WorldPos>> positions;
+	std::vector<std::uint16_t> named_cids;
+	std::vector<GroupQuery> groups;
+	std::vector<BlockPos> need_blocks;
+	std::unordered_set<BlockPos, BlockPosHash> need_seen;
+	std::uint32_t scanned = 0;
+	std::uint32_t matches = 0;
+	std::uint32_t parks = 0;
+	std::uint32_t work_ms = 0;
+	std::chrono::steady_clock::time_point started_at {
+		std::chrono::steady_clock::now()};
+	std::chrono::steady_clock::time_point work_slice_t0 {
+		std::chrono::steady_clock::now()};
+	std::optional<coro_t::push_type> coroutine;
+};
+
+struct FindNodesResult {
+	bool suspended = false;
+	std::vector<BlockPos> need_blocks;
+	std::vector<std::uint16_t> named_cids;
+	std::vector<GroupQuery> groups;
+	std::unordered_map<std::uint16_t, std::uint32_t> counts;
+	std::unordered_map<std::uint16_t, std::vector<WorldPos>> positions;
+	FindNodesStats stats;
+};
+
+// Empty dummy. Needed BlockPoses live on params.need_blocks across park.
+// Do not keep pointers into resume (use-after-free after settle).
+struct FindNodesResume {};
+
+lua_Number field_number(lua_State* L, int index, const char* name)
+{
+	lua_getfield(L, index, name);
+	if (!lua_isnumber(L, -1)) {
+		return luaL_error(L, LERR_EXPECTED_VECTOR_FIELD, name);
+	}
+	const lua_Number v = lua_tonumber(L, -1);
+	lua_pop(L, 1);
+	return v;
+}
+
+WorldPos check_world_pos(lua_State* L, int index)
+{
+	luaL_checktype(L, index, LUA_TTABLE);
+	const lua_Number nx = field_number(L, index, "x");
+	const lua_Number ny = field_number(L, index, "y");
+	const lua_Number nz = field_number(L, index, "z");
+	const lua_Number lo = static_cast<lua_Number>(
+		std::numeric_limits<std::int16_t>::min());
+	const lua_Number hi = static_cast<lua_Number>(
+		std::numeric_limits<std::int16_t>::max());
+	if (nx < lo || nx > hi || ny < lo || ny > hi || nz < lo || nz > hi) {
+		luaL_error(L, LERR_WORLDPOS_OUT_OF_RANGE);
+	}
+	return WorldPos {
+		static_cast<std::int16_t>(nx),
+		static_cast<std::int16_t>(ny),
+		static_cast<std::int16_t>(nz),
+	};
+}
+
+WorldPos check_named_pos(lua_State* L, int table, const char* name)
+{
+	lua_getfield(L, table, name);
+	if (!lua_istable(L, -1)) {
+		luaL_error(L, LERR_EXPECTED_FIELD, name);
+	}
+	const WorldPos pos = check_world_pos(L, -1);
+	lua_pop(L, 1);
+	return pos;
+}
+
+void sort_aabb(WorldPos& minp, WorldPos& maxp)
+{
+	if (minp.x > maxp.x) {
+		std::swap(minp.x, maxp.x);
+	}
+	if (minp.y > maxp.y) {
+		std::swap(minp.y, maxp.y);
+	}
+	if (minp.z > maxp.z) {
+		std::swap(minp.z, maxp.z);
+	}
+}
+
+std::uint64_t aabb_volume(WorldPos minp, WorldPos maxp)
+{
+	const std::uint64_t dx = static_cast<std::uint64_t>(
+		static_cast<std::int32_t>(maxp.x) - static_cast<std::int32_t>(minp.x)
+			+ 1);
+	const std::uint64_t dy = static_cast<std::uint64_t>(
+		static_cast<std::int32_t>(maxp.y) - static_cast<std::int32_t>(minp.y)
+			+ 1);
+	const std::uint64_t dz = static_cast<std::uint64_t>(
+		static_cast<std::int32_t>(maxp.z) - static_cast<std::int32_t>(minp.z)
+			+ 1);
+	return dx * dy * dz;
+}
+
+bool starts_with_group(std::string_view s)
+{
+	return s.size() >= kGroupPrefix.size()
+		&& s.substr(0, kGroupPrefix.size()) == kGroupPrefix;
+}
+
+void add_named_query(FindNodesParams& p, std::string_view name)
+{
+	const auto cid = CidLibrary::instance().cid_of(name);
+	if (!cid) {
+		return;
+	}
+	p.wanted[*cid] = 1;
+	for (std::uint16_t seen : p.named_cids) {
+		if (seen == *cid) {
+			return;
+		}
+	}
+	p.named_cids.push_back(*cid);
+}
+
+void add_group_query(FindNodesParams& p, std::string_view query)
+{
+	for (const GroupQuery& g : p.groups) {
+		if (g.key == query) {
+			return;
+		}
+	}
+	GroupQuery g;
+	g.key.assign(query.data(), query.size());
+	const std::string_view group = query.substr(kGroupPrefix.size());
+	CidLibrary& lib = CidLibrary::instance();
+	// Job-entry translation only: expand this group to member CIDs once.
+	// Unused slots have empty names and are skipped. The voxel scan never
+	// calls in_group.
+	for (std::uint32_t cid = 0; cid < kCidCount; ++cid) {
+		const auto c = static_cast<std::uint16_t>(cid);
+		if (lib.name(c).empty()) {
+			continue;
+		}
+		if (!lib.in_group(c, group)) {
+			continue;
+		}
+		p.wanted[c] = 1;
+		g.members.push_back(c);
+	}
+	p.groups.push_back(std::move(g));
+}
+
+void add_nodenames_query(FindNodesParams& p, std::string_view query)
+{
+	if (starts_with_group(query)) {
+		add_group_query(p, query);
+	} else {
+		add_named_query(p, query);
+	}
+}
+
+void parse_nodenames(lua_State* L, int table, FindNodesParams& p)
+{
+	lua_getfield(L, table, "nodenames");
+	const int t = lua_type(L, -1);
+	if (t == LUA_TSTRING) {
+		std::size_t n = 0;
+		const char* s = lua_tolstring(L, -1, &n);
+		add_nodenames_query(p, std::string_view(s, n));
+		lua_pop(L, 1);
+		return;
+	}
+	if (t != LUA_TTABLE) {
+		luaL_error(L, LERR_EXPECTED_NODENAMES);
+	}
+	const int n = static_cast<int>(lua_objlen(L, -1));
+	for (int i = 1; i <= n; ++i) {
+		lua_rawgeti(L, -1, i);
+		if (lua_type(L, -1) != LUA_TSTRING) {
+			luaL_error(L, LERR_NODENAME_MUST_BE_STRING, i);
+		}
+		std::size_t len = 0;
+		const char* s = lua_tolstring(L, -1, &len);
+		add_nodenames_query(p, std::string_view(s, len));
+		lua_pop(L, 1);
+	}
+	lua_pop(L, 1);
+}
+
+void note_need(FindNodesParams& p, BlockPos bp)
+{
+	if (p.need_seen.insert(bp).second) {
+		p.need_blocks.push_back(bp);
+	}
+}
+
+void clear_need(FindNodesParams& p)
+{
+	p.need_blocks.clear();
+	p.need_seen.clear();
+}
+
+void push_stats(lua_State* L, const FindNodesStats& s)
+{
+	lua_createtable(L, 0, 7);
+	lua_pushnumber(L, static_cast<lua_Number>(s.mapblocks));
+	lua_setfield(L, -2, "mapblocks");
+	lua_pushnumber(L, static_cast<lua_Number>(s.parks));
+	lua_setfield(L, -2, "parks");
+	lua_pushnumber(L, static_cast<lua_Number>(s.need));
+	lua_setfield(L, -2, "need");
+	lua_pushnumber(L, static_cast<lua_Number>(s.ms));
+	lua_setfield(L, -2, "ms");
+	lua_pushnumber(L, static_cast<lua_Number>(s.work_ms));
+	lua_setfield(L, -2, "work_ms");
+	lua_pushnumber(L, static_cast<lua_Number>(s.scanned));
+	lua_setfield(L, -2, "scanned");
+	lua_pushnumber(L, static_cast<lua_Number>(s.matches));
+	lua_setfield(L, -2, "matches");
+}
+
+FindNodesStats snapshot_stats(const FindNodesParams& p)
+{
+	using std::chrono::duration_cast;
+	using std::chrono::milliseconds;
+	using std::chrono::steady_clock;
+
+	const auto elapsed = steady_clock::now() - p.started_at;
+	const auto live = steady_clock::now() - p.work_slice_t0;
+	const auto total_ms = duration_cast<milliseconds>(elapsed).count();
+	const auto work_ms = p.work_ms + duration_cast<milliseconds>(live).count();
+
+	FindNodesStats s;
+	s.mapblocks = static_cast<std::uint32_t>(p.view.block_count());
+	s.parks = p.parks;
+	s.need = static_cast<std::uint32_t>(p.need_blocks.size());
+	s.ms = static_cast<std::uint32_t>(total_ms);
+	s.work_ms = static_cast<std::uint32_t>(work_ms);
+	s.scanned = p.scanned;
+	s.matches = p.matches;
+	return s;
+}
+
+void find_nodes_to_lua(lua_State* L, FindNodesResult& r)
+{
+	lua_pushboolean(L, r.suspended);
+	lua_setfield(L, -2, "suspended");
+	push_block_array(L, r.need_blocks);
+	lua_setfield(L, -2, "need_blocks");
+	push_stats(L, r.stats);
+	lua_setfield(L, -2, "stats");
+	if (r.suspended) {
+		return;
+	}
+
+	CidLibrary& lib = CidLibrary::instance();
+
+	// node_counts: named queries even at 0; group members only if hit.
+	lua_createtable(L, 0,
+		static_cast<int>(r.named_cids.size() + r.counts.size()));
+	std::unordered_set<std::uint16_t> emitted;
+	emitted.reserve(r.named_cids.size() + r.counts.size());
+	for (std::uint16_t cid : r.named_cids) {
+		const std::string_view name = lib.name(cid);
+		if (name.empty()) {
+			continue;
+		}
+		std::uint32_t n = 0;
+		if (const auto it = r.counts.find(cid); it != r.counts.end()) {
+			n = it->second;
+		}
+		lua_pushlstring(L, name.data(), name.size());
+		lua_pushnumber(L, static_cast<lua_Number>(n));
+		lua_settable(L, -3);
+		emitted.insert(cid);
+	}
+	for (const auto& [cid, n] : r.counts) {
+		if (!emitted.insert(cid).second) {
+			continue;
+		}
+		const std::string_view name = lib.name(cid);
+		if (name.empty()) {
+			continue;
+		}
+		lua_pushlstring(L, name.data(), name.size());
+		lua_pushnumber(L, static_cast<lua_Number>(n));
+		lua_settable(L, -3);
+	}
+	lua_setfield(L, -2, "node_counts");
+
+	lua_createtable(L, 0, static_cast<int>(r.groups.size()));
+	for (const GroupQuery& g : r.groups) {
+		std::uint32_t n = 0;
+		for (std::uint16_t cid : g.members) {
+			if (const auto it = r.counts.find(cid); it != r.counts.end()) {
+				n += it->second;
+			}
+		}
+		lua_pushlstring(L, g.key.data(), g.key.size());
+		lua_pushnumber(L, static_cast<lua_Number>(n));
+		lua_settable(L, -3);
+	}
+	lua_setfield(L, -2, "group_counts");
+
+	lua_createtable(L, 0, static_cast<int>(r.positions.size()));
+	for (const auto& [cid, pos] : r.positions) {
+		if (pos.empty()) {
+			continue;
+		}
+		const std::string_view name = lib.name(cid);
+		if (name.empty()) {
+			continue;
+		}
+		lua_pushlstring(L, name.data(), name.size());
+		push_pos_array(L, pos);
+		lua_settable(L, -3);
+	}
+	lua_setfield(L, -2, "node_positions");
+}
+
+void find_nodes_post(FindNodesParams& p, bool park)
+{
+	auto out = std::make_unique<FindNodesResult>();
+	out->suspended = park;
+	if (park) {
+		++p.parks;
+		out->need_blocks = p.need_blocks;
+	} else {
+		out->named_cids = p.named_cids;
+		out->groups = p.groups;
+		out->positions = std::move(p.positions);
+		for (const auto& [cid, pos] : out->positions) {
+			out->counts[cid] = p.counts[cid];
+		}
+		for (std::uint16_t cid : out->named_cids) {
+			if (p.counts[cid] != 0) {
+				out->counts[cid] = p.counts[cid];
+			}
+		}
+	}
+	out->stats = snapshot_stats(p);
+	if (park) {
+		out->stats.need = static_cast<std::uint32_t>(out->need_blocks.size());
+	} else {
+		out->stats.need = 0;
+	}
+	WorkerManager::instance().post_result(std::move(out), find_nodes_to_lua);
+}
+
+void finish_ok(FindNodesParams& p)
+{
+	clear_need(p);
+	find_nodes_post(p, false);
+}
+
+void park_need_data(FindNodesParams& p)
+{
+	find_nodes_post(p, true);
+}
+
+void reensure_need_blocks(FindNodesParams& p)
+{
+	std::vector<BlockPos> still;
+	for (BlockPos bp : p.need_blocks) {
+		if (!p.view.ensure(bp)) {
+			still.push_back(bp);
+		}
+	}
+	p.need_blocks = std::move(still);
+	p.need_seen.clear();
+	for (BlockPos bp : p.need_blocks) {
+		p.need_seen.insert(bp);
+	}
+}
+
+void yield_park(FindNodesParams& p, coro_t::pull_type& yield)
+{
+	for (;;) {
+		park_need_data(p);
+		yield();
+		reensure_need_blocks(p);
+		if (p.need_blocks.empty()) {
+			return;
+		}
+	}
+}
+
+void ensure_coverage(FindNodesParams& p)
+{
+	clear_need(p);
+	const BlockPos bmin = world_to_block(p.minp);
+	const BlockPos bmax = world_to_block(p.maxp);
+	// Inclusive mapblock cuboid covering the node AABB. Arithmetic >>
+	// (world_to_block) is monotonic, so bmin <= bmax on each axis after
+	// sort_aabb. int loops avoid wrapping int16 at the world edge.
+	const int x0 = bmin.x;
+	const int x1 = bmax.x;
+	const int y0 = bmin.y;
+	const int y1 = bmax.y;
+	const int z0 = bmin.z;
+	const int z1 = bmax.z;
+	for (int bz = z0; bz <= z1; ++bz) {
+		for (int by = y0; by <= y1; ++by) {
+			for (int bx = x0; bx <= x1; ++bx) {
+				const BlockPos bp {
+					static_cast<std::int16_t>(bx),
+					static_cast<std::int16_t>(by),
+					static_cast<std::int16_t>(bz),
+				};
+				if (!p.view.ensure(bp)) {
+					note_need(p, bp);
+				}
+			}
+		}
+	}
+}
+
+void scan_area(FindNodesParams& p)
+{
+	const BlockPos bmin = world_to_block(p.minp);
+	const BlockPos bmax = world_to_block(p.maxp);
+	const int x0 = bmin.x;
+	const int x1 = bmax.x;
+	const int y0 = bmin.y;
+	const int y1 = bmax.y;
+	const int z0 = bmin.z;
+	const int z1 = bmax.z;
+	const int minx = p.minp.x;
+	const int miny = p.minp.y;
+	const int minz = p.minp.z;
+	const int maxx = p.maxp.x;
+	const int maxy = p.maxp.y;
+	const int maxz = p.maxp.z;
+
+	// Outer loops walk covering mapblocks in Z, Y, X. Inner loops walk
+	// local z, y, x (x-fastest) so CID loads are sequential in
+	// MapBlock::data() (index = lz * 256 + ly * 16 + lx).
+	//
+	// Edge blocks are clipped to the node AABB: lx0..lx1 is the overlap
+	// of [0,15] with [minp - origin, maxp - origin]. Interior blocks
+	// use the full 16^3. WorldPos is origin + local, computed in int32
+	// so a negative block index shifted by 4 does not wrap int16 early.
+	for (int bz = z0; bz <= z1; ++bz) {
+		const std::int32_t oz = static_cast<std::int32_t>(bz)
+			<< kMapBlockSizeBits;
+		const int lz0 = std::max(0, minz - static_cast<int>(oz));
+		const int lz1 = std::min(kMapBlockSize - 1,
+			maxz - static_cast<int>(oz));
+		if (lz0 > lz1) {
+			continue;
+		}
+		for (int by = y0; by <= y1; ++by) {
+			const std::int32_t oy = static_cast<std::int32_t>(by)
+				<< kMapBlockSizeBits;
+			const int ly0 = std::max(0, miny - static_cast<int>(oy));
+			const int ly1 = std::min(kMapBlockSize - 1,
+				maxy - static_cast<int>(oy));
+			if (ly0 > ly1) {
+				continue;
+			}
+			for (int bx = x0; bx <= x1; ++bx) {
+				const std::int32_t ox = static_cast<std::int32_t>(bx)
+					<< kMapBlockSizeBits;
+				const int lx0 = std::max(0, minx - static_cast<int>(ox));
+				const int lx1 = std::min(kMapBlockSize - 1,
+					maxx - static_cast<int>(ox));
+				if (lx0 > lx1) {
+					continue;
+				}
+				const BlockPos bp {
+					static_cast<std::int16_t>(bx),
+					static_cast<std::int16_t>(by),
+					static_cast<std::int16_t>(bz),
+				};
+				const MapBlock* blk = p.view.block(bp);
+				if (!blk) {
+					continue;
+				}
+				const auto& data = blk->data();
+				for (int lz = lz0; lz <= lz1; ++lz) {
+					for (int ly = ly0; ly <= ly1; ++ly) {
+						const std::size_t row = static_cast<std::size_t>(
+							(lz * kMapBlockSize + ly) * kMapBlockSize
+								+ lx0);
+						const MapNode* node = data.data() + row;
+						for (int lx = lx0; lx <= lx1; ++lx, ++node) {
+							++p.scanned;
+							const std::uint16_t cid = node->param0;
+							if (!p.wanted[cid]) {
+								continue;
+							}
+							++p.counts[cid];
+							++p.matches;
+							p.positions[cid].push_back(WorldPos {
+								static_cast<std::int16_t>(ox + lx),
+								static_cast<std::int16_t>(oy + ly),
+								static_cast<std::int16_t>(oz + lz),
+							});
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+void find_nodes_main(FindNodesParams& p, coro_t::pull_type& yield)
+{
+	ensure_coverage(p);
+	if (!p.need_blocks.empty()) {
+		yield_park(p, yield);
+	}
+	scan_area(p);
+	finish_ok(p);
+}
+
+// Lua `suspended` vs WorkerManager JobReturn.suspend.
+//
+// Why: Lua must not learn park/resume from C++ internals or job type; the
+// WorkerManager must not parse result payloads. post_result runs mid-work();
+// JobReturn is the function's return, so neither layer can derive the other.
+//
+// What: post_result payloads carry Lua `suspended`; JobReturn.suspend tells
+// the WorkerManager whether to park. They are independent channels, set in
+// the same work() call.
+//
+// How: The coroutine posts with suspended=true then yield()s; work() returns
+// {suspend=true} because the coroutine is still alive. On the final slice the
+// coroutine posts suspended=false and returns; work() returns {}.
+JobReturn find_nodes_job(FindNodesParams& p, FindNodesResume*, JobId)
+{
+	p.work_slice_t0 = std::chrono::steady_clock::now();
+	BOOST_SCOPE_EXIT_ALL(&p) {
+		const auto dt = std::chrono::steady_clock::now() - p.work_slice_t0;
+		p.work_ms += static_cast<std::uint32_t>(
+			std::chrono::duration_cast<std::chrono::milliseconds>(dt)
+				.count());
+	};
+
+	if (!p.coroutine) {
+		// The params struct is a heap object and its address never dangles.
+		// However, we must NOT capture any function locals by reference.
+		// Emplace coroutine into the std::optional on first job initialization.
+		p.coroutine.emplace([&p](coro_t::pull_type& source) {
+			find_nodes_main(p, source);
+		});
+	}
+	(*p.coroutine)(); // Run coroutine until finish or yield.
+	return {.suspend = static_cast<bool>(*p.coroutine)};
+}
+
+PostStatus begin_find_nodes(std::unique_ptr<FindNodesParams> params)
+{
+	return WorkerManager::instance().post_job(
+		std::move(params), find_nodes_job);
+}
+
+PostStatus resume_find_nodes(JobId id)
+{
+	return WorkerManager::instance().resume_job(
+		id, std::make_unique<FindNodesResume>());
+}
+
+} // namespace
+
+extern "C" {
+
+static int l_begin_find_nodes(lua_State* L)
+{
+	CPATHFIND_LIBRARY_CHECK(L);
+
+	luaL_checktype(L, 1, LUA_TTABLE);
+	auto params = std::make_unique<FindNodesParams>();
+	params->minp = check_named_pos(L, 1, "minp");
+	params->maxp = check_named_pos(L, 1, "maxp");
+	sort_aabb(params->minp, params->maxp);
+	if (aabb_volume(params->minp, params->maxp) > kMaxWorkingVolume) {
+		return luaL_error(L, LERR_AREA_VOLUME_EXCEEDS);
+	}
+	parse_nodenames(L, 1, *params);
+
+	const PostStatus st = begin_find_nodes(std::move(params));
+	if (!st.success) {
+		lua_pushnil(L);
+		lua_pushliteral(L, LERR_FAILED_TO_QUEUE);
+		return 2;
+	}
+	lua_pushnumber(L, static_cast<lua_Number>(st.job_id));
+	return 1;
+}
+
+static int l_resume_find_nodes(lua_State* L)
+{
+	CPATHFIND_LIBRARY_CHECK(L);
+
+	const JobId id = static_cast<JobId>(luaL_checknumber(L, 1));
+	const PostStatus st = resume_find_nodes(id);
+	if (!st.success) {
+		lua_pushnil(L);
+		lua_pushliteral(L, LERR_FAILED_TO_RESUME);
+		return 2;
+	}
+	lua_pushnumber(L, static_cast<lua_Number>(st.job_id));
+	return 1;
+}
+
+} // extern "C"
+
+void register_find_nodes(lua_State* L)
+{
+	lua_pushcfunction(L, l_begin_find_nodes);
+	lua_setfield(L, -2, "begin_find_nodes");
+	lua_pushcfunction(L, l_resume_find_nodes);
+	lua_setfield(L, -2, "resume_find_nodes");
+}
+
+} // namespace cpp
