@@ -13,6 +13,7 @@ extern "C" {
 #include "echo.hpp"
 #include "echo_coro.hpp"
 #include "find_nodes.hpp"
+#include "find_nodes_under_air.hpp"
 #include "map_manager.hpp"
 #include "vmanip.hpp"
 #include "worker.hpp"
@@ -68,7 +69,7 @@ static int l_poll_results(lua_State* L)
 // Library opener.
 int luaopen_cpathfind(lua_State* L)
 {
-	lua_createtable(L, 0, 24);
+	lua_createtable(L, 0, 26);
 	cpp::set_cfunction(L, "initialize", l_initialize);
 	cpp::set_cfunction(L, "shutdown", l_shutdown);
 	cpp::set_cfunction(L, "poll_results", l_poll_results);
@@ -81,6 +82,7 @@ int luaopen_cpathfind(lua_State* L)
 	cpp::register_astar(L);
 	cpp::register_biastar(L);
 	cpp::register_find_nodes(L);
+	cpp::register_find_nodes_under_air(L);
 	return 1;
 }
 

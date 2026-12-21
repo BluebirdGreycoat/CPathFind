@@ -387,6 +387,57 @@ the sum of `#result.nodes[name]` over members. A cold cache parks once
 entries are the same tables as in `result.nodes`. With `counts_only`,
 `result.nodes[name]` is a number and `result.positions` is omitted.
 
+# cpathfind.find_nodes_in_area_under_air
+
+Same job as `find_nodes_in_area`, except a wanted node counts only when the
+node at `(x, y+1, z)` is air (`CONTENT_AIR`). Result shape, options, parks,
+volume cap, and abort-via-callback are unchanged.
+
+This is not `core.find_nodes_in_area_under_air`: it does not block the
+server thread, it returns grouped `nodes` / `groups` / optional `positions`
+(not a flat position list), it supports `counts_only`, and missing
+mapblocks are loaded through the map cache. The engine also skips nodes
+that **are** air; this API does not — if `"air"` is in `nodenames`,
+stacked air matches.
+
+## Call
+
+```lua
+local job_id, err = cpathfind.find_nodes_in_area_under_air(args, on_done, userdata)
+```
+
+`args` is the same table as `find_nodes_in_area` (`minp`, `maxp`,
+`nodenames`, optional `all_positions` / `counts_only`). Immediate returns
+and the callback are the same. `y+1` is read even when it sits above
+`maxp`; the volume cap is still the node AABB, not the extra row.
+
+## Example
+
+```lua
+local job_id, err = cpathfind.find_nodes_in_area_under_air({
+	minp = {x = 0, y = 0, z = 0},
+	maxp = {x = 15, y = 15, z = 15},
+	nodenames = {"default:dirt", "group:soil"},
+	all_positions = true,
+}, function(result, user, stats)
+	if not result then
+		-- stats.error
+		return
+	end
+	-- #result.nodes["default:dirt"]
+	-- result.groups["group:soil"]
+end, userdata)
+```
+
+Operator smoke test (`server` privilege):
+`/cpathfind_find_nodes_under_air [radius] [nodenames...]`. After C++ changes,
+fully exit Luanti so autobuild remaps `cpathfind.so`. Compare a modest
+AABB with `core.find_nodes_in_area_under_air` for a **non-air** name as a
+position set (`all_positions`); order may differ. A cold cache parks once
+(`stats.parks == 1`); a repeat of the same AABB parks 0 (the extra `y+1`
+row may add one mapblock layer). With `counts_only`, `result.nodes[name]`
+is a number and `result.positions` is omitted.
+
 # Map cache
 
 Process-lifetime 16³ MapBlock snapshots. Jobs read this cache and yield

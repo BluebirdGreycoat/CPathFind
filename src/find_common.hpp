@@ -13,6 +13,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -30,6 +31,8 @@ constexpr std::uint64_t kMaxWorkingVolume = 150000000ULL;
 constexpr std::size_t kCompactWanted = 8;
 constexpr std::string_view kGroupPrefix = "group:";
 constexpr std::string_view kApiMisuse = "API misuse";
+// Engine CONTENT_AIR (mapnode.h). Reserved CID, not cid_of("air").
+constexpr std::uint16_t kContentAir = 126;
 
 struct GroupQuery {
 	std::string key;
@@ -58,6 +61,32 @@ struct AlwaysHit {
 	bool operator()(WorldPos, std::uint16_t) const
 	{
 		return true;
+	}
+};
+
+// Match only if the node at (x, y+1, z) is air. y+1 may sit outside the
+// AABB (and in the next mapblock). Missing blocks and INT16_MAX y are
+// not air; do not wrap.
+struct UnderAir {
+	MapView* view = nullptr;
+
+	bool operator()(WorldPos pos, std::uint16_t) const
+	{
+		if (!view || pos.y == std::numeric_limits<std::int16_t>::max()) {
+			return false;
+		}
+		const WorldPos above {
+			pos.x,
+			static_cast<std::int16_t>(
+				static_cast<std::int32_t>(pos.y) + 1),
+			pos.z,
+		};
+		const MapBlock* blk = view->block(world_to_block(above));
+		if (!blk) {
+			return false;
+		}
+		return blk->cid(world_local(above.x), world_local(above.y),
+			world_local(above.z)) == kContentAir;
 	}
 };
 
