@@ -99,6 +99,7 @@ function cpathfind.load_native(secenv)
 
 	local so = minetest.get_worldpath() .. DIR_DELIM .. "bin" .. DIR_DELIM ..
 		"cpathfind.so"
+	minetest.log("action", "[cpathfind] loading library at " .. so)
 	local opener, err = secenv.package.loadlib(so, "luaopen_cpathfind")
 	if not opener then
 		minetest.log("error", "[cpathfind] loadlib failed: " .. tostring(err))
