@@ -7,7 +7,8 @@
 //
 // Copy this package for later "find nodes under conditions" jobs: keep
 // bulk-ensure and the CID-only voxel walk, and replace the predicate
-// inside scan_block. Names and groups translate only at entry and finish.
+// inside scan_block. Lua copies nodenames as-is; name/group -> CID runs
+// on the worker. to_lua still maps CID -> name on the server thread.
 
 extern "C" {
 #include <lua.h>
@@ -47,6 +48,7 @@ using coro_t = boost::coroutines2::coroutine<void>;
 // Same cap as engine MAX_WORKING_VOLUME (inclusive AABB).
 constexpr std::uint64_t kMaxWorkingVolume = 150000000ULL;
 constexpr std::string_view kGroupPrefix = "group:";
+constexpr std::string_view kApiMisuse = "API misuse";
 
 struct GroupQuery {
 	std::string key;
@@ -61,6 +63,7 @@ struct FindNodesStats {
 	std::uint32_t work_ms = 0;
 	std::uint32_t scanned = 0;
 	std::uint32_t matches = 0;
+	std::string error;
 };
 
 struct FindNodesHit {
@@ -73,6 +76,8 @@ struct FindNodesParams {
 	WorldPos maxp {};
 	bool all_positions = false;
 	MapView view;
+	std::vector<std::string> queries;
+	std::string error;
 	std::array<std::uint8_t, kCidCount> wanted {};
 	std::array<std::uint32_t, kCidCount> counts {};
 	std::vector<FindNodesHit> hits;
@@ -211,10 +216,10 @@ void add_group_query(FindNodesParams& p, std::string_view query)
 		}
 	}
 	GroupQuery g;
-	g.key.assign(query.data(), query.size());
+	g.key = query;
 	const std::string_view group = query.substr(kGroupPrefix.size());
 	CidLibrary& lib = CidLibrary::instance();
-	// Job-entry translation only: expand this group to member CIDs once.
+	// Worker-thread translation: expand this group to member CIDs once.
 	// Unused slots have empty names and are skipped. The voxel scan never
 	// calls in_group.
 	for (std::uint32_t cid = 0; cid < kCidCount; ++cid) {
@@ -240,29 +245,46 @@ void add_nodenames_query(FindNodesParams& p, std::string_view query)
 	}
 }
 
-void parse_nodenames(lua_State* L, int table, FindNodesParams& p)
+// Worker-thread translation: expand nodenames / group: queries into
+// wanted[] and GroupQuery members. The voxel scan never calls in_group.
+void translate_queries(FindNodesParams& p)
+{
+	for (const std::string& q : p.queries) {
+		add_nodenames_query(p, q);
+	}
+}
+
+// Copy query strings only. Name/group -> CID is translate_queries on
+// the worker. Bad types set params.error; do not luaL_error so the
+// callback can report API misuse.
+void copy_nodenames(lua_State* L, int table, FindNodesParams& p)
 {
 	lua_getfield(L, table, "nodenames");
 	const int t = lua_type(L, -1);
 	if (t == LUA_TSTRING) {
 		std::size_t n = 0;
 		const char* s = lua_tolstring(L, -1, &n);
-		add_nodenames_query(p, std::string_view(s, n));
+		p.queries.emplace_back(s, n);
 		lua_pop(L, 1);
 		return;
 	}
 	if (t != LUA_TTABLE) {
-		luaL_error(L, LERR_EXPECTED_NODENAMES);
+		p.error = kApiMisuse;
+		lua_pop(L, 1);
+		return;
 	}
 	const int n = static_cast<int>(lua_objlen(L, -1));
+	p.queries.reserve(static_cast<std::size_t>(n));
 	for (int i = 1; i <= n; ++i) {
 		lua_rawgeti(L, -1, i);
 		if (lua_type(L, -1) != LUA_TSTRING) {
-			luaL_error(L, LERR_NODENAME_MUST_BE_STRING, i);
+			p.error = kApiMisuse;
+			lua_pop(L, 2);
+			return;
 		}
 		std::size_t len = 0;
 		const char* s = lua_tolstring(L, -1, &len);
-		add_nodenames_query(p, std::string_view(s, len));
+		p.queries.emplace_back(s, len);
 		lua_pop(L, 1);
 	}
 	lua_pop(L, 1);
@@ -283,7 +305,7 @@ void clear_need(FindNodesParams& p)
 
 void push_stats(lua_State* L, const FindNodesStats& s)
 {
-	lua_createtable(L, 0, 7);
+	lua_createtable(L, 0, s.error.empty() ? 7 : 8);
 	lua_pushnumber(L, static_cast<lua_Number>(s.mapblocks));
 	lua_setfield(L, -2, "mapblocks");
 	lua_pushnumber(L, static_cast<lua_Number>(s.parks));
@@ -298,6 +320,10 @@ void push_stats(lua_State* L, const FindNodesStats& s)
 	lua_setfield(L, -2, "scanned");
 	lua_pushnumber(L, static_cast<lua_Number>(s.matches));
 	lua_setfield(L, -2, "matches");
+	if (!s.error.empty()) {
+		lua_pushlstring(L, s.error.data(), s.error.size());
+		lua_setfield(L, -2, "error");
+	}
 }
 
 FindNodesStats snapshot_stats(const FindNodesParams& p)
@@ -319,6 +345,7 @@ FindNodesStats snapshot_stats(const FindNodesParams& p)
 	s.work_ms = static_cast<std::uint32_t>(work_ms);
 	s.scanned = p.scanned;
 	s.matches = p.matches;
+	s.error = p.error;
 	return s;
 }
 
@@ -331,6 +358,9 @@ void find_nodes_to_lua(lua_State* L, FindNodesResult& r)
 	push_stats(L, r.stats);
 	lua_setfield(L, -2, "stats");
 	if (r.suspended) {
+		return;
+	}
+	if (!r.stats.error.empty()) {
 		return;
 	}
 
@@ -405,7 +435,7 @@ void find_nodes_post(FindNodesParams& p, bool park)
 	if (park) {
 		++p.parks;
 		out->need_blocks = p.need_blocks;
-	} else {
+	} else if (p.error.empty()) {
 		out->all_positions = p.all_positions;
 		out->groups = p.groups;
 		out->hits = std::move(p.hits);
@@ -424,6 +454,15 @@ void find_nodes_post(FindNodesParams& p, bool park)
 
 void finish_ok(FindNodesParams& p)
 {
+	clear_need(p);
+	find_nodes_post(p, false);
+}
+
+void finish_error(FindNodesParams& p)
+{
+	if (p.error.empty()) {
+		p.error = kApiMisuse;
+	}
 	clear_need(p);
 	find_nodes_post(p, false);
 }
@@ -589,6 +628,16 @@ void scan_area(FindNodesParams& p)
 
 void find_nodes_main(FindNodesParams& p, coro_t::pull_type& yield)
 {
+	if (!p.error.empty()) {
+		finish_error(p);
+		return;
+	}
+	if (aabb_volume(p.minp, p.maxp) > kMaxWorkingVolume) {
+		p.error = kApiMisuse;
+		finish_error(p);
+		return;
+	}
+	translate_queries(p);
 	ensure_coverage(p);
 	if (!p.need_blocks.empty()) {
 		yield_park(p, yield);
@@ -657,10 +706,7 @@ static int l_begin_find_nodes(lua_State* L)
 	params->minp = check_named_pos(L, 1, "minp");
 	params->maxp = check_named_pos(L, 1, "maxp");
 	sort_aabb(params->minp, params->maxp);
-	if (aabb_volume(params->minp, params->maxp) > kMaxWorkingVolume) {
-		return luaL_error(L, LERR_AREA_VOLUME_EXCEEDS);
-	}
-	parse_nodenames(L, 1, *params);
+	copy_nodenames(L, 1, *params);
 	params->all_positions = optional_bool(L, 1, "all_positions", false);
 
 	const PostStatus st = begin_find_nodes(std::move(params));

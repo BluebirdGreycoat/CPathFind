@@ -22,6 +22,10 @@ end
 
 local function callback(result, pname, stats)
 	chat_msg(pname, "find_nodes " .. cpathfind.format_stats(stats or {}))
+	if not result then
+		chat_msg(pname, "find_nodes error " .. tostring((stats or {}).error))
+		return
+	end
 	local by_name = {}
 	local npos = 0
 	for name, list in pairs(result.nodes or {}) do
