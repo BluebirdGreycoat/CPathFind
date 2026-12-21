@@ -28,13 +28,20 @@ function cpathfind.chat_pos(pname, label, p)
 	cpathfind.test_chat(pname, ("%s (%d, %d, %d)"):format(label, p.x, p.y, p.z))
 end
 
-function cpathfind.format_stats(t)
+function cpathfind.format_stats(g)
+	local t = {}
+	for k, v in pairs(g) do
+		t[#t + 1] = {name=k, value=v}
+	end
+	table.sort(t, function(a, b)
+		return a.name < b.name
+	end)
 	local s = ""
 	local c = false
 	local y = ""
-	for k, v in pairs(t) do
+	for k, v in ipairs(t) do
 		if c then y = " " end
-		s = s .. ("%s%s=%s"):format(y, tostring(k), tostring(v))
+		s = s .. ("%s%s=%s"):format(y, tostring(v.name), tostring(v.value))
 		c = true
 	end
 	return s
