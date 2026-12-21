@@ -16,6 +16,7 @@ extern "C" {
 #include "map_manager.hpp"
 #include "vmanip.hpp"
 #include "worker.hpp"
+#include "l_utils.hpp"
 #include "macro_common.hpp"
 
 #include <cmath>
@@ -57,8 +58,7 @@ static int l_poll_results(lua_State* L)
 		if (r.to_lua) {
 			r.to_lua(L, r.payload.get());
 		}
-		lua_pushnumber(L, static_cast<lua_Number>(r.job_id));
-		lua_setfield(L, -2, "id");
+		cpp::set_number_field(L, "id", static_cast<lua_Number>(r.job_id));
 		lua_rawseti(L, -2, i);
 		++i;
 	}
@@ -69,12 +69,9 @@ static int l_poll_results(lua_State* L)
 int luaopen_cpathfind(lua_State* L)
 {
 	lua_createtable(L, 0, 24);
-	lua_pushcfunction(L, l_initialize);
-	lua_setfield(L, -2, "initialize");
-	lua_pushcfunction(L, l_shutdown);
-	lua_setfield(L, -2, "shutdown");
-	lua_pushcfunction(L, l_poll_results);
-	lua_setfield(L, -2, "poll_results");
+	cpp::set_cfunction(L, "initialize", l_initialize);
+	cpp::set_cfunction(L, "shutdown", l_shutdown);
+	cpp::set_cfunction(L, "poll_results", l_poll_results);
 	cpp::register_echo(L);
 	cpp::register_echo_coro(L);
 	cpp::register_vmanip(L);

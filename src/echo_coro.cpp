@@ -10,6 +10,7 @@ extern "C" {
 }
 
 #include "echo_coro.hpp"
+#include "l_utils.hpp"
 #include "worker.hpp"
 #include "macro_common.hpp"
 
@@ -139,13 +140,7 @@ static int l_post_echo_coro(lua_State* L)
 
 	const PostStatus st = post_echo_coro(
 		std::string(text, text_len), std::string(player, player_len));
-	if (!st.success) {
-		lua_pushnil(L);
-		lua_pushliteral(L, LERR_FAILED_TO_QUEUE);
-		return 2;
-	}
-	lua_pushnumber(L, static_cast<lua_Number>(st.job_id));
-	return 1;
+	return push_job_id(L, st.success, st.job_id, LERR_FAILED_TO_QUEUE);
 }
 
 static int l_resume_echo_coro(lua_State* L)
@@ -154,23 +149,15 @@ static int l_resume_echo_coro(lua_State* L)
 
 	const JobId id = static_cast<JobId>(luaL_checknumber(L, 1));
 	const PostStatus st = resume_echo_coro(id);
-	if (!st.success) {
-		lua_pushnil(L);
-		lua_pushliteral(L, LERR_FAILED_TO_RESUME);
-		return 2;
-	}
-	lua_pushnumber(L, static_cast<lua_Number>(st.job_id));
-	return 1;
+	return push_job_id(L, st.success, st.job_id, LERR_FAILED_TO_RESUME);
 }
 
 } // extern "C"
 
 void register_echo_coro(lua_State* L)
 {
-	lua_pushcfunction(L, l_post_echo_coro);
-	lua_setfield(L, -2, "post_echo_coro");
-	lua_pushcfunction(L, l_resume_echo_coro);
-	lua_setfield(L, -2, "resume_echo_coro");
+	set_cfunction(L, "post_echo_coro", l_post_echo_coro);
+	set_cfunction(L, "resume_echo_coro", l_resume_echo_coro);
 }
 
 } // namespace cpp

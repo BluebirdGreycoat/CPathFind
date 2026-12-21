@@ -7,6 +7,7 @@ extern "C" {
 
 #include "vmanip.hpp"
 #include "vmanip_layout.hpp"
+#include "l_utils.hpp"
 #include "lua_errors.hpp"
 
 #include <cstddef>
@@ -17,41 +18,11 @@ extern "C" {
 namespace cpp {
 namespace {
 
-int absindex(lua_State* L, int index)
-{
-	if (index > 0 || index <= LUA_REGISTRYINDEX) {
-		return index;
-	}
-	return lua_gettop(L) + index + 1;
-}
-
-int field_int(lua_State* L, int index, const char* name)
-{
-	lua_getfield(L, index, name);
-	if (!lua_isnumber(L, -1)) {
-		return luaL_error(L, LERR_EXPECTED_VECTOR_FIELD, name);
-	}
-	const int v = lua_tointeger(L, -1);
-	lua_pop(L, 1);
-	return v;
-}
-
 void read_vec3(lua_State* L, int index, int& x, int& y, int& z)
 {
 	x = field_int(L, index, "x");
 	y = field_int(L, index, "y");
 	z = field_int(L, index, "z");
-}
-
-void push_vec3(lua_State* L, int x, int y, int z)
-{
-	lua_createtable(L, 0, 3);
-	lua_pushinteger(L, x);
-	lua_setfield(L, -2, "x");
-	lua_pushinteger(L, y);
-	lua_setfield(L, -2, "y");
-	lua_pushinteger(L, z);
-	lua_setfield(L, -2, "z");
 }
 
 bool block_aligned(int minv, int maxv)
@@ -318,12 +289,11 @@ static int l_read_voxelmanip(lua_State* L)
 #endif
 
 	lua_createtable(L, 0, 5);
-	push_vec3(L, snap.minx, snap.miny, snap.minz);
+	push_xyz(L, snap.minx, snap.miny, snap.minz);
 	lua_setfield(L, -2, "min");
-	push_vec3(L, snap.maxx, snap.maxy, snap.maxz);
+	push_xyz(L, snap.maxx, snap.maxy, snap.maxz);
 	lua_setfield(L, -2, "max");
-	lua_pushnumber(L, static_cast<lua_Number>(snap.nodes.size()));
-	lua_setfield(L, -2, "volume");
+	set_number_field(L, "volume", static_cast<lua_Number>(snap.nodes.size()));
 	if (snap.nodes.empty()) {
 		lua_pushlstring(L, "", 0);
 	} else {
@@ -344,8 +314,7 @@ static int l_read_voxelmanip(lua_State* L)
 
 void register_vmanip(lua_State* L)
 {
-	lua_pushcfunction(L, l_read_voxelmanip);
-	lua_setfield(L, -2, "read_voxelmanip");
+	set_cfunction(L, "read_voxelmanip", l_read_voxelmanip);
 #if CPATHFIND_HAVE_HOST_LAYOUT
 	lua_pushboolean(L, 1);
 #else
