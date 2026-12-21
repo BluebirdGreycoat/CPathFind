@@ -23,15 +23,9 @@ local function on_result(r, pname)
 end
 
 function cpathfind._biastar_tool(itemstack, user, pointed_thing)
-	if not user or not user:is_player() then
-		return
-	end
-	if not minetest.check_player_privs(user, {server = true}) then
-		return
-	end
-	if pointed_thing.type ~= "node" or not pointed_thing.under then
-		return
-	end
+	if not user or not user:is_player() then return end
+	if not minetest.check_player_privs(user, {server = true}) then return end
+	if pointed_thing.type ~= "node" or not pointed_thing.under then return end
 
 	local pname = user:get_player_name()
 	local goal = waypoint_from_under(pointed_thing.under)
@@ -58,7 +52,7 @@ function cpathfind._biastar_tool(itemstack, user, pointed_thing)
 		on_result(r, pname)
 	end)
 	if not job_id then
-		chat_msg(pname, err or "cpathfind: worker unavailable.")
+		chat_msg(pname, err or "worker unavailable.")
 		return itemstack
 	end
 	chat_msg(pname, "BiA* job " .. job_id)

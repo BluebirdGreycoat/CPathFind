@@ -20,15 +20,9 @@ local function find_path_callback(result, params, stats)
 end
 
 function cpathfind._test_tool(itemstack, user, pointed_thing)
-	if not user or not user:is_player() then
-		return
-	end
-	if not minetest.check_player_privs(user, {server = true}) then
-		return
-	end
-	if pointed_thing.type ~= "node" or not pointed_thing.under then
-		return
-	end
+	if not user or not user:is_player() then return end
+	if not minetest.check_player_privs(user, {server = true}) then return end
+	if pointed_thing.type ~= "node" or not pointed_thing.under then return end
 
 	local pname = user:get_player_name()
 	local goal = waypoint_from_under(pointed_thing.under)
@@ -80,7 +74,7 @@ function cpathfind._test_tool(itemstack, user, pointed_thing)
 	}, find_path_callback, {pname=pname})
 
 	if not job_id then
-		chat_msg(pname, (err or "cpathfind: worker unavailable."))
+		chat_msg(pname, (err or "worker unavailable."))
 		return itemstack
 	end
 	chat_msg(pname, "A* job " .. job_id)
