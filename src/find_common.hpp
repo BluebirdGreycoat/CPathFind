@@ -168,6 +168,59 @@ bool match_cid(const CidWanted& w, std::uint16_t cid, std::size_t& i)
 	}
 }
 
+// Match if any cardinal (6-dir) neighbor CID is in nearby. Neighbors
+// may sit outside the AABB. Missing blocks and int16 overflow are not
+// matches; do not wrap. Extra is per wanted hit, so compact vs dense
+// nearby is a runtime pick (not a scan-loop instantiation).
+struct Adjacent {
+	MapView* view = nullptr;
+	const CidWanted* nearby = nullptr;
+
+	bool operator()(WorldPos pos, std::uint16_t) const
+	{
+		if (!view || !nearby) {
+			return false;
+		}
+		static constexpr int kDelta[6][3] = {
+			{1, 0, 0}, {-1, 0, 0},
+			{0, 1, 0}, {0, -1, 0},
+			{0, 0, 1}, {0, 0, -1},
+		};
+		const auto lo = std::numeric_limits<std::int16_t>::min();
+		const auto hi = std::numeric_limits<std::int16_t>::max();
+		for (const auto& d : kDelta) {
+			const std::int32_t nx = static_cast<std::int32_t>(pos.x) + d[0];
+			const std::int32_t ny = static_cast<std::int32_t>(pos.y) + d[1];
+			const std::int32_t nz = static_cast<std::int32_t>(pos.z) + d[2];
+			if (nx < lo || nx > hi || ny < lo || ny > hi
+				|| nz < lo || nz > hi) {
+				continue;
+			}
+			const WorldPos npos {
+				static_cast<std::int16_t>(nx),
+				static_cast<std::int16_t>(ny),
+				static_cast<std::int16_t>(nz),
+			};
+			const MapBlock* blk = view->block(world_to_block(npos));
+			if (!blk) {
+				continue;
+			}
+			const std::uint16_t cid = blk->cid(
+				world_local(npos.x), world_local(npos.y),
+				world_local(npos.z));
+			std::size_t i = 0;
+			if (nearby->compact()) {
+				if (match_cid<true>(*nearby, cid, i)) {
+					return true;
+				}
+			} else if (match_cid<false>(*nearby, cid, i)) {
+				return true;
+			}
+		}
+		return false;
+	}
+};
+
 // One mapblock as a unit: local lookup, then CID walk of the AABB
 // overlap. Local z, y, x (x-fastest) so loads are sequential in
 // MapBlock::data() (index = lz * 256 + ly * 16 + lx). WorldPos is
