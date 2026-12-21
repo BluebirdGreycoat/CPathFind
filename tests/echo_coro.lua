@@ -3,7 +3,7 @@
 
 local chat_msg = cpathfind.test_chat
 
-function cpathfind.post_echo_coro(text, player, on_done, userdata)
+local function post_coro(text, player, on_done, userdata)
 	local E = cpathfind.native
 	if not E then
 		return nil, "cpathfind: not loaded"
@@ -13,7 +13,7 @@ function cpathfind.post_echo_coro(text, player, on_done, userdata)
 	return job_id, err
 end
 
-function cpathfind.resume_echo_coro(job_id)
+local function resume_coro(job_id)
 	local E = cpathfind.native
 	if not E then
 		return nil, "cpathfind: not loaded"
@@ -26,7 +26,7 @@ local function callback(r)
 	chat_msg(r.player, ("%s (from coro job: %d, suspends: %d)"):format(
 		r.text, r.id, r.suspends))
 	if r.suspended then
-		local ok, resume_err = cpathfind.resume_echo_coro(r.id)
+		local ok, resume_err = resume_coro(r.id)
 		if not ok then
 			error(resume_err or "cpathfind: resume_echo_coro failed")
 		end
@@ -45,7 +45,7 @@ if not cpathfind.echo_coro_test then
 			if param == "" then
 				return false, "Usage: /cpathfind_coro <text>"
 			end
-			local job_id, err = cpathfind.post_echo_coro(param, name, callback)
+			local job_id, err = post_coro(param, name, callback)
 			if not job_id then
 				return false, err or "cpathfind: worker unavailable."
 			end
