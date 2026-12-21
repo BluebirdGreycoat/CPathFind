@@ -16,6 +16,7 @@ local LEAVES = {
 	"astar.lua",
 	"biastar.lua",
 	"find_path.lua",
+	"find_nodes.lua",
 }
 for k, v in ipairs(LEAVES) do
 	dofile(cpathfind.modpath .. "/lua/" .. v)
@@ -25,6 +26,7 @@ local TESTS = {
 	"utils.lua",
 	"echo.lua",
 	"echo_coro.lua",
+	"find_nodes.lua",
 	"vmanip_test.lua",
 	"path_highlight.lua",
 	"dijkstra_tool.lua",
