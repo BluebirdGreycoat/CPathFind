@@ -1,25 +1,14 @@
 local chat_msg = cpathfind.test_chat
 local waypoint_from_under = cpathfind.waypoint_from_under
 local chat_pos = cpathfind.chat_pos
-
-local function format_stats(r)
-	local s = r.stats
-	if not s then
-		return ""
-	end
-	return ("open=%d closed=%d heap=%d mapblocks=%d expansions=%d parks=%d need=%d path_len=%d ms=%d work_ms=%d hits=%d misses=%d cache_hits=%d cache_misses=%d last_hits=%d"):format(
-		s.open or 0, s.closed or 0, s.heap or 0, s.mapblocks or 0,
-		s.expansions or 0, s.parks or 0, s.need or 0, s.path_len or 0,
-		s.ms or 0, s.work_ms or 0, s.hits or 0, s.misses or 0,
-		s.cache_hits or 0, s.cache_misses or 0, s.last_hits or 0)
-end
+local format_stats = cpathfind.format_stats
 
 -- on_done owns resume. The worker globalstep must not.
 -- This is a test function.
 local function on_result(r, pname)
 	if pname then
 		chat_msg(pname, ("Dijkstra job %s: %s"):format(
-			tostring(r.id), format_stats(r)))
+			tostring(r.id), format_stats(r.stats)))
 	end
 	if cpathfind.finish_or_resume(r, cpathfind.resume_dijkstra) then
 		return
