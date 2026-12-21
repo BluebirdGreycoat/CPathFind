@@ -1,21 +1,6 @@
 local chat_msg = cpathfind.test_chat
-
-local function waypoint_from_under(under)
-	local node = minetest.get_node(under)
-	local def = minetest.registered_nodes[node.name]
-	if def and def.walkable then
-		return {
-			x = under.x,
-			y = under.y + 1,
-			z = under.z,
-		}
-	end
-	return under
-end
-
-local function chat_pos(pname, label, p)
-	chat_msg(pname, ("%s (%d, %d, %d)"):format(label, p.x, p.y, p.z))
-end
+local waypoint_from_under = cpathfind.waypoint_from_under
+local chat_pos = cpathfind.chat_pos
 
 local function format_stats(r)
 	local s = r.stats
@@ -50,7 +35,7 @@ local function on_result(r, pname)
 	end
 end
 
-function cpathfind.biastar_tool_on_use(itemstack, user, pointed_thing)
+function cpathfind._biastar_tool(itemstack, user, pointed_thing)
 	if not user or not user:is_player() then
 		return
 	end
@@ -67,7 +52,7 @@ function cpathfind.biastar_tool_on_use(itemstack, user, pointed_thing)
 	local start_s = meta:get_string("start")
 	if start_s == "" then
 		meta:set_string("start", minetest.pos_to_string(goal))
-		chat_pos(pname, "BiA* start", goal)
+		chat_pos(pname, "BiA* Start", goal)
 		return itemstack
 	end
 
@@ -78,7 +63,7 @@ function cpathfind.biastar_tool_on_use(itemstack, user, pointed_thing)
 		return itemstack
 	end
 
-	chat_pos(pname, "BiA* goal", goal)
+	chat_pos(pname, "BiA* Goal", goal)
 	local job_id, err = cpathfind.begin_biastar({
 		start = start,
 		goal = goal,
@@ -100,7 +85,7 @@ if not cpathfind.biastar_tool then
 		description = "Bidirectional A* Path Test Tool (Punch Start, Then Goal)",
 		inventory_image = "bubble.png",
 		on_use = function(...)
-			return cpathfind.biastar_tool_on_use(...)
+			return cpathfind._biastar_tool(...)
 		end,
 	})
 end

@@ -38,10 +38,7 @@ local function block_extent(bp)
 	return minp, maxp
 end
 
-function cpathfind.load_need_blocks(need_blocks)
-	if not need_blocks then
-		return
-	end
+local function load_need_blocks(need_blocks)
 	for _, bp in ipairs(need_blocks) do
 		local minp, maxp = block_extent(bp)
 		local vm = minetest.get_voxel_manip()
@@ -57,7 +54,10 @@ function cpathfind.finish_or_resume(r, resume_fn)
 		return false
 	end
 	if r.need_blocks and #r.need_blocks > 0 then
-		cpathfind.load_need_blocks(r.need_blocks)
+		-- This function blocks until C++ has copied everything.
+		-- This means a job's resume function will NOT be called until all the
+		-- blocks it requested have been ingested; so the job does not spin.
+		load_need_blocks(r.need_blocks)
 	end
 	local ok, err = resume_fn(r.id)
 	if not ok then

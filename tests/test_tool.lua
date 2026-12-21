@@ -1,21 +1,6 @@
 local chat_msg = cpathfind.test_chat
-
-local function waypoint_from_under(under)
-	local node = minetest.get_node(under)
-	local def = minetest.registered_nodes[node.name]
-	if def and def.walkable then
-		return {
-			x = under.x,
-			y = under.y + 1,
-			z = under.z,
-		}
-	end
-	return under
-end
-
-local function chat_pos(pname, label, p)
-	chat_msg(pname, ("%s (%d, %d, %d)"):format(label, p.x, p.y, p.z))
-end
+local waypoint_from_under = cpathfind.waypoint_from_under
+local chat_pos = cpathfind.chat_pos
 
 local function format_stats(s)
 	if not s then
@@ -44,7 +29,7 @@ local function find_path_callback(result, params, stats)
 	chat_msg(pname, "A* failed to find path.")
 end
 
-function cpathfind.test_tool_on_use(itemstack, user, pointed_thing)
+function cpathfind._test_tool(itemstack, user, pointed_thing)
 	if not user or not user:is_player() then
 		return
 	end
@@ -61,18 +46,18 @@ function cpathfind.test_tool_on_use(itemstack, user, pointed_thing)
 	local start_s = meta:get_string("start")
 	if start_s == "" then
 		meta:set_string("start", minetest.pos_to_string(goal))
-		chat_pos(pname, "A* start", goal)
+		chat_pos(pname, "Pathfind Start", goal)
 		return itemstack
 	end
 
 	local start = minetest.string_to_pos(start_s)
 	meta:set_string("start", "")
 	if not start then
-		chat_msg(pname, "A* start was invalid; punch start again.")
+		chat_msg(pname, "Path start was invalid; punch start again.")
 		return itemstack
 	end
 
-	chat_pos(pname, "A* goal", goal)
+	chat_pos(pname, "Pathfind Goal", goal)
 
 	local job_id, err = cpathfind.find_path({
 		start = start,
@@ -120,7 +105,7 @@ if not cpathfind.test_tool then
 		inventory_image = "air.png",
 		range = 20,
 		on_use = function(...)
-			return cpathfind.test_tool_on_use(...)
+			return cpathfind._test_tool(...)
 		end,
 	})
 end
