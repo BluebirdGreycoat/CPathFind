@@ -27,7 +27,9 @@ extern "C" {
 #include <boost/scope_exit.hpp>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -45,6 +47,9 @@ using coro_t = boost::coroutines2::coroutine<void>;
 
 // Same cap as engine MAX_WORKING_VOLUME (inclusive AABB).
 constexpr std::uint64_t kMaxWorkingVolume = 150000000ULL;
+// Compact wanted-CID array. Raise this to keep larger specialized groups
+// on the list-walk scan; unique CIDs beyond it promote to the 64k tables.
+constexpr std::size_t kCompactWanted = 8;
 constexpr std::string_view kGroupPrefix = "group:";
 constexpr std::string_view kApiMisuse = "API misuse";
 
@@ -69,6 +74,24 @@ struct FindNodesHit {
 	WorldPos pos {};
 };
 
+// Dense 64k tables and the compact CID array live together. Translate
+// starts on the array (specialized groups: lava, chest) and promotes to
+// dense if unique CIDs exceed kCompactWanted. Scan instantiates two
+// loops and picks once; the representations are different algorithms,
+// so they cannot share a pointer and do not branch per voxel.
+struct CidWanted {
+	std::vector<std::uint8_t> flags;
+	std::vector<std::uint32_t> counts;
+	std::array<std::uint16_t, kCompactWanted> list {};
+	std::array<std::uint32_t, kCompactWanted> list_counts {};
+	std::size_t list_n = 0;
+
+	bool compact() const
+	{
+		return flags.empty();
+	}
+};
+
 struct FindNodesParams {
 	WorldPos minp {};
 	WorldPos maxp {};
@@ -76,8 +99,7 @@ struct FindNodesParams {
 	MapView view;
 	std::vector<std::string> queries;
 	std::string error;
-	std::vector<std::uint8_t> wanted;
-	std::vector<std::uint32_t> counts;
+	CidWanted wanted;
 	std::vector<FindNodesHit> hits;
 	std::vector<GroupQuery> groups;
 	std::vector<BlockPos> need_blocks;
@@ -140,13 +162,44 @@ bool starts_with_group(std::string_view s)
 		&& s.substr(0, kGroupPrefix.size()) == kGroupPrefix;
 }
 
+void promote_dense(CidWanted& w)
+{
+	w.flags.assign(kCidCount, 0);
+	w.counts.assign(kCidCount, 0);
+	for (std::size_t i = 0; i < w.list_n; ++i) {
+		w.flags[w.list[i]] = 1;
+	}
+	w.list_n = 0;
+}
+
+void mark_wanted(CidWanted& w, std::uint16_t cid)
+{
+	if (!w.compact()) {
+		w.flags[cid] = 1;
+		return;
+	}
+	for (std::size_t i = 0; i < w.list_n; ++i) {
+		if (w.list[i] == cid) {
+			return;
+		}
+	}
+	if (w.list_n >= kCompactWanted) {
+		promote_dense(w);
+		w.flags[cid] = 1;
+		return;
+	}
+	w.list[w.list_n] = cid;
+	w.list_counts[w.list_n] = 0;
+	++w.list_n;
+}
+
 void add_named_query(FindNodesParams& p, std::string_view name)
 {
 	const auto cid = CidLibrary::instance().cid_of(name);
 	if (!cid) {
 		return;
 	}
-	p.wanted[*cid] = 1;
+	mark_wanted(p.wanted, *cid);
 }
 
 void add_group_query(FindNodesParams& p, std::string_view query)
@@ -171,7 +224,7 @@ void add_group_query(FindNodesParams& p, std::string_view query)
 		if (!lib.in_group(c, group)) {
 			continue;
 		}
-		p.wanted[c] = 1;
+		mark_wanted(p.wanted, c);
 		g.members.push_back(c);
 	}
 	p.groups.push_back(std::move(g));
@@ -187,7 +240,7 @@ void add_nodenames_query(FindNodesParams& p, std::string_view query)
 }
 
 // Worker-thread translation: expand nodenames / group: queries into
-// wanted[] and GroupQuery members. The voxel scan never calls in_group.
+// CidWanted and GroupQuery members. The voxel scan never calls in_group.
 void translate_queries(FindNodesParams& p)
 {
 	for (const std::string& q : p.queries) {
@@ -373,8 +426,17 @@ void find_nodes_post(FindNodesParams& p, bool park)
 		out->all_positions = p.all_positions;
 		out->groups = p.groups;
 		out->hits = std::move(p.hits);
-		for (const FindNodesHit& hit : out->hits) {
-			out->counts[hit.cid] = p.counts[hit.cid];
+		if (p.wanted.compact()) {
+			for (std::size_t i = 0; i < p.wanted.list_n; ++i) {
+				const std::uint32_t n = p.wanted.list_counts[i];
+				if (n != 0) {
+					out->counts[p.wanted.list[i]] = n;
+				}
+			}
+		} else {
+			for (const FindNodesHit& hit : out->hits) {
+				out->counts[hit.cid] = p.wanted.counts[hit.cid];
+			}
 		}
 	}
 	out->stats = snapshot_stats(p);
@@ -477,12 +539,36 @@ bool clip_local(std::int32_t origin, int minp, int maxp, int& lo, int& hi)
 	return lo <= hi;
 }
 
+// Compact: linear walk of the CID list. Dense: flags[cid]. Compile-time
+// Compact picks one algorithm; this is the predicate later "find under
+// conditions" jobs replace.
+template<bool Compact>
+bool match_cid(CidWanted& w, std::uint16_t cid)
+{
+	if constexpr (Compact) {
+		for (std::size_t i = 0; i < w.list_n; ++i) {
+			if (w.list[i] != cid) {
+				continue;
+			}
+			++w.list_counts[i];
+			return true;
+		}
+		return false;
+	} else {
+		if (!w.flags[cid]) {
+			return false;
+		}
+		++w.counts[cid];
+		return true;
+	}
+}
+
 // One mapblock as a unit: local lookup, then dense CID walk of the AABB
 // overlap. Local z, y, x (x-fastest) so loads are sequential in
 // MapBlock::data() (index = lz * 256 + ly * 16 + lx). WorldPos is
 // origin + local, in int32 so a negative block index << 4 does not wrap
-// int16 early. Replace the wanted[] predicate here for later "find
-// under conditions" jobs.
+// int16 early.
+template<bool Compact>
 void scan_block(FindNodesParams& p, BlockPos bp)
 {
 	const std::int32_t ox = static_cast<std::int32_t>(bp.x)
@@ -515,10 +601,9 @@ void scan_block(FindNodesParams& p, BlockPos bp)
 			for (int lx = lx0; lx <= lx1; ++lx, ++node) {
 				++p.scanned;
 				const std::uint16_t cid = node->param0;
-				if (!p.wanted[cid]) {
+				if (!match_cid<Compact>(p.wanted, cid)) {
 					continue;
 				}
-				++p.counts[cid];
 				++p.matches;
 				p.hits.push_back(FindNodesHit {
 					cid,
@@ -536,7 +621,8 @@ void scan_block(FindNodesParams& p, BlockPos bp)
 // Covering mapblocks in Z, Y, X. Each 16^3 is looked up once and
 // scanned as a unit. This is not a world-linear AABB walk, which would
 // hop between snapshots at every 16-node boundary.
-void scan_area(FindNodesParams& p)
+template<bool Compact>
+void scan_area_impl(FindNodesParams& p)
 {
 	const BlockPos bmin = world_to_block(p.minp);
 	const BlockPos bmax = world_to_block(p.maxp);
@@ -554,9 +640,21 @@ void scan_area(FindNodesParams& p)
 					static_cast<std::int16_t>(by),
 					static_cast<std::int16_t>(bz),
 				};
-				scan_block(p, bp);
+				scan_block<Compact>(p, bp);
 			}
 		}
+	}
+}
+
+void scan_area(FindNodesParams& p)
+{
+	// One-time pick after translate. Do not test compact() in the voxel
+	// loop: that would still be two algorithms behind a branch, and a
+	// pointer cannot unify list-walk with flags[cid].
+	if (p.wanted.compact()) {
+		scan_area_impl<true>(p);
+	} else {
+		scan_area_impl<false>(p);
 	}
 }
 
@@ -571,10 +669,6 @@ void find_nodes_main(FindNodesParams& p, coro_t::pull_type& yield)
 		finish_error(p);
 		return;
 	}
-	// CID tables are 64k slots. Begin leaves them empty so the server
-	// thread does not allocate them; the job sizes them if it will scan.
-	p.wanted.assign(kCidCount, 0);
-	p.counts.assign(kCidCount, 0);
 	translate_queries(p);
 	ensure_coverage(p);
 	if (!p.need_blocks.empty()) {
