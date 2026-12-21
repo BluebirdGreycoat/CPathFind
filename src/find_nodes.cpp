@@ -571,12 +571,9 @@ bool match_cid(CidWanted& w, std::uint16_t cid)
 template<bool Compact>
 void scan_block(FindNodesParams& p, BlockPos bp)
 {
-	const std::int32_t ox = static_cast<std::int32_t>(bp.x)
-		<< kMapBlockSizeBits;
-	const std::int32_t oy = static_cast<std::int32_t>(bp.y)
-		<< kMapBlockSizeBits;
-	const std::int32_t oz = static_cast<std::int32_t>(bp.z)
-		<< kMapBlockSizeBits;
+	const std::int32_t ox = static_cast<std::int32_t>(bp.x) << kMapBlockSizeBits;
+	const std::int32_t oy = static_cast<std::int32_t>(bp.y) << kMapBlockSizeBits;
+	const std::int32_t oz = static_cast<std::int32_t>(bp.z) << kMapBlockSizeBits;
 	int lx0 = 0;
 	int lx1 = 0;
 	int ly0 = 0;
