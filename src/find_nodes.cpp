@@ -96,6 +96,7 @@ struct FindNodesParams {
 	WorldPos minp {};
 	WorldPos maxp {};
 	bool all_positions = false;
+	bool counts_only = false;
 	MapView view;
 	std::vector<std::string> queries;
 	std::string error;
@@ -118,6 +119,7 @@ struct FindNodesParams {
 struct FindNodesResult {
 	bool suspended = false;
 	bool all_positions = false;
+	bool counts_only = false;
 	std::vector<BlockPos> need_blocks;
 	std::vector<GroupQuery> groups;
 	std::unordered_map<std::uint16_t, std::uint32_t> counts;
@@ -355,48 +357,60 @@ void find_nodes_to_lua(lua_State* L, FindNodesResult& r)
 	const int result_i = lua_gettop(L);
 
 	lua_createtable(L, 0, static_cast<int>(r.counts.size()));
-	const int nodes_i = lua_gettop(L);
-	int pos_i = 0;
-	if (r.all_positions) {
-		lua_createtable(L, static_cast<int>(r.hits.size()), 0);
-		pos_i = lua_gettop(L);
-	}
-
-	// One {x,y,z} table per hit. If all_positions is on, the same table
-	// is stored in result.positions (scan order) and in result.nodes[name]
-	// (lua_pushvalue alias, not a second allocation).
-	std::unordered_map<std::uint16_t, int> name_len;
-	name_len.reserve(r.counts.size());
-	int flat_i = 0;
-	for (const FindNodesHit& hit : r.hits) {
-		const std::string_view name = lib.name(hit.cid);
-		if (name.empty()) {
-			continue;
-		}
-		push_xyz(L, hit.pos.x, hit.pos.y, hit.pos.z);
-		if (pos_i != 0) {
-			lua_pushvalue(L, -1);
-			lua_rawseti(L, pos_i, ++flat_i);
-		}
-		lua_pushlstring(L, name.data(), name.size());
-		lua_rawget(L, nodes_i);
-		if (lua_type(L, -1) == LUA_TNIL) {
-			lua_pop(L, 1);
-			std::uint32_t hint = 0;
-			if (const auto it = r.counts.find(hit.cid); it != r.counts.end()) {
-				hint = it->second;
+	if (r.counts_only) {
+		for (const auto& kv : r.counts) {
+			const std::string_view name = lib.name(kv.first);
+			if (name.empty()) {
+				continue;
 			}
-			lua_createtable(L, static_cast<int>(hint), 0);
 			lua_pushlstring(L, name.data(), name.size());
-			lua_pushvalue(L, -2);
-			lua_rawset(L, nodes_i);
+			lua_pushnumber(L, static_cast<lua_Number>(kv.second));
+			lua_settable(L, -3);
 		}
-		lua_insert(L, -2);
-		lua_rawseti(L, -2, ++name_len[hit.cid]);
-		lua_pop(L, 1);
-	}
-	if (pos_i != 0) {
-		lua_setfield(L, result_i, "positions");
+	} else {
+		const int nodes_i = lua_gettop(L);
+		int pos_i = 0;
+		if (r.all_positions) {
+			lua_createtable(L, static_cast<int>(r.hits.size()), 0);
+			pos_i = lua_gettop(L);
+		}
+
+		// One {x,y,z} table per hit. If all_positions is on, the same table
+		// is stored in result.positions (scan order) and in result.nodes[name]
+		// (lua_pushvalue alias, not a second allocation).
+		std::unordered_map<std::uint16_t, int> name_len;
+		name_len.reserve(r.counts.size());
+		int flat_i = 0;
+		for (const FindNodesHit& hit : r.hits) {
+			const std::string_view name = lib.name(hit.cid);
+			if (name.empty()) {
+				continue;
+			}
+			push_xyz(L, hit.pos.x, hit.pos.y, hit.pos.z);
+			if (pos_i != 0) {
+				lua_pushvalue(L, -1);
+				lua_rawseti(L, pos_i, ++flat_i);
+			}
+			lua_pushlstring(L, name.data(), name.size());
+			lua_rawget(L, nodes_i);
+			if (lua_type(L, -1) == LUA_TNIL) {
+				lua_pop(L, 1);
+				std::uint32_t hint = 0;
+				if (const auto it = r.counts.find(hit.cid); it != r.counts.end()) {
+					hint = it->second;
+				}
+				lua_createtable(L, static_cast<int>(hint), 0);
+				lua_pushlstring(L, name.data(), name.size());
+				lua_pushvalue(L, -2);
+				lua_rawset(L, nodes_i);
+			}
+			lua_insert(L, -2);
+			lua_rawseti(L, -2, ++name_len[hit.cid]);
+			lua_pop(L, 1);
+		}
+		if (pos_i != 0) {
+			lua_setfield(L, result_i, "positions");
+		}
 	}
 	lua_setfield(L, result_i, "nodes");
 
@@ -423,9 +437,12 @@ void find_nodes_post(FindNodesParams& p, bool park)
 		++p.parks;
 		out->need_blocks = p.need_blocks;
 	} else if (p.error.empty()) {
-		out->all_positions = p.all_positions;
+		out->all_positions = p.all_positions && !p.counts_only;
+		out->counts_only = p.counts_only;
 		out->groups = p.groups;
-		out->hits = std::move(p.hits);
+		if (!p.counts_only) {
+			out->hits = std::move(p.hits);
+		}
 		if (p.wanted.compact()) {
 			for (std::size_t i = 0; i < p.wanted.list_n; ++i) {
 				const std::uint32_t n = p.wanted.list_counts[i];
@@ -434,8 +451,14 @@ void find_nodes_post(FindNodesParams& p, bool park)
 				}
 			}
 		} else {
-			for (const FindNodesHit& hit : out->hits) {
-				out->counts[hit.cid] = p.wanted.counts[hit.cid];
+			for (std::size_t cid = 0; cid < kCidCount; ++cid) {
+				if (!p.wanted.flags[cid]) {
+					continue;
+				}
+				const std::uint32_t n = p.wanted.counts[cid];
+				if (n != 0) {
+					out->counts[static_cast<std::uint16_t>(cid)] = n;
+				}
 			}
 		}
 	}
@@ -567,8 +590,8 @@ bool match_cid(CidWanted& w, std::uint16_t cid)
 // overlap. Local z, y, x (x-fastest) so loads are sequential in
 // MapBlock::data() (index = lz * 256 + ly * 16 + lx). WorldPos is
 // origin + local, in int32 so a negative block index << 4 does not wrap
-// int16 early.
-template<bool Compact>
+// int16 early. CountsOnly skips hits.push_back; match_cid still counts.
+template<bool Compact, bool CountsOnly>
 void scan_block(FindNodesParams& p, BlockPos bp)
 {
 	const std::int32_t ox = static_cast<std::int32_t>(bp.x) << kMapBlockSizeBits;
@@ -602,14 +625,16 @@ void scan_block(FindNodesParams& p, BlockPos bp)
 					continue;
 				}
 				++p.matches;
-				p.hits.push_back(FindNodesHit {
-					cid,
-					WorldPos {
-						static_cast<std::int16_t>(ox + lx),
-						static_cast<std::int16_t>(oy + ly),
-						static_cast<std::int16_t>(oz + lz),
-					},
-				});
+				if constexpr (!CountsOnly) {
+					p.hits.push_back(FindNodesHit {
+						cid,
+						WorldPos {
+							static_cast<std::int16_t>(ox + lx),
+							static_cast<std::int16_t>(oy + ly),
+							static_cast<std::int16_t>(oz + lz),
+						},
+					});
+				}
 			}
 		}
 	}
@@ -618,7 +643,7 @@ void scan_block(FindNodesParams& p, BlockPos bp)
 // Covering mapblocks in Z, Y, X. Each 16^3 is looked up once and
 // scanned as a unit. This is not a world-linear AABB walk, which would
 // hop between snapshots at every 16-node boundary.
-template<bool Compact>
+template<bool Compact, bool CountsOnly>
 void scan_area_impl(FindNodesParams& p)
 {
 	const BlockPos bmin = world_to_block(p.minp);
@@ -637,9 +662,19 @@ void scan_area_impl(FindNodesParams& p)
 					static_cast<std::int16_t>(by),
 					static_cast<std::int16_t>(bz),
 				};
-				scan_block<Compact>(p, bp);
+				scan_block<Compact, CountsOnly>(p, bp);
 			}
 		}
+	}
+}
+
+template<bool Compact>
+void scan_area_counts(FindNodesParams& p)
+{
+	if (p.counts_only) {
+		scan_area_impl<Compact, true>(p);
+	} else {
+		scan_area_impl<Compact, false>(p);
 	}
 }
 
@@ -649,13 +684,14 @@ void scan_area_impl(FindNodesParams& p)
 // the scan. Worth measuring if this job is ever a bottleneck.
 void scan_area(FindNodesParams& p)
 {
-	// One-time pick after translate. Do not test compact() in the voxel
-	// loop: that would still be two algorithms behind a branch, and a
-	// pointer cannot unify list-walk with flags[cid].
+	// One-time pick after translate (compact vs dense, and CountsOnly).
+	// Do not test those flags in the voxel loop: that would still be
+	// two algorithms behind a branch, and a pointer cannot unify
+	// list-walk with flags[cid].
 	if (p.wanted.compact()) {
-		scan_area_impl<true>(p);
+		scan_area_counts<true>(p);
 	} else {
-		scan_area_impl<false>(p);
+		scan_area_counts<false>(p);
 	}
 }
 
@@ -741,6 +777,7 @@ static int l_begin_find_nodes(lua_State* L)
 	sort_aabb(params->minp, params->maxp);
 	copy_nodenames(L, 1, *params);
 	params->all_positions = optional_bool(L, 1, "all_positions", false);
+	params->counts_only = optional_bool(L, 1, "counts_only", false);
 
 	const PostStatus st = begin_find_nodes(std::move(params));
 	return push_job_id(L, st.success, st.job_id, LERR_FAILED_TO_QUEUE);

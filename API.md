@@ -281,10 +281,10 @@ on `args` are ignored.
   - `"cpathfind: failed to queue"` — worker would not accept the job.
   - `"cpathfind: not initialized"` — library closed.
 
-Bad `minp` / `maxp` / `all_positions` types/ranges __raise__ (`luaL_error`)
-instead of returning `nil, err`. Bad `nodenames` (missing, not a string,
-or not a dense string array) and oversize AABB still queue; the callback
-receives `nil` with `stats.error`.
+Bad `minp` / `maxp` / `all_positions` / `counts_only` types/ranges __raise__
+(`luaL_error`) instead of returning `nil, err`. Bad `nodenames` (missing, not
+a string, or not a dense string array) and oversize AABB still queue; the
+callback receives `nil` with `stats.error`.
 
 There is no cancel API. Dropping the callback is not supported once posted.
 
@@ -297,15 +297,19 @@ function on_done(result, userdata, stats)
 Called __once__, on the final result only.
 
 - `result`: table, or `nil` on API misuse (bad `nodenames`, oversize AABB)
-  - `nodes`: `{ ["mod:stone"] = { {x, y, z}, ... }, ... }` only for names
-    with hits. Integers (engine `v3s16`). Count of a name is
-    `#result.nodes[name]` (missing key means 0). Scan order inside each
-    list is mapblock Z, Y, X then local z, y, x (x-fastest).
+  - `nodes`: only for names with hits (missing key means 0).
+    - Default: `{ ["mod:stone"] = { {x, y, z}, ... }, ... }`. Integers
+      (engine `v3s16`). Count of a name is `#result.nodes[name]`. Scan
+      order inside each list is mapblock Z, Y, X then local z, y, x
+      (x-fastest).
+    - `counts_only`: `{ ["mod:stone"] = 12, ... }` (a number, not a
+      position list). Count of a name is `result.nodes[name] or 0`.
   - `groups`: `{ ["group:tree"] = 4, ... }` keyed by the query string as
     given. Requested groups appear even at 0.
-  - `positions`: present only if `all_positions` is true. A 1-based array
-    of every hit in scan order. Each `{x, y, z}` is the **same table** as
-    in `result.nodes[name]`, not a copy.
+  - `positions`: present only if `all_positions` is true and
+    `counts_only` is not. A 1-based array of every hit in scan order.
+    Each `{x, y, z}` is the **same table** as in `result.nodes[name]`,
+    not a copy.
 - `userdata`: the third argument to `find_nodes_in_area`, or `nil`.
 - `stats`: table of running totals for that job (see below). Present on
   success and on `nil` result. `stats.error` is set when `result` is `nil`.
@@ -335,7 +339,8 @@ worker thread. Unknown names/groups are skipped. A missing or non-string
 | `minp` | required | `{x, y, z}` |
 | `maxp` | required | `{x, y, z}` |
 | `nodenames` | required | a string, or an array of strings. Mix of `"mod:node"` and `"group:foo"`. Unknown names/groups are skipped. |
-| `all_positions` | `false` | if true, `result.positions` is a flat array of every hit. Each entry aliases the table already stored under `result.nodes`. |
+| `all_positions` | `false` | if true, `result.positions` is a flat array of every hit. Each entry aliases the table already stored under `result.nodes`. Ignored when `counts_only` is true. |
+| `counts_only` | `false` | if true, the callback gets counts only: `result.nodes[name]` is a number, `groups` is unchanged, and no position tables are stored or returned. |
 
 ## Stats
 
@@ -379,7 +384,8 @@ should match (order may differ). `result.groups["group:tree"]` should equal
 the sum of `#result.nodes[name]` over members. A cold cache parks once
 (`stats.parks == 1`); a repeat of the same AABB parks 0. With
 `all_positions`, `#result.positions` equals `stats.matches`, and those
-entries are the same tables as in `result.nodes`.
+entries are the same tables as in `result.nodes`. With `counts_only`,
+`result.nodes[name]` is a number and `result.positions` is omitted.
 
 # Map cache
 
