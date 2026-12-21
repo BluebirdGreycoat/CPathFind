@@ -460,6 +460,10 @@ void yield_park(FindNodesParams& p, coro_t::pull_type& yield)
 	}
 }
 
+// Per-mapblock sparse scan of the AABB, not a scan of every world
+// position. Converts minp/maxp to covering BlockPos (16^3) and
+// ensure()s each once. Missing cache entries go into need_blocks for
+// one park. scan_area does the dense CID voxel walk after this.
 void ensure_coverage(FindNodesParams& p)
 {
 	clear_need(p);
