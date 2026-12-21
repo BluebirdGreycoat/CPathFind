@@ -438,6 +438,63 @@ position set (`all_positions`); order may differ. A cold cache parks once
 row may add one mapblock layer). With `counts_only`, `result.nodes[name]`
 is a number and `result.positions` is omitted.
 
+# cpathfind.find_nodes_adjacent
+
+Same job as `find_nodes_in_area`, except a wanted node counts only when
+**any** of its six cardinal neighbors (`±X`, `±Y`, `±Z`, no diagonals)
+matches `nearby`. One matching neighbor is enough; the hit does not need
+to touch every named nearby node. Result shape, parks, volume cap, and
+abort-via-callback are unchanged.
+
+`result.groups` is keyed from `nodenames` only. Nearby `group:` queries
+are a predicate, not counted groups.
+
+## Call
+
+```lua
+local job_id, err = cpathfind.find_nodes_adjacent(args, on_done, userdata)
+```
+
+`args` is the same table as `find_nodes_in_area` (`minp`, `maxp`,
+`nodenames`, optional `all_positions` / `counts_only`) plus required
+`nearby` (same type as `nodenames`: a string or dense string array,
+including `group:`). Immediate returns and the callback are the same.
+Neighbors are read even when they sit outside `minp`/`maxp`; the volume
+cap is still the node AABB, not the one-node shell.
+
+Missing or bad-type `nearby` is API misuse (callback `nil`,
+`stats.error`). An empty `nearby` list (or all unknown names) still
+yields the result table with no hits, not `nil`.
+
+## Example
+
+```lua
+local job_id, err = cpathfind.find_nodes_adjacent({
+	minp = {x = 0, y = 0, z = 0},
+	maxp = {x = 15, y = 15, z = 15},
+	nodenames = {"default:dirt", "group:soil"},
+	nearby = {"air", "group:water"},
+	all_positions = true,
+}, function(result, user, stats)
+	if not result then
+		-- stats.error
+		return
+	end
+	-- #result.nodes["default:dirt"]
+	-- result.groups["group:soil"]
+end, userdata)
+```
+
+Operator smoke test (`server` privilege):
+`/cpathfind_find_nodes_adjacent [radius] [nodenames...]` (`nearby` is
+hardcoded to `"air"`). After C++ changes, fully exit Luanti so autobuild
+remaps `cpathfind.so`. For a solid `nodenames` and `nearby = "air"`, hits
+are a superset of `find_nodes_in_area_under_air` on the same AABB
+(under-air is +Y only). A cold cache parks once (`stats.parks == 1`); a
+repeat of the same AABB parks 0 (the grown cuboid may add a one-block
+shell). With `counts_only`, `result.nodes[name]` is a number and
+`result.positions` is omitted.
+
 # Map cache
 
 Process-lifetime 16³ MapBlock snapshots. Jobs read this cache and yield
