@@ -1,4 +1,4 @@
-// CID flag table. Lua bindings run on the server thread; get() is for
+// CID tables. Lua bindings run on the server thread; getters are for
 // worker threads. register_* owns lua_pushcfunction / lua_setfield;
 // luaopen_cpathfind only calls that register function.
 
@@ -11,8 +11,11 @@ extern "C" {
 #include "worker.hpp"
 #include "macro_common.hpp"
 
-#include <array>
 #include <cstdint>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <utility>
 
 namespace cpp {
 
@@ -22,26 +25,49 @@ CidLibrary& CidLibrary::instance()
 	return lib;
 }
 
-// CID flag publication.
+// CID publication.
 //
 // Why: the server thread snapshots node defs once after mods load, then
-// several workers read walkability (and later flags) on every A* hop.
-// A mutex or hashmap on that path would dominate the search.
+// several workers read walkability on every A* hop, and names/groups
+// when a job needs them. A mutex or hashmap on the flag path would
+// dominate the search.
 //
 // What: flags_ is a dense 65536-byte table indexed by content id
-// (MapNode.param0). loaded_ is the publication flag. get() returns 0
-// until load() succeeds; a second load() is rejected.
+// (MapNode.param0). names_ and groups_ use the same index. loaded_ is
+// the publication flag. get() returns 0 until load() succeeds; a
+// second load() is rejected.
 //
-// How: load() writes flags_ first, then store(true, release). get()
-// acquire-loads loaded_ before reading flags_. After publication the
-// bytes are immutable, so workers never take a lock. Lua is the only
-// writer and is single-threaded.
-bool CidLibrary::load(const std::array<std::uint8_t, kCidCount>& src)
+// How: load() writes the arrays and rebuilds reverse maps from those
+// arrays (string_views into names_ / group_intern_), then store(true,
+// release). Getters acquire-load loaded_ before reading. After
+// publication the tables are immutable, so workers never take a lock.
+// Lua is the only writer and is single-threaded.
+bool CidLibrary::load(CidLoadData&& src)
 {
 	if (loaded_.load(std::memory_order_acquire)) {
 		return false;
 	}
-	flags_ = src;
+	flags_ = src.flags;
+	names_ = std::move(src.names);
+	groups_ = std::move(src.groups);
+	group_intern_ = std::move(src.group_intern);
+
+	by_name_.clear();
+	for (std::size_t cid = 0; cid < kCidCount; ++cid) {
+		if (!names_[cid].empty()) {
+			by_name_.emplace(
+				std::string_view(names_[cid].data(), names_[cid].size()),
+				static_cast<std::uint16_t>(cid));
+		}
+	}
+
+	group_by_name_.clear();
+	for (std::size_t i = 0; i < group_intern_.size(); ++i) {
+		group_by_name_.emplace(
+			std::string_view(group_intern_[i]),
+			static_cast<std::uint16_t>(i));
+	}
+
 	loaded_.store(true, std::memory_order_release);
 	return true;
 }
@@ -54,7 +80,92 @@ std::uint8_t CidLibrary::get(std::uint16_t cid) const
 	return flags_[cid];
 }
 
+std::string_view CidLibrary::name(std::uint16_t cid) const
+{
+	if (!loaded_.load(std::memory_order_acquire)) {
+		return {};
+	}
+	return {names_[cid].data(), names_[cid].size()};
+}
+
+std::optional<std::uint16_t> CidLibrary::cid_of(std::string_view name) const
+{
+	if (!loaded_.load(std::memory_order_acquire) || name.empty()) {
+		return std::nullopt;
+	}
+	const auto it = by_name_.find(name);
+	if (it == by_name_.end()) {
+		return std::nullopt;
+	}
+	return it->second;
+}
+
+const CidGroups& CidLibrary::groups(std::uint16_t cid) const
+{
+	static const CidGroups empty {};
+	if (!loaded_.load(std::memory_order_acquire)) {
+		return empty;
+	}
+	return groups_[cid];
+}
+
+bool CidLibrary::in_group(std::uint16_t cid, std::string_view group) const
+{
+	if (!loaded_.load(std::memory_order_acquire)) {
+		return false;
+	}
+	return groups_[cid].contains(group);
+}
+
+std::string_view CidGroups::operator[](std::size_t i) const
+{
+	if (i >= ids_.size()) {
+		return {};
+	}
+	const auto& intern = CidLibrary::instance().group_intern_;
+	const auto id = ids_[i];
+	if (id >= intern.size()) {
+		return {};
+	}
+	return intern[id];
+}
+
+bool CidGroups::contains(std::string_view name) const
+{
+	const auto& lib = CidLibrary::instance();
+	const auto it = lib.group_by_name_.find(name);
+	if (it == lib.group_by_name_.end()) {
+		return false;
+	}
+	const auto id = it->second;
+	for (const auto x : ids_) {
+		if (x == id) {
+			return true;
+		}
+	}
+	return false;
+}
+
 namespace {
+
+struct CidStringHash {
+	using is_transparent = void;
+	std::size_t operator()(std::string_view s) const noexcept
+	{
+		return std::hash<std::string_view>{}(s);
+	}
+};
+
+struct CidStringEq {
+	using is_transparent = void;
+	bool operator()(std::string_view a, std::string_view b) const noexcept
+	{
+		return a == b;
+	}
+};
+
+using InternIndex = boost::unordered_flat_map<std::string, std::uint16_t,
+	CidStringHash, CidStringEq>;
 
 void set_flag(lua_State* L, int table, const char* name, std::uint8_t bit,
 	std::uint8_t& bits)
@@ -79,6 +190,71 @@ std::uint8_t flags_from_subtable(lua_State* L, int index)
 	return bits;
 }
 
+std::uint16_t intern_group(InternIndex& index, std::vector<std::string>& intern,
+	std::string_view name)
+{
+	const auto it = index.find(name);
+	if (it != index.end()) {
+		return it->second;
+	}
+	const auto id = static_cast<std::uint16_t>(intern.size());
+	intern.emplace_back(name);
+	index.emplace(intern.back(), id);
+	return id;
+}
+
+// Subtable is at `index`. luaL_error on bad name/groups. `k` is the
+// Lua 1-based key for error messages.
+void meta_from_subtable(lua_State* L, int index, int k, CidLoadData& src,
+	std::size_t cid, InternIndex& intern_index,
+	boost::unordered_flat_map<std::string_view, std::uint16_t>& seen_names)
+{
+	lua_getfield(L, index, "name");
+	if (lua_type(L, -1) != LUA_TSTRING) {
+		luaL_error(L, LERR_CID_INFO_NAME_MUST_BE_STRING, k);
+	}
+	std::size_t len = 0;
+	const char* s = lua_tolstring(L, -1, &len);
+	if (len > kCidNameMax) {
+		luaL_error(L, LERR_CID_NAME_TOO_LONG, k,
+			static_cast<int>(kCidNameMax));
+	}
+	src.names[cid].assign(s, static_cast<CidName::size_type>(len));
+	if (len > 0) {
+		const std::string_view sv(src.names[cid].data(),
+			src.names[cid].size());
+		const auto [it, inserted] = seen_names.emplace(sv,
+			static_cast<std::uint16_t>(cid));
+		if (!inserted) {
+			luaL_error(L, LERR_CID_DUPLICATE_NAME, s);
+		}
+	}
+	lua_pop(L, 1);
+
+	lua_getfield(L, index, "groups");
+	if (lua_isnil(L, -1)) {
+		lua_pop(L, 1);
+		return;
+	}
+	if (!lua_istable(L, -1)) {
+		luaL_error(L, LERR_CID_INFO_GROUPS_MUST_BE_TABLE, k);
+	}
+	lua_pushnil(L);
+	while (lua_next(L, -2) != 0) {
+		if (lua_type(L, -2) == LUA_TSTRING
+				&& lua_type(L, -1) == LUA_TNUMBER
+				&& lua_tonumber(L, -1) > 0) {
+			std::size_t glen = 0;
+			const char* gs = lua_tolstring(L, -2, &glen);
+			const auto id = intern_group(intern_index, src.group_intern,
+				std::string_view(gs, glen));
+			src.groups[cid].push_id(id);
+		}
+		lua_pop(L, 1);
+	}
+	lua_pop(L, 1);
+}
+
 } // namespace
 
 extern "C" {
@@ -89,12 +265,14 @@ static int l_load_cid_info(lua_State* L)
 
 	luaL_checktype(L, 1, LUA_TTABLE);
 
-	std::array<std::uint8_t, kCidCount> flags {};
+	auto src = std::make_unique<CidLoadData>();
+	InternIndex intern_index;
+	boost::unordered_flat_map<std::string_view, std::uint16_t> seen_names;
 	int applied = 0;
 
 	// Lua keys are content_id + 1 (arrays are 1-based; CID 0 is key 1).
-	// flags_ is indexed by the engine cid, so store at k - 1. Iterate with
-	// lua_next: #/lua_objlen would truncate on holes in 0..124.
+	// Tables are indexed by the engine cid, so store at k - 1. Iterate
+	// with lua_next: #/lua_objlen would truncate on holes in 0..124.
 	lua_pushnil(L);
 	while (lua_next(L, 1) != 0) {
 		if (lua_type(L, -2) == LUA_TNUMBER) {
@@ -107,15 +285,17 @@ static int l_load_cid_info(lua_State* L)
 					return luaL_error(L, LERR_CID_INFO_MUST_BE_TABLE,
 						static_cast<int>(k));
 				}
-				flags[static_cast<std::size_t>(k - 1)] =
-					flags_from_subtable(L, -1);
+				const auto cid = static_cast<std::size_t>(k - 1);
+				src->flags[cid] = flags_from_subtable(L, -1);
+				meta_from_subtable(L, -1, static_cast<int>(k), *src, cid,
+					intern_index, seen_names);
 				++applied;
 			}
 		}
 		lua_pop(L, 1);
 	}
 
-	if (!CidLibrary::instance().load(flags)) {
+	if (!CidLibrary::instance().load(std::move(*src))) {
 		lua_pushnil(L);
 		lua_pushliteral(L, LERR_CID_INFO_ALREADY_LOADED);
 		return 2;

@@ -11,6 +11,10 @@
 
 // luaL_error
 #define LERR_CID_INFO_MUST_BE_TABLE          "cpathfind: cid info[%d] must be a table"
+#define LERR_CID_INFO_NAME_MUST_BE_STRING    "cpathfind: cid info[%d] name must be a string"
+#define LERR_CID_INFO_GROUPS_MUST_BE_TABLE   "cpathfind: cid info[%d] groups must be a table"
+#define LERR_CID_NAME_TOO_LONG               "cpathfind: cid info[%d] name exceeds %d bytes"
+#define LERR_CID_DUPLICATE_NAME              "cpathfind: cid info duplicate name \"%s\""
 #define LERR_CID_OUT_OF_RANGE                "cpathfind: cid must be an integer 0..65535"
 #define LERR_EXPECTED_VECTOR_FIELD           "cpathfind: expected vector.%s"
 #define LERR_EXPECTED_FIELD                  "cpathfind: expected %s"
