@@ -21,8 +21,6 @@ extern "C" {
 namespace cpp {
 namespace {
 
-constexpr auto kEvictAge = std::chrono::minutes(30);
-
 std::array<MapNode, kMapBlockNodes> copy_mapblock_nodes(
 	const VmSnapshot& snap, int nminx, int nminy, int nminz)
 {
@@ -108,7 +106,8 @@ MapManager& MapManager::instance()
 // What: mu_ guards only blocks_ insert/replace/find/erase. push_blocks
 // replaces existing entries (cache refresh) and stamps last_pull to now.
 // pull copies the shared_ptr, updates last_pull, or returns null on miss.
-// evict_blocks drops entries whose last_pull is older than 30 minutes.
+// evict_blocks drops entries whose last_pull is older than evict_age_
+// (cpathfind.MAPCACHE_TIMEOUT, default 30 minutes, minimum 60 seconds).
 // drop_blocks erases listed BlockPos keys (engine dirty-block hook).
 //
 // How: unique_ptr in is converted to shared_ptr<const MapBlock> under the
@@ -145,11 +144,19 @@ std::shared_ptr<const MapBlock> MapManager::pull_block(BlockPos pos)
 
 void MapManager::evict_blocks()
 {
-	const auto cutoff = std::chrono::steady_clock::now() - kEvictAge;
+	const auto cutoff = std::chrono::steady_clock::now() - evict_age_;
 	std::lock_guard<std::mutex> lock(mu_);
 	std::erase_if(blocks_, [cutoff](const auto& kv) {
 		return kv.second.last_pull < cutoff;
 	});
+}
+
+void MapManager::set_evict_age(std::chrono::seconds age)
+{
+	if (age < kMinEvictAge) {
+		age = kMinEvictAge;
+	}
+	evict_age_ = age;
 }
 
 void MapManager::drop_blocks(std::vector<BlockPos> pos)

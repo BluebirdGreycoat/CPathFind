@@ -10,7 +10,8 @@
   nodes next to a named neighbor.
 - `cpathfind.push_blocks`: Copy a VoxelManip's mapblocks into the process
   map cache.
-- `cpathfind.evict_blocks`: Drop map-cache entries unused for 30 minutes.
+- `cpathfind.evict_blocks`: Drop map-cache entries unused longer than
+  the configured timeout (default 30 minutes).
 - `cpathfind.drop_blocks`: Immediately remove listed mapblocks from the
   cache.
 
@@ -549,10 +550,13 @@ A malformed `vm` __raises__ a Lua error.
 local ok, err = cpathfind.evict_blocks()
 ```
 
-Drops cache entries whose last access time is older than __30 minutes__.
-In-flight pathfind jobs keep their block snapshots until they're done with them.
+Drops cache entries whose last access time is older than
+`cpathfind.MAPCACHE_TIMEOUT` seconds (default **1800**, 30 minutes;
+minimum 60). In-flight pathfind jobs keep their block snapshots until
+they're done with them.
 
-The mod already runs this every 60s (via `minetest.after`).
+The mod already runs this every 60s (via `minetest.after`). Changing
+the timeout requires a restart.
 
 ### Returns
 
