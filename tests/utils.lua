@@ -1,5 +1,5 @@
 
-local MESSAGE_PREFIX = "CPathFind: "
+local MESSAGE_PREFIX = "CPathFind: %s"
 
 -- Test chat helper. The "# Server: " prefix lives here so other test
 -- leaves do not repeat it. Each test module localizes cpathfind.test_chat
