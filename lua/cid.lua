@@ -7,11 +7,13 @@ local function in_group(def, group)
 	return false
 end
 
-local function flags_from_def(def)
+local function info_from_def(def, name)
 	def = def or {}
 	local liqd_t = def.liquidtype -- Liquid T.
 
 	local cdef = {
+		name = name or "",
+		groups = def.groups or {},
 		walkable = not not def.walkable,
 		climbable = not not def.climbable,
 		hurt = (def.damage_per_second or 0) > 0,
@@ -47,7 +49,7 @@ local function build_cid_info()
 	for name, def in pairs(registered) do
 		local cid = minetest.get_content_id(name)
 		-- See load_cid_info: Lua 1-based key, engine cid is key - 1.
-		info[cid + 1] = flags_from_def(def)
+		info[cid + 1] = info_from_def(def, name)
 	end
 	local unknown = minetest.CONTENT_UNKNOWN
 	if unknown ~= nil and info[unknown + 1] == nil then
@@ -55,9 +57,9 @@ local function build_cid_info()
 			and minetest.get_name_from_content_id(unknown)
 		local def = name and registered[name]
 		if def then
-			info[unknown + 1] = flags_from_def(def)
+			info[unknown + 1] = info_from_def(def, name)
 		else
-			info[unknown + 1] = flags_from_def({ walkable = true })
+			info[unknown + 1] = info_from_def({ walkable = true }, name or "unknown")
 		end
 	end
 	return info

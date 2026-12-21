@@ -1,18 +1,31 @@
 #pragma once
 
-// Process-lifetime node-flag table, indexed by engine content id.
+// Process-lifetime node tables, indexed by engine content id.
 // Built once from Lua after mods load; workers only read.
+// flags_ is the pathfinder hot path. Names and groups live in
+// parallel arrays with the same CID index.
 
 #include <array>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include <boost/container/small_vector.hpp>
+#include <boost/static_string.hpp>
+#include <boost/unordered/unordered_flat_map.hpp>
 
 struct lua_State;
 
 namespace cpp {
 
 constexpr std::size_t kCidCount = 65536;
+constexpr std::size_t kCidNameMax = 63;
+
+using CidName = boost::static_strings::static_string<kCidNameMax>;
 
 enum CidFlag : std::uint8_t {
 	kCidWalkable    = 1 << 0,
@@ -28,13 +41,45 @@ enum CidFlag : std::uint8_t {
 	kCidCornerEntry = 1 << 7,
 };
 
+class CidLibrary;
+
+// Intern-id list for one CID. Names resolve through CidLibrary.
+class CidGroups {
+public:
+	std::size_t size() const
+	{
+		return ids_.size();
+	}
+
+	std::string_view operator[](std::size_t i) const;
+	bool contains(std::string_view name) const;
+
+	void push_id(std::uint16_t id)
+	{
+		ids_.push_back(id);
+	}
+
+private:
+	friend class CidLibrary;
+	boost::container::small_vector<std::uint16_t, 8> ids_{};
+};
+
+// Heap-allocate this (arrays are several MB). Do not put it on the stack.
+struct CidLoadData {
+	std::array<std::uint8_t, kCidCount> flags {};
+	std::array<CidName, kCidCount> names {};
+	std::array<CidGroups, kCidCount> groups {};
+	std::vector<std::string> group_intern;
+};
+
 // This class is a Meyer Singleton.
 class CidLibrary {
 public:
 	static CidLibrary& instance();
 
-	// Server thread. Copies src then publishes. Returns false if already loaded.
-	bool load(const std::array<std::uint8_t, kCidCount>& src);
+	// Server thread. Moves src, rebuilds reverse maps, then publishes.
+	// Returns false if already loaded.
+	bool load(CidLoadData&& src);
 
 	// Worker threads. Zero until load(); cid is MapNode.param0 (u16).
 	std::uint8_t get(std::uint16_t cid) const;
@@ -68,12 +113,24 @@ public:
 		return (get(cid) & kCidCornerEntry) != 0;
 	}
 
+	// Empty until load(), and for unused CIDs.
+	std::string_view name(std::uint16_t cid) const;
+	std::optional<std::uint16_t> cid_of(std::string_view name) const;
+	const CidGroups& groups(std::uint16_t cid) const;
+	bool in_group(std::uint16_t cid, std::string_view group) const;
+
 private:
+	friend class CidGroups;
 	CidLibrary() = default;
 	CidLibrary(const CidLibrary&) = delete;
 	CidLibrary& operator=(const CidLibrary&) = delete;
 
 	std::array<std::uint8_t, kCidCount> flags_ {};
+	std::array<CidName, kCidCount> names_ {};
+	std::array<CidGroups, kCidCount> groups_ {};
+	std::vector<std::string> group_intern_;
+	boost::unordered_flat_map<std::string_view, std::uint16_t> by_name_;
+	boost::unordered_flat_map<std::string_view, std::uint16_t> group_by_name_;
 	std::atomic<bool> loaded_ {false};
 };
 
