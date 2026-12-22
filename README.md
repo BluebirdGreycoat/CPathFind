@@ -2,7 +2,7 @@
 
 ![A found path highlighted as red particles.](cpathfind.png)
 
-CPathfind is a pathfinding library written in C++. The library is meant to hook
+CPathFind is a pathfinding library written in C++. The library is meant to hook
 into a running Luanti (Minetest) server during the server's ordinary mod loading
 process. Other mods running on the server can then call a function like
 `cpathfind.find_path` and get a callback later with the result. The pathfinder
