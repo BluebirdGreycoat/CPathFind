@@ -60,7 +60,6 @@ struct AStarParams : public MapJob {
 	std::vector<WorldPos> path;
 	std::string fail;
 	std::uint32_t expansions = 0;
-	std::uint32_t parks = 0; // TODO: not actually used.
 };
 
 struct AStarResult {
@@ -163,30 +162,38 @@ void reconstruct_path(AStarParams& p)
 
 AStarStats snapshot_stats(const AStarParams& p)
 {
-	// TODO: prettify this! Yuck!
+#pragma GCC diagnostic ignored "-Wnarrowing"
+	using std::chrono::duration_cast;
+	using std::chrono::steady_clock;
+	using std::chrono::milliseconds;
+
+	const auto discovered = p.dist.size();
+	const auto elapsed = steady_clock::now() - p.started_at;
+	const auto live = steady_clock::now() - p.work_slice_t0;
+	const auto total_ms = duration_cast<milliseconds>(elapsed).count();
+	const auto work_ms = p.work_ms + duration_cast<milliseconds>(live).count();
+
 	AStarStats s;
+
 	s.closed = p.expansions;
 	s.expansions = p.expansions;
-	const auto discovered = static_cast<std::uint32_t>(p.dist.size());
 	s.open = discovered > s.closed ? discovered - s.closed : 0;
-	s.heap = static_cast<std::uint32_t>(p.open.size());
-	s.mapblocks = static_cast<std::uint32_t>(p.view.block_count());
-	s.parks = p.parks;
-	s.need = static_cast<std::uint32_t>(p.need_blocks.size());
-	s.path_len = static_cast<std::uint32_t>(p.path.size());
-	const auto elapsed = std::chrono::steady_clock::now() - p.started_at;
-	s.ms = static_cast<std::uint32_t>(
-		std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count());
-	const auto live = std::chrono::steady_clock::now() - p.work_slice_t0;
-	s.work_ms = p.work_ms + static_cast<std::uint32_t>(
-		std::chrono::duration_cast<std::chrono::milliseconds>(live).count());
+	s.heap = p.open.size();
+	s.mapblocks = p.view.block_count();
+	s.need = p.need_blocks.size();
+	s.path_len = p.path.size();
+	s.ms = total_ms;
+	s.work_ms = work_ms;
+
 	const MapViewCacheStats& c = p.view.cache_stats();
 	s.hits = c.hits;
 	s.misses = c.misses;
 	s.cache_hits = c.cache_hits;
 	s.cache_misses = c.cache_misses;
 	s.last_hits = c.last_hits;
+
 	return s;
+#pragma GCC diagnostic pop
 }
 
 void astar_to_lua(lua_State* L, AStarResult& r)

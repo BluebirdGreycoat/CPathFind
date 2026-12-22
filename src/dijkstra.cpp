@@ -56,7 +56,6 @@ struct DijkstraParams : public MapJob {
 	std::vector<WorldPos> path;
 	std::string fail;
 	std::uint32_t expansions = 0;
-	std::uint32_t parks = 0; // TODO: not actually used.
 };
 
 struct DijkstraResult {
@@ -166,7 +165,6 @@ DijkstraStats snapshot_stats(const DijkstraParams& p)
 	s.open = discovered > s.closed ? discovered - s.closed : 0;
 	s.heap = p.open.size();
 	s.mapblocks = p.view.block_count();
-	s.parks = p.parks;
 	s.path_len = p.path.size();
 	s.ms = total_ms;
 	s.work_ms = work_ms;

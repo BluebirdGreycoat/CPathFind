@@ -57,7 +57,6 @@ struct FindNodesParams : public MapJob {
 	std::vector<GroupQuery> groups;
 	std::uint32_t scanned = 0;
 	std::uint32_t matches = 0;
-	std::uint32_t parks = 0; // TODO: not actually used.
 };
 
 struct FindNodesResult {
@@ -67,6 +66,7 @@ struct FindNodesResult {
 
 FindStats snapshot_stats(const FindNodesParams& p)
 {
+#pragma GCC diagnostic ignored "-Wnarrowing"
 	using std::chrono::duration_cast;
 	using std::chrono::milliseconds;
 	using std::chrono::steady_clock;
@@ -77,14 +77,16 @@ FindStats snapshot_stats(const FindNodesParams& p)
 	const auto work_ms = p.work_ms + duration_cast<milliseconds>(live).count();
 
 	FindStats s;
-	s.mapblocks = static_cast<std::uint32_t>(p.view.block_count());
-	s.parks = p.parks;
-	s.ms = static_cast<std::uint32_t>(total_ms);
-	s.work_ms = static_cast<std::uint32_t>(work_ms);
+
+	s.mapblocks = p.view.block_count();
+	s.ms = total_ms;
+	s.work_ms = work_ms;
 	s.scanned = p.scanned;
 	s.matches = p.matches;
 	s.error = p.error;
+
 	return s;
+#pragma GCC diagnostic pop
 }
 
 void find_nodes_post(FindNodesParams& p)

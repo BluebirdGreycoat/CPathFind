@@ -64,6 +64,7 @@ public:
 	PostStatus post_job(std::unique_ptr<T> params,
 		JobReturn (*fn)(T&, R*, JobId));
 
+	// TODO: get rid of the resume payload pointer, nobody uses it.
 	template<typename T>
 	PostStatus resume_job(JobId id, std::unique_ptr<T> payload);
 

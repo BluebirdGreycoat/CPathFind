@@ -71,7 +71,6 @@ struct BiAStarParams : public MapJob {
 	std::string fail;
 	std::uint32_t exp_f = 0;
 	std::uint32_t exp_b = 0;
-	std::uint32_t parks = 0;
 	float mu = std::numeric_limits<float>::infinity();
 	WorldPos meet {};
 	Side next_side = Side::Fwd;
@@ -241,33 +240,42 @@ void reconstruct_path(BiAStarParams& p)
 
 BiAStarStats snapshot_stats(const BiAStarParams& p)
 {
-	// TODO: prettify this! Yuck!
-	BiAStarStats s;
-	s.closed = p.exp_f + p.exp_b;
-	s.expansions = s.closed;
+#pragma GCC diagnostic ignored "-Wnarrowing"
+	using std::chrono::duration_cast;
+	using std::chrono::milliseconds;
+	using std::chrono::steady_clock;
+
 	const auto disc_f = static_cast<std::uint32_t>(p.dist_f.size());
 	const auto disc_b = static_cast<std::uint32_t>(p.dist_b.size());
 	const auto open_f = disc_f > p.exp_f ? disc_f - p.exp_f : 0;
 	const auto open_b = disc_b > p.exp_b ? disc_b - p.exp_b : 0;
+	const auto elapsed = steady_clock::now() - p.started_at;
+	const auto live = steady_clock::now() - p.work_slice_t0;
+	const auto total_ms = duration_cast<milliseconds>(elapsed).count();
+	const auto work_ms = p.work_ms + duration_cast<milliseconds>(live).count();
+
+	BiAStarStats s;
+
+	s.closed = p.exp_f + p.exp_b;
+	s.expansions = s.closed;
+
 	s.open = open_f + open_b;
-	s.heap = static_cast<std::uint32_t>(p.open_f.size() + p.open_b.size());
-	s.mapblocks = static_cast<std::uint32_t>(p.view.block_count());
-	s.parks = p.parks;
-	s.need = static_cast<std::uint32_t>(p.need_blocks.size());
-	s.path_len = static_cast<std::uint32_t>(p.path.size());
-	const auto elapsed = std::chrono::steady_clock::now() - p.started_at;
-	s.ms = static_cast<std::uint32_t>(
-		std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count());
-	const auto live = std::chrono::steady_clock::now() - p.work_slice_t0;
-	s.work_ms = p.work_ms + static_cast<std::uint32_t>(
-		std::chrono::duration_cast<std::chrono::milliseconds>(live).count());
+	s.heap = p.open_f.size() + p.open_b.size();
+	s.mapblocks = p.view.block_count();
+	s.need = p.need_blocks.size();
+	s.path_len = p.path.size();
+	s.ms = total_ms;
+	s.work_ms = work_ms;
+
 	const MapViewCacheStats& c = p.view.cache_stats();
 	s.hits = c.hits;
 	s.misses = c.misses;
 	s.cache_hits = c.cache_hits;
 	s.cache_misses = c.cache_misses;
 	s.last_hits = c.last_hits;
+
 	return s;
+#pragma GCC diagnostic pop
 }
 
 void biastar_to_lua(lua_State* L, BiAStarResult& r)
