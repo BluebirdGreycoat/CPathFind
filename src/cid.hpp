@@ -5,6 +5,8 @@
 // flags_ is the pathfinder hot path. Names and groups live in
 // parallel arrays with the same CID index.
 
+#include "small_string.hpp"
+
 #include <array>
 #include <atomic>
 #include <cstddef>
@@ -27,49 +29,7 @@ constexpr std::size_t kCidNameInline = 40;
 // Nodename storage. Inline for the common case (<= 40 bytes); heap
 // if longer. Luanti has no nodename length cap besides serializeString16
 // (65535). Not null-terminated; use data()/size() or string_view.
-struct CidName {
-	void assign(const char* s, std::size_t n)
-	{
-		if (s == nullptr || n == 0) {
-			chars_.clear();
-			return;
-		}
-		chars_.assign(s, s + n);
-	}
-
-	void assign(std::string_view sv)
-	{
-		assign(sv.data(), sv.size());
-	}
-
-	const char* data() const
-	{
-		return chars_.data();
-	}
-
-	std::size_t size() const
-	{
-		return chars_.size();
-	}
-
-	bool empty() const
-	{
-		return chars_.empty();
-	}
-
-	void clear()
-	{
-		chars_.clear();
-	}
-
-	operator std::string_view() const
-	{
-		return {data(), size()};
-	}
-
-private:
-	boost::container::small_vector<char, kCidNameInline> chars_{};
-};
+typedef small_string<kCidNameInline> CidName;
 
 enum CidFlag : std::uint8_t {
 	kCidWalkable    = 1 << 0,
