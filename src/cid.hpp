@@ -92,36 +92,6 @@ public:
 	// and for unused CIDs. cid is MapNode.param0 (u16).
 	std::uint8_t get(std::uint16_t cid) const;
 
-	// Flag helpers. Each tests one bit of get(cid). False until load().
-	bool walkable(std::uint16_t cid) const
-	{
-		return (get(cid) & kCidWalkable) != 0;
-	}
-	bool climbable(std::uint16_t cid) const
-	{
-		return (get(cid) & kCidClimbable) != 0;
-	}
-	bool hurt(std::uint16_t cid) const
-	{
-		return (get(cid) & kCidHurt) != 0;
-	}
-	bool door(std::uint16_t cid) const
-	{
-		return (get(cid) & kCidDoor) != 0;
-	}
-	bool trapdoor(std::uint16_t cid) const
-	{
-		return (get(cid) & kCidTrapdoor) != 0;
-	}
-	bool liquid(std::uint16_t cid) const
-	{
-		return (get(cid) & kCidLiquid) != 0;
-	}
-	bool corner_entry(std::uint16_t cid) const
-	{
-		return (get(cid) & kCidCornerEntry) != 0;
-	}
-
 	// Registered node name for cid ("mod:node"). Empty until load()
 	// and for unused CIDs. View is valid for process lifetime after load.
 	std::string_view name(std::uint16_t cid) const;
