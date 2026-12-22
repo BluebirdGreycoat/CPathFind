@@ -38,7 +38,6 @@ extern "C" {
 namespace cpp {
 namespace {
 
-using coro_t = boost::coroutines2::coroutine<void>;
 using detail::Adjacent;
 using detail::CidWanted;
 using detail::FindHit;
