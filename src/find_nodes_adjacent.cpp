@@ -67,11 +67,6 @@ struct FindAdjacentParams : public MapJob {
 	std::uint32_t scanned = 0;
 	std::uint32_t matches = 0;
 	std::uint32_t parks = 0;
-	std::uint32_t work_ms = 0;
-	std::chrono::steady_clock::time_point started_at {
-		std::chrono::steady_clock::now()};
-	std::chrono::steady_clock::time_point work_slice_t0 {
-		std::chrono::steady_clock::now()};
 };
 
 struct FindAdjacentResult {
@@ -79,15 +74,7 @@ struct FindAdjacentResult {
 	FindStats stats;
 };
 
-// Empty dummy. Needed BlockPoses live on params.need_blocks across park.
-// Do not keep pointers into resume (use-after-free after settle).
-struct FindAdjacentResume {};
-
-void clear_need(FindAdjacentParams& p)
-{
-	p.need_blocks.clear();
-	p.need_seen.clear();
-}
+struct FindAdjacentResume : public MapJobResume {};
 
 FindStats snapshot_stats(const FindAdjacentParams& p)
 {
@@ -112,14 +99,10 @@ FindStats snapshot_stats(const FindAdjacentParams& p)
 	return s;
 }
 
-void find_adjacent_post(FindAdjacentParams& p, bool park)
+void find_adjacent_post(FindAdjacentParams& p)
 {
 	auto out = std::make_unique<FindAdjacentResult>();
-	out->result.suspended = park;
-	if (park) {
-		++p.parks;
-		out->result.need_blocks = p.need_blocks;
-	} else if (p.error.empty()) {
+	if (p.error.empty()) {
 		out->result.all_positions = p.all_positions && !p.counts_only;
 		out->result.counts_only = p.counts_only;
 		out->result.groups = p.groups;
@@ -129,11 +112,6 @@ void find_adjacent_post(FindAdjacentParams& p, bool park)
 		detail::copy_wanted_counts(p.wanted, out->result.counts);
 	}
 	out->stats = snapshot_stats(p);
-	if (park) {
-		out->stats.need = static_cast<std::uint32_t>(out->result.need_blocks.size());
-	} else {
-		out->stats.need = 0;
-	}
 	WorkerManager::instance().post_result(std::move(out),
 		detail::find_to_lua<FindAdjacentResult>);
 }
@@ -141,7 +119,7 @@ void find_adjacent_post(FindAdjacentParams& p, bool park)
 void finish_ok(FindAdjacentParams& p)
 {
 	clear_need(p);
-	find_adjacent_post(p, false);
+	find_adjacent_post(p);
 }
 
 void finish_error(FindAdjacentParams& p)
@@ -150,27 +128,7 @@ void finish_error(FindAdjacentParams& p)
 		p.error = kApiMisuse;
 	}
 	clear_need(p);
-	find_adjacent_post(p, false);
-}
-
-void park_need_data(FindAdjacentParams& p)
-{
-	find_adjacent_post(p, true);
-}
-
-void reensure_need_blocks(FindAdjacentParams& p)
-{
-	std::vector<BlockPos> still;
-	for (BlockPos bp : p.need_blocks) {
-		if (!p.view.ensure(bp)) {
-			still.push_back(bp);
-		}
-	}
-	p.need_blocks = std::move(still);
-	p.need_seen.clear();
-	for (BlockPos bp : p.need_blocks) {
-		p.need_seen.insert(bp);
-	}
+	find_adjacent_post(p);
 }
 
 // Per-mapblock sparse scan of the AABB, grown by one node on all six
@@ -221,8 +179,9 @@ void scan_area(FindAdjacentParams& p)
 	}
 }
 
-void find_adjacent_main(FindAdjacentParams& p)
+void find_adjacent_main(MapJob& p_, MapJobResume*)
 {
+	auto& p = dynamic_cast<FindAdjacentParams&>(p_);
 	if (!p.error.empty()) {
 		finish_error(p);
 		return;
@@ -242,54 +201,6 @@ void find_adjacent_main(FindAdjacentParams& p)
 	finish_ok(p);
 }
 
-// Lua `suspended` vs WorkerManager JobReturn.suspend.
-//
-// Why: Lua must not learn park/resume from C++ internals or job type; the
-// WorkerManager must not parse result payloads. post_result runs mid-work();
-// JobReturn is the function's return, so neither layer can derive the other.
-//
-// What: post_result payloads carry Lua `suspended`; JobReturn.suspend tells
-// the WorkerManager whether to park. They are independent channels, set in
-// the same work() call.
-//
-// How: The coroutine posts with suspended=true then yield()s; work() returns
-// {suspend=true} because the coroutine is still alive. On the final slice the
-// coroutine posts suspended=false and returns; work() returns {}.
-JobReturn find_adjacent_job(FindAdjacentParams& p, FindAdjacentResume*, JobId)
-{
-	p.work_slice_t0 = std::chrono::steady_clock::now();
-	BOOST_SCOPE_EXIT_ALL(&p) {
-		const auto dt = std::chrono::steady_clock::now() - p.work_slice_t0;
-		p.work_ms += static_cast<std::uint32_t>(
-			std::chrono::duration_cast<std::chrono::milliseconds>(dt)
-				.count());
-	};
-
-	if (!p.coroutine) {
-		// The params struct is a heap object and its address never dangles.
-		// However, we must NOT capture any function locals by reference.
-		// Emplace coroutine into the std::optional on first job initialization.
-		p.coroutine.emplace([&p](coro_t::pull_type& source) {
-			p.yield = &source;
-			find_adjacent_main(p);
-		});
-	}
-	(*p.coroutine)(); // Run coroutine until finish or yield.
-	return {.suspend = static_cast<bool>(*p.coroutine)};
-}
-
-PostStatus begin_find_nodes_adjacent(std::unique_ptr<FindAdjacentParams> params)
-{
-	return WorkerManager::instance().post_job(
-		std::move(params), find_adjacent_job);
-}
-
-PostStatus resume_find_nodes_adjacent(JobId id)
-{
-	return WorkerManager::instance().resume_job(
-		id, std::make_unique<FindAdjacentResume>());
-}
-
 } // namespace
 
 extern "C" {
@@ -300,6 +211,7 @@ static int l_begin_find_nodes_adjacent(lua_State* L)
 
 	luaL_checktype(L, 1, LUA_TTABLE);
 	auto params = std::make_unique<FindAdjacentParams>();
+	params->worker = find_adjacent_main;
 	params->minp = check_named_pos(L, 1, "minp");
 	params->maxp = check_named_pos(L, 1, "maxp");
 	detail::sort_aabb(params->minp, params->maxp);
@@ -310,7 +222,9 @@ static int l_begin_find_nodes_adjacent(lua_State* L)
 	params->all_positions = optional_bool(L, 1, "all_positions", false);
 	params->counts_only = optional_bool(L, 1, "counts_only", false);
 
-	const PostStatus st = begin_find_nodes_adjacent(std::move(params));
+	std::unique_ptr<MapJob> thunk = std::move(params);
+	const PostStatus st = WorkerManager::instance().post_job(
+		std::move(thunk), mapjob_worker);
 	return push_job_id(L, st.success, st.job_id, LERR_FAILED_TO_QUEUE);
 }
 
@@ -319,7 +233,8 @@ static int l_resume_find_nodes_adjacent(lua_State* L)
 	CPATHFIND_LIBRARY_CHECK(L);
 
 	const JobId id = static_cast<JobId>(luaL_checknumber(L, 1));
-	const PostStatus st = resume_find_nodes_adjacent(id);
+	const PostStatus st = WorkerManager::instance().resume_job(
+		id, std::make_unique<FindAdjacentResume>());
 	return push_job_id(L, st.success, st.job_id, LERR_FAILED_TO_RESUME);
 }
 

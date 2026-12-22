@@ -7,9 +7,15 @@ extern "C" {
 #include <lua.h>
 }
 
+#include <chrono>
+#include <cstdint>
+#include <cstddef>
 #include <vector>
 #include <utility>
 #include <memory>
+
+#include <boost/coroutine2/coroutine.hpp>
+#include <boost/scope_exit.hpp>
 
 namespace cpp {
 namespace {
@@ -68,6 +74,49 @@ void yield_for_blocks(MapJob& p)
 			return;
 		}
 	}
+}
+
+void clear_need(MapJob& p)
+{
+	p.need_blocks.clear();
+	p.need_seen.clear();
+}
+
+// Lua `suspended` vs WorkerManager JobReturn.suspend.
+//
+// Why: Lua must not learn park/resume from C++ internals or job type; the
+// WorkerManager must not parse result payloads. post_result runs mid-work();
+// JobReturn is the function's return, so neither layer can derive the other.
+//
+// What: post_result payloads carry Lua `suspended`; JobReturn.suspend tells
+// the WorkerManager whether to park. They are independent channels, set in
+// the same work() call.
+//
+// How: The coroutine posts with suspended=true then yield()s; work() returns
+// {suspend=true} because the coroutine is still alive. On the final slice the
+// coroutine posts suspended=false and returns; work() returns {}.
+JobReturn mapjob_worker(MapJob& p, MapJobResume*, JobId)
+{
+	// Keep track of how long we've been running for this timeslice.
+	p.work_slice_t0 = steady_clock::now();
+	BOOST_SCOPE_EXIT_ALL(&p) {
+		const auto dt = steady_clock::now() - p.work_slice_t0;
+		p.work_ms += static_cast<std::uint32_t>(
+			std::chrono::duration_cast<std::chrono::milliseconds>(dt)
+				.count());
+	};
+
+	if (!p.coroutine) {
+		// The params struct is a heap object and its address never dangles.
+		// However, we must NOT capture any function locals by reference.
+		// Emplace coroutine into the std::optional on first job initialization.
+		p.coroutine.emplace([&p](coro_t::pull_type& source) {
+			p.yield = &source; // So the yield function can find it later.
+			p.worker(p, nullptr);
+		});
+	}
+	(*p.coroutine)(); // Run coroutine until finish or yield.
+	return {.suspend = static_cast<bool>(*p.coroutine)};
 }
 
 } // namespace cpp
