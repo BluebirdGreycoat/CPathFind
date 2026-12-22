@@ -131,19 +131,25 @@ std::string_view CidGroups::operator[](std::size_t i) const
 	return intern[id];
 }
 
-bool CidGroups::contains(std::string_view name) const
+bool CidGroups::contains(std::string_view groupname) const
 {
+	// First, get this group's ID.
+	// CidGroups does not store names directly, only group IDs.
 	const auto& lib = CidLibrary::instance();
-	const auto it = lib.group_by_name_.find(name);
+	const auto it = lib.group_by_name_.find(groupname);
 	if (it == lib.group_by_name_.end()) {
 		return false;
 	}
 	const auto id = it->second;
+
+	// Now that we have an ID, check if it appears in our ID list.
+	// If it does, the current CID belongs to the named group.
 	for (const auto x : ids_) {
 		if (x == id) {
 			return true;
 		}
 	}
+
 	return false;
 }
 

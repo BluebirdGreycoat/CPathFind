@@ -58,6 +58,7 @@ public:
 
 	// Interned group name at i, or empty if i is out of range.
 	std::string_view operator[](std::size_t i) const;
+
 	// True if this CID is in `name` (intern lookup + scan of ids_).
 	bool contains(std::string_view name) const;
 
@@ -67,6 +68,7 @@ public:
 	}
 
 private:
+	friend class CidLibrary;
 	boost::container::small_vector<std::uint16_t, 8> ids_{};
 };
 

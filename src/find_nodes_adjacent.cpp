@@ -225,8 +225,15 @@ void scan_area(FindAdjacentParams& p)
 	auto on_hit = [&](std::uint16_t cid, WorldPos pos) {
 		p.hits.push_back(FindHit { cid, pos });
 	};
-	detail::scan_area(p.view, p.minp, p.maxp, p.wanted, p.scanned, p.matches,
-		p.counts_only, Adjacent { &p.view, &p.nearby }, on_hit);
+
+	if (p.nearby.compact()) {
+		detail::scan_area(p.view, p.minp, p.maxp, p.wanted, p.scanned, p.matches,
+			p.counts_only, Adjacent<true> { &p.view, &p.nearby }, on_hit);
+	}
+	else {
+		detail::scan_area(p.view, p.minp, p.maxp, p.wanted, p.scanned, p.matches,
+			p.counts_only, Adjacent<false> { &p.view, &p.nearby }, on_hit);
+	}
 }
 
 void find_adjacent_main(FindAdjacentParams& p, coro_t::pull_type& yield)

@@ -211,6 +211,7 @@ bool match_cid(const CidWanted& w, std::uint16_t cid, std::size_t& i)
 // may sit outside the AABB. Missing blocks and int16 overflow are not
 // matches; do not wrap. Extra is per wanted hit, so compact vs dense
 // nearby is a runtime pick (not a scan-loop instantiation).
+template<bool Compact>
 struct Adjacent {
 	MapView* view = nullptr;
 	const CidWanted* nearby = nullptr;
@@ -248,7 +249,7 @@ struct Adjacent {
 				world_local(npos.x), world_local(npos.y),
 				world_local(npos.z));
 			std::size_t i = 0;
-			if (nearby->compact()) {
+			if constexpr (Compact) {
 				if (match_cid<true>(*nearby, cid, i)) {
 					return true;
 				}
