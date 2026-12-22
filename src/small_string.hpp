@@ -9,6 +9,9 @@
 
 namespace cpp {
 
+// This is just an adapter around boost::container::small_vector that pretends
+// to be a string. Be careful, as it is NOT null-terminated! (This is usually
+// true for std::string_view as well, anyway.)
 template<std::size_t StackLength>
 struct small_string {
 	void assign(const char* s, std::size_t n)
