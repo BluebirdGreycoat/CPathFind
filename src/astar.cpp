@@ -18,9 +18,7 @@ extern "C" {
 #include "path_common.hpp"
 #include "l_utils.hpp"
 #include "macro_common.hpp"
-
-#include <boost/coroutine2/coroutine.hpp>
-#include <boost/scope_exit.hpp>
+#include "map_job.hpp"
 
 #include <array>
 #include <chrono>
@@ -38,8 +36,6 @@ extern "C" {
 namespace cpp {
 namespace {
 
-using coro_t = boost::coroutines2::coroutine<void>;
-
 struct OpenNode {
 	float f = 0;
 	float g = 0;
@@ -55,42 +51,27 @@ inline bool operator>(const OpenNode& a, const OpenNode& b)
 	return a.g < b.g;
 }
 
-struct AStarParams {
+struct AStarParams : public MapJob {
 	PathOpts opts;
-	MapView view;
 	std::unordered_map<WorldPos, float, WorldPosHash> dist;
 	std::unordered_map<WorldPos, WorldPos, WorldPosHash> came_from;
 	std::priority_queue<OpenNode, std::vector<OpenNode>, std::greater<OpenNode>>
 		open;
-	std::vector<BlockPos> need_blocks;
-	std::unordered_set<BlockPos, BlockPosHash> need_seen;
 	std::vector<WorldPos> path;
 	std::string fail;
 	std::uint32_t expansions = 0;
-	std::uint32_t parks = 0;
-	std::uint32_t work_ms = 0;
-	std::chrono::steady_clock::time_point started_at {
-		std::chrono::steady_clock::now()};
-	std::chrono::steady_clock::time_point work_slice_t0 {
-		std::chrono::steady_clock::now()};
-	std::optional<coro_t::push_type> coroutine;
+	std::uint32_t parks = 0; // TODO: not actually used.
 };
 
 struct AStarResult {
 	WorldPos start;
 	WorldPos goal;
-	bool suspended = false;
-	std::vector<BlockPos> need_blocks;
 	std::vector<WorldPos> path;
 	std::string fail;
 	HeuristicKind heuristic = HeuristicKind::Default;
 	float heuristic_weight = kDefaultHeuristicWeight;
 	AStarStats stats;
 };
-
-// Empty dummy. Needed BlockPoses live on params.need_blocks across park.
-// Do not keep pointers into resume (use-after-free after settle).
-struct AStarResume {};
 
 OpenNode make_open(float g, WorldPos pos, const AStarParams& p)
 {
@@ -99,19 +80,6 @@ OpenNode make_open(float g, WorldPos pos, const AStarParams& p)
 		g + p.opts.heuristic_weight * h,
 		g, pos
 	};
-}
-
-void note_need(AStarParams& p, BlockPos bp)
-{
-	if (p.need_seen.insert(bp).second) {
-		p.need_blocks.push_back(bp);
-	}
-}
-
-void clear_need(AStarParams& p)
-{
-	p.need_blocks.clear();
-	p.need_seen.clear();
 }
 
 std::optional<NodeInfo> map_lookup(AStarParams& p, WorldPos pos)
@@ -195,6 +163,7 @@ void reconstruct_path(AStarParams& p)
 
 AStarStats snapshot_stats(const AStarParams& p)
 {
+	// TODO: prettify this! Yuck!
 	AStarStats s;
 	s.closed = p.expansions;
 	s.expansions = p.expansions;
@@ -226,10 +195,6 @@ void astar_to_lua(lua_State* L, AStarResult& r)
 	lua_setfield(L, -2, "start");
 	push_xyz(L, r.goal.x, r.goal.y, r.goal.z);
 	lua_setfield(L, -2, "goal");
-	lua_pushboolean(L, r.suspended);
-	lua_setfield(L, -2, "suspended");
-	push_block_array(L, r.need_blocks);
-	lua_setfield(L, -2, "need_blocks");
 	push_pos_array(L, r.path);
 	lua_setfield(L, -2, "path");
 	lua_pushlstring(L, r.fail.data(), r.fail.size());
@@ -242,21 +207,15 @@ void astar_to_lua(lua_State* L, AStarResult& r)
 	lua_setfield(L, -2, "stats");
 }
 
-void astar_post(AStarParams& p, bool park)
+void astar_post(AStarParams& p)
 {
 	auto out = std::make_unique<AStarResult>();
 	out->start = p.opts.start;
 	out->goal = p.opts.goal;
 	out->heuristic = p.opts.heuristic;
 	out->heuristic_weight = p.opts.heuristic_weight;
-	out->suspended = park;
-	if (park) {
-		++p.parks;
-		out->need_blocks = p.need_blocks;
-	} else {
-		out->path = p.path;
-		out->fail = p.fail;
-	}
+	out->path = p.path;
+	out->fail = p.fail;
 	out->stats = snapshot_stats(p);
 	WorkerManager::instance().post_result(std::move(out), astar_to_lua);
 }
@@ -266,7 +225,7 @@ void finish_fail(AStarParams& p, std::string reason)
 	clear_need(p);
 	p.path.clear();
 	p.fail = std::move(reason);
-	astar_post(p, false);
+	astar_post(p);
 }
 
 void finish_path(AStarParams& p)
@@ -274,41 +233,7 @@ void finish_path(AStarParams& p)
 	clear_need(p);
 	p.fail.clear();
 	reconstruct_path(p);
-	astar_post(p, false);
-}
-
-void park_need_data(AStarParams& p)
-{
-	p.path.clear();
-	p.fail.clear();
-	astar_post(p, true);
-}
-
-void reensure_need_blocks(AStarParams& p)
-{
-	std::vector<BlockPos> still;
-	for (BlockPos bp : p.need_blocks) {
-		if (!p.view.ensure(bp)) {
-			still.push_back(bp);
-		}
-	}
-	p.need_blocks = std::move(still);
-	p.need_seen.clear();
-	for (BlockPos bp : p.need_blocks) {
-		p.need_seen.insert(bp);
-	}
-}
-
-void yield_park(AStarParams& p, coro_t::pull_type& yield)
-{
-	for (;;) {
-		park_need_data(p);
-		yield();
-		reensure_need_blocks(p);
-		if (p.need_blocks.empty()) {
-			return;
-		}
-	}
+	astar_post(p);
 }
 
 std::optional<bool> seed_terminals(AStarParams& p)
@@ -316,10 +241,8 @@ std::optional<bool> seed_terminals(AStarParams& p)
 	auto lookup = [&](WorldPos pos) { return map_lookup(p, pos); };
 	WorldPos start {};
 	WorldPos goal {};
-	std::optional<bool> start_ok = snap_standable(
-		p.opts, p.opts.start, lookup, start);
-	std::optional<bool> goal_ok = snap_standable(
-		p.opts, p.opts.goal, lookup, goal);
+	auto start_ok = snap_standable(p.opts, p.opts.start, lookup, start);
+	auto goal_ok = snap_standable(p.opts, p.opts.goal, lookup, goal);
 
 	if (!start_ok || !goal_ok) {
 		return std::nullopt;
@@ -342,12 +265,12 @@ std::optional<bool> seed_terminals(AStarParams& p)
 }
 
 // The actual coroutine body.
-void astar_main(AStarParams& p, coro_t::pull_type& yield)
+void astar_main(AStarParams& p, MapJobResume*)
 {
 	for (;;) {
 		auto seed_res = seed_terminals(p);
 		if (!seed_res) {
-			yield_park(p, yield);
+			yield_for_blocks(p);
 			continue;
 		}
 		if (!*seed_res) {
@@ -381,66 +304,17 @@ void astar_main(AStarParams& p, coro_t::pull_type& yield)
 		}
 		if (!expand(p, node.pos, node.g)) {
 			p.open.push(node);
-			yield_park(p, yield);
+			yield_for_blocks(p);
 			slice = 0;
 			continue;
 		}
 		++p.expansions;
 		++slice;
 		if (slice >= p.opts.expansions_per_slice) {
-			yield_park(p, yield);
+			yield_for_blocks(p);
 			slice = 0;
 		}
 	}
-}
-
-// Lua `suspended` vs WorkerManager JobReturn.suspend.
-//
-// Why: Lua must not learn park/resume from C++ internals or job type; the
-// WorkerManager must not parse result payloads. post_result runs mid-work();
-// JobReturn is the function's return, so neither layer can derive the other.
-//
-// What: post_result payloads carry Lua `suspended`; JobReturn.suspend tells
-// the WorkerManager whether to park. They are independent channels, set in
-// the same work() call.
-//
-// How: The coroutine posts with suspended=true then yield()s; work() returns
-// {suspend=true} because the coroutine is still alive. On the final slice the
-// coroutine posts suspended=false and returns; work() returns {}.
-JobReturn astar_job(AStarParams& p, AStarResume*, JobId)
-{
-	p.work_slice_t0 = std::chrono::steady_clock::now();
-	BOOST_SCOPE_EXIT_ALL(&p) {
-		const auto dt = std::chrono::steady_clock::now() - p.work_slice_t0;
-		p.work_ms += static_cast<std::uint32_t>(
-			std::chrono::duration_cast<std::chrono::milliseconds>(dt)
-				.count());
-	};
-
-	if (!p.coroutine) {
-		// The params struct is a heap object and its address never dangles.
-		// However, we must NOT capture any function locals by reference.
-		// Emplace coroutine into the std::optional on first job initialization.
-		p.coroutine.emplace([&p](coro_t::pull_type& source) {
-			astar_main(p, source);
-		});
-	}
-	(*p.coroutine)(); // Run coroutine until finish or yield.
-	return {.suspend = static_cast<bool>(*p.coroutine)};
-}
-
-PostStatus begin_astar(const PathOpts& opts)
-{
-	auto params = std::make_unique<AStarParams>();
-	params->opts = opts;
-	params->opts.heuristic = heuristic::resolve_heuristic(params->opts);
-	return WorkerManager::instance().post_job(std::move(params), astar_job);
-}
-
-PostStatus resume_astar(JobId id)
-{
-	return WorkerManager::instance().resume_job(
-		id, std::make_unique<AStarResume>());
 }
 
 } // namespace
@@ -452,7 +326,15 @@ static int l_begin_astar(lua_State* L)
 	CPATHFIND_LIBRARY_CHECK(L);
 
 	const PathOpts opts = check_path_request(L, 1);
-	const PostStatus st = begin_astar(opts);
+	auto params = std::make_unique<AStarParams>();
+	params->opts = opts;
+	params->opts.heuristic = heuristic::resolve_heuristic(params->opts);
+	set_mapjob_worker(*params, astar_main);
+
+	std::unique_ptr<MapJob> thunk = std::move(params);
+	const PostStatus st = WorkerManager::instance().post_job(
+		std::move(thunk), mapjob_worker);
+
 	return push_job_id(L, st.success, st.job_id, LERR_FAILED_TO_QUEUE);
 }
 
@@ -461,7 +343,8 @@ static int l_resume_astar(lua_State* L)
 	CPATHFIND_LIBRARY_CHECK(L);
 
 	const JobId id = static_cast<JobId>(luaL_checknumber(L, 1));
-	const PostStatus st = resume_astar(id);
+	const PostStatus st = WorkerManager::instance().resume_job(
+		id, std::make_unique<MapJobResume>());
 	return push_job_id(L, st.success, st.job_id, LERR_FAILED_TO_RESUME);
 }
 

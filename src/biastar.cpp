@@ -18,9 +18,7 @@ extern "C" {
 #include "path_common.hpp"
 #include "l_utils.hpp"
 #include "macro_common.hpp"
-
-#include <boost/coroutine2/coroutine.hpp>
-#include <boost/scope_exit.hpp>
+#include "map_job.hpp"
 
 #include <algorithm>
 #include <array>
@@ -38,8 +36,6 @@ extern "C" {
 
 namespace cpp {
 namespace {
-
-using coro_t = boost::coroutines2::coroutine<void>;
 
 struct OpenNode {
 	float f = 0;
@@ -63,31 +59,22 @@ using OpenQ = std::priority_queue<OpenNode, std::vector<OpenNode>,
 
 enum class Side { Fwd, Bwd };
 
-struct BiAStarParams {
+struct BiAStarParams : public MapJob {
 	PathOpts opts;
-	MapView view;
 	DistMap dist_f;
 	DistMap dist_b;
 	CameFrom came_from_f;
 	CameFrom came_from_b;
 	OpenQ open_f;
 	OpenQ open_b;
-	std::vector<BlockPos> need_blocks;
-	std::unordered_set<BlockPos, BlockPosHash> need_seen;
 	std::vector<WorldPos> path;
 	std::string fail;
 	std::uint32_t exp_f = 0;
 	std::uint32_t exp_b = 0;
 	std::uint32_t parks = 0;
-	std::uint32_t work_ms = 0;
 	float mu = std::numeric_limits<float>::infinity();
 	WorldPos meet {};
 	Side next_side = Side::Fwd;
-	std::chrono::steady_clock::time_point started_at {
-		std::chrono::steady_clock::now()};
-	std::chrono::steady_clock::time_point work_slice_t0 {
-		std::chrono::steady_clock::now()};
-	std::optional<coro_t::push_type> coroutine;
 };
 
 struct BiAStarResult {
@@ -102,10 +89,6 @@ struct BiAStarResult {
 	SidePickKind side_pick = SidePickKind::Cardinality;
 	BiAStarStats stats;
 };
-
-// Empty dummy. Needed BlockPoses live on params.need_blocks across park.
-// Do not keep pointers into resume (use-after-free after settle).
-struct BiAStarResume {};
 
 OpenNode make_open_fwd(float g, WorldPos pos, const BiAStarParams& p)
 {
@@ -123,19 +106,6 @@ OpenNode make_open_bwd(float g, WorldPos pos, const BiAStarParams& p)
 		g + p.opts.heuristic_weight * h,
 		g, pos
 	};
-}
-
-void note_need(BiAStarParams& p, BlockPos bp)
-{
-	if (p.need_seen.insert(bp).second) {
-		p.need_blocks.push_back(bp);
-	}
-}
-
-void clear_need(BiAStarParams& p)
-{
-	p.need_blocks.clear();
-	p.need_seen.clear();
 }
 
 std::optional<NodeInfo> map_lookup(BiAStarParams& p, WorldPos pos)
@@ -271,6 +241,7 @@ void reconstruct_path(BiAStarParams& p)
 
 BiAStarStats snapshot_stats(const BiAStarParams& p)
 {
+	// TODO: prettify this! Yuck!
 	BiAStarStats s;
 	s.closed = p.exp_f + p.exp_b;
 	s.expansions = s.closed;
@@ -305,10 +276,6 @@ void biastar_to_lua(lua_State* L, BiAStarResult& r)
 	lua_setfield(L, -2, "start");
 	push_xyz(L, r.goal.x, r.goal.y, r.goal.z);
 	lua_setfield(L, -2, "goal");
-	lua_pushboolean(L, r.suspended);
-	lua_setfield(L, -2, "suspended");
-	push_block_array(L, r.need_blocks);
-	lua_setfield(L, -2, "need_blocks");
 	push_pos_array(L, r.path);
 	lua_setfield(L, -2, "path");
 	lua_pushlstring(L, r.fail.data(), r.fail.size());
@@ -323,7 +290,7 @@ void biastar_to_lua(lua_State* L, BiAStarResult& r)
 	lua_setfield(L, -2, "stats");
 }
 
-void biastar_post(BiAStarParams& p, bool park)
+void biastar_post(BiAStarParams& p)
 {
 	auto out = std::make_unique<BiAStarResult>();
 	out->start = p.opts.start;
@@ -331,14 +298,8 @@ void biastar_post(BiAStarParams& p, bool park)
 	out->heuristic = p.opts.heuristic;
 	out->heuristic_weight = p.opts.heuristic_weight;
 	out->side_pick = p.opts.side_pick;
-	out->suspended = park;
-	if (park) {
-		++p.parks;
-		out->need_blocks = p.need_blocks;
-	} else {
-		out->path = p.path;
-		out->fail = p.fail;
-	}
+	out->path = p.path;
+	out->fail = p.fail;
 	out->stats = snapshot_stats(p);
 	WorkerManager::instance().post_result(std::move(out), biastar_to_lua);
 }
@@ -348,7 +309,7 @@ void finish_fail(BiAStarParams& p, std::string reason)
 	clear_need(p);
 	p.path.clear();
 	p.fail = std::move(reason);
-	biastar_post(p, false);
+	biastar_post(p);
 }
 
 void finish_path(BiAStarParams& p)
@@ -358,41 +319,7 @@ void finish_path(BiAStarParams& p)
 	if (p.path.empty()) {
 		reconstruct_path(p);
 	}
-	biastar_post(p, false);
-}
-
-void park_need_data(BiAStarParams& p)
-{
-	p.path.clear();
-	p.fail.clear();
-	biastar_post(p, true);
-}
-
-void reensure_need_blocks(BiAStarParams& p)
-{
-	std::vector<BlockPos> still;
-	for (BlockPos bp : p.need_blocks) {
-		if (!p.view.ensure(bp)) {
-			still.push_back(bp);
-		}
-	}
-	p.need_blocks = std::move(still);
-	p.need_seen.clear();
-	for (BlockPos bp : p.need_blocks) {
-		p.need_seen.insert(bp);
-	}
-}
-
-void yield_park(BiAStarParams& p, coro_t::pull_type& yield)
-{
-	for (;;) {
-		park_need_data(p);
-		yield();
-		reensure_need_blocks(p);
-		if (p.need_blocks.empty()) {
-			return;
-		}
-	}
+	biastar_post(p);
 }
 
 std::optional<bool> seed_terminals(BiAStarParams& p)
@@ -400,10 +327,8 @@ std::optional<bool> seed_terminals(BiAStarParams& p)
 	auto lookup = [&](WorldPos pos) { return map_lookup(p, pos); };
 	WorldPos start {};
 	WorldPos goal {};
-	std::optional<bool> start_ok = snap_standable(
-		p.opts, p.opts.start, lookup, start);
-	std::optional<bool> goal_ok = snap_standable(
-		p.opts, p.opts.goal, lookup, goal);
+	auto start_ok = snap_standable(p.opts, p.opts.start, lookup, start);
+	auto goal_ok = snap_standable(p.opts, p.opts.goal, lookup, goal);
 
 	if (!start_ok || !goal_ok) {
 		return std::nullopt;
@@ -491,12 +416,12 @@ Side pick_side(const BiAStarParams& p)
 }
 
 // The actual coroutine body.
-void biastar_main(BiAStarParams& p, coro_t::pull_type& yield)
+void biastar_main(BiAStarParams& p, MapJobResume*)
 {
 	for (;;) {
 		auto seed_res = seed_terminals(p);
 		if (!seed_res) {
-			yield_park(p, yield);
+			yield_for_blocks(p);
 			continue;
 		}
 		if (!*seed_res) {
@@ -550,7 +475,7 @@ void biastar_main(BiAStarParams& p, coro_t::pull_type& yield)
 			: expand_bwd(p, node.pos, node.g);
 		if (!ok) {
 			open.push(node);
-			yield_park(p, yield);
+			yield_for_blocks(p);
 			slice = 0;
 			continue;
 		}
@@ -562,59 +487,10 @@ void biastar_main(BiAStarParams& p, coro_t::pull_type& yield)
 		p.next_side = side == Side::Fwd ? Side::Bwd : Side::Fwd;
 		++slice;
 		if (slice >= p.opts.expansions_per_slice) {
-			yield_park(p, yield);
+			yield_for_blocks(p);
 			slice = 0;
 		}
 	}
-}
-
-// Lua `suspended` vs WorkerManager JobReturn.suspend.
-//
-// Why: Lua must not learn park/resume from C++ internals or job type; the
-// WorkerManager must not parse result payloads. post_result runs mid-work();
-// JobReturn is the function's return, so neither layer can derive the other.
-//
-// What: post_result payloads carry Lua `suspended`; JobReturn.suspend tells
-// the WorkerManager whether to park. They are independent channels, set in
-// the same work() call.
-//
-// How: The coroutine posts with suspended=true then yield()s; work() returns
-// {suspend=true} because the coroutine is still alive. On the final slice the
-// coroutine posts suspended=false and returns; work() returns {}.
-JobReturn biastar_job(BiAStarParams& p, BiAStarResume*, JobId)
-{
-	p.work_slice_t0 = std::chrono::steady_clock::now();
-	BOOST_SCOPE_EXIT_ALL(&p) {
-		const auto dt = std::chrono::steady_clock::now() - p.work_slice_t0;
-		p.work_ms += static_cast<std::uint32_t>(
-			std::chrono::duration_cast<std::chrono::milliseconds>(dt)
-				.count());
-	};
-
-	if (!p.coroutine) {
-		// The params struct is a heap object and its address never dangles.
-		// However, we must NOT capture any function locals by reference.
-		// Emplace coroutine into the std::optional on first job initialization.
-		p.coroutine.emplace([&p](coro_t::pull_type& source) {
-			biastar_main(p, source);
-		});
-	}
-	(*p.coroutine)(); // Run coroutine until finish or yield.
-	return {.suspend = static_cast<bool>(*p.coroutine)};
-}
-
-PostStatus begin_biastar(const PathOpts& opts)
-{
-	auto params = std::make_unique<BiAStarParams>();
-	params->opts = opts;
-	params->opts.heuristic = heuristic::resolve_heuristic(params->opts);
-	return WorkerManager::instance().post_job(std::move(params), biastar_job);
-}
-
-PostStatus resume_biastar(JobId id)
-{
-	return WorkerManager::instance().resume_job(
-		id, std::make_unique<BiAStarResume>());
 }
 
 } // namespace
@@ -626,7 +502,15 @@ static int l_begin_biastar(lua_State* L)
 	CPATHFIND_LIBRARY_CHECK(L);
 
 	const PathOpts opts = check_path_request(L, 1);
-	const PostStatus st = begin_biastar(opts);
+	auto params = std::make_unique<BiAStarParams>();
+	params->opts = opts;
+	params->opts.heuristic = heuristic::resolve_heuristic(params->opts);
+	set_mapjob_worker(*params, biastar_main);
+
+	std::unique_ptr<MapJob> thunk = std::move(params);
+	const PostStatus st = WorkerManager::instance().post_job(
+		std::move(thunk), mapjob_worker);
+
 	return push_job_id(L, st.success, st.job_id, LERR_FAILED_TO_QUEUE);
 }
 
@@ -635,7 +519,8 @@ static int l_resume_biastar(lua_State* L)
 	CPATHFIND_LIBRARY_CHECK(L);
 
 	const JobId id = static_cast<JobId>(luaL_checknumber(L, 1));
-	const PostStatus st = resume_biastar(id);
+	const PostStatus st = WorkerManager::instance().resume_job(
+		id, std::make_unique<MapJobResume>());
 	return push_job_id(L, st.success, st.job_id, LERR_FAILED_TO_RESUME);
 }
 

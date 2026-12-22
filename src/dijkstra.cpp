@@ -228,10 +228,8 @@ std::optional<bool> seed_terminals(DijkstraParams& p)
 	auto lookup = [&](WorldPos pos) { return map_lookup(p, pos); };
 	WorldPos start {};
 	WorldPos goal {};
-	std::optional<bool> start_ok = snap_standable(
-		p.opts, p.opts.start, lookup, start);
-	std::optional<bool> goal_ok = snap_standable(
-		p.opts, p.opts.goal, lookup, goal);
+	auto start_ok = snap_standable(p.opts, p.opts.start, lookup, start);
+	auto goal_ok = snap_standable(p.opts, p.opts.goal, lookup, goal);
 
 	if (!start_ok || !goal_ok) {
 		return std::nullopt;
@@ -318,9 +316,11 @@ static int l_begin_dijkstra(lua_State* L)
 	auto params = std::make_unique<DijkstraParams>();
 	params->opts = opts;
 	set_mapjob_worker(*params, dijkstra_main);
+
 	std::unique_ptr<MapJob> thunk = std::move(params);
 	const PostStatus st = WorkerManager::instance().post_job(
 		std::move(thunk), mapjob_worker);
+
 	return push_job_id(L, st.success, st.job_id, LERR_FAILED_TO_QUEUE);
 }
 
