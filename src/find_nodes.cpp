@@ -57,7 +57,7 @@ struct FindNodesParams : public MapJob {
 	std::vector<GroupQuery> groups;
 	std::uint32_t scanned = 0;
 	std::uint32_t matches = 0;
-	std::uint32_t parks = 0;
+	std::uint32_t parks = 0; // TODO: not actually used.
 };
 
 struct FindNodesResult {

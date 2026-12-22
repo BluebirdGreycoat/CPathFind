@@ -56,7 +56,7 @@ struct DijkstraParams : public MapJob {
 	std::vector<WorldPos> path;
 	std::string fail;
 	std::uint32_t expansions = 0;
-	std::uint32_t parks = 0;
+	std::uint32_t parks = 0; // TODO: not actually used.
 };
 
 struct DijkstraResult {
