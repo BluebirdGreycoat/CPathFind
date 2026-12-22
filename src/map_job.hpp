@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <chrono>
 #include <functional>
+#include <utility>
 
 #include <boost/coroutine2/coroutine.hpp>
 
@@ -28,18 +29,35 @@ struct MapJob {
 	MapView view;
 	std::vector<BlockPos> need_blocks;
 	std::unordered_set<BlockPos, BlockPosHash> need_seen;
-	std::optional<coro_t::push_type> coroutine;
-	coro_t::pull_type* yield = nullptr;
 	std::uint32_t work_ms = 0;
 	steady_clock::time_point started_at {steady_clock::now()};
 	steady_clock::time_point work_slice_t0 {steady_clock::now()};
-	std::function<void(MapJob&, MapJobResume*)> worker;
 
 	virtual ~MapJob() = default;
+
+private:
+	friend void yield_for_blocks(MapJob& p);
+	friend JobReturn mapjob_worker(MapJob& p, MapJobResume* d, JobId);
+
+	template<class Derived> friend
+	void set_mapjob_worker(MapJob& p, void (*call)(Derived&, MapJobResume*));
+
+	std::optional<coro_t::push_type> coroutine;
+	coro_t::pull_type* yield = nullptr;
+	std::function<void(MapJob&, MapJobResume*)> worker;
 };
 
 void clear_need(MapJob& p);
 void yield_for_blocks(MapJob& p);
 JobReturn mapjob_worker(MapJob& p, MapJobResume* d, JobId);
+
+template<class Derived>
+void set_mapjob_worker(MapJob& p, void (*call)(Derived&, MapJobResume*))
+{
+	p.worker = [call](MapJob& p_, MapJobResume*) {
+		auto& p = dynamic_cast<Derived&>(p_);
+		call(p, nullptr);
+	};
+}
 
 } // namespace cpp

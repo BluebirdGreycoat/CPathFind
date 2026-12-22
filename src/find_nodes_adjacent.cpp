@@ -74,8 +74,6 @@ struct FindAdjacentResult {
 	FindStats stats;
 };
 
-struct FindAdjacentResume : public MapJobResume {};
-
 FindStats snapshot_stats(const FindAdjacentParams& p)
 {
 	using std::chrono::duration_cast;
@@ -179,9 +177,8 @@ void scan_area(FindAdjacentParams& p)
 	}
 }
 
-void find_adjacent_main(MapJob& p_, MapJobResume*)
+void find_adjacent_main(FindAdjacentParams& p, MapJobResume*)
 {
-	auto& p = dynamic_cast<FindAdjacentParams&>(p_);
 	if (!p.error.empty()) {
 		finish_error(p);
 		return;
@@ -211,7 +208,7 @@ static int l_begin_find_nodes_adjacent(lua_State* L)
 
 	luaL_checktype(L, 1, LUA_TTABLE);
 	auto params = std::make_unique<FindAdjacentParams>();
-	params->worker = find_adjacent_main;
+	set_mapjob_worker(*params, find_adjacent_main);
 	params->minp = check_named_pos(L, 1, "minp");
 	params->maxp = check_named_pos(L, 1, "maxp");
 	detail::sort_aabb(params->minp, params->maxp);
@@ -234,7 +231,7 @@ static int l_resume_find_nodes_adjacent(lua_State* L)
 
 	const JobId id = static_cast<JobId>(luaL_checknumber(L, 1));
 	const PostStatus st = WorkerManager::instance().resume_job(
-		id, std::make_unique<FindAdjacentResume>());
+		id, std::make_unique<MapJobResume>());
 	return push_job_id(L, st.success, st.job_id, LERR_FAILED_TO_RESUME);
 }
 
