@@ -6,7 +6,7 @@ local format_stats = cpathfind.format_stats
 -- on_done owns resume. The worker globalstep must not.
 -- This is a test function used only by the test tool.
 local function on_result(r, pname)
-	if pname then
+	if pname and r.stats then
 		chat_msg(pname, ("A* job %s: %s"):format(
 			tostring(r.id), format_stats(r.stats)))
 	end

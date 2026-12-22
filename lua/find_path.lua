@@ -19,6 +19,8 @@ local function find_path_callback(status, params)
 	if status.path and #status.path > 0 then
 		local dx = params.dx
 		if dx then
+			-- We apply of path offset here because the library only handles integers.
+			-- This was a design decision to keep it simple.
 			offset_path_xz(status.path, dx)
 		end
 		finisher({ path = status.path }, userdata, status.stats)
