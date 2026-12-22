@@ -95,11 +95,14 @@ public:
 	// Registered node name for cid ("mod:node"). Empty until load()
 	// and for unused CIDs. View is valid for process lifetime after load.
 	std::string_view name(std::uint16_t cid) const;
+
 	// Reverse of name(): engine cid for a registered nodename, or
 	// nullopt if unknown / empty / not loaded.
 	std::optional<std::uint16_t> cid_of(std::string_view name) const;
+
 	// Group list for cid. Empty object until load() and for unused CIDs.
 	const CidGroups& groups(std::uint16_t cid) const;
+
 	// True if cid's def.groups had `group` with rating > 0.
 	bool in_group(std::uint16_t cid, std::string_view group) const;
 
