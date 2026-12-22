@@ -12,8 +12,8 @@ namespace cpp {
 // This is just an adapter around boost::container::small_vector that pretends
 // to be a string. Be careful, as it is NOT null-terminated! (This is usually
 // true for std::string_view as well, anyway.)
-template<std::size_t StackLength>
-struct small_string {
+template<std::size_t BufferSZ>
+struct SmallString {
 	void assign(const char* s, std::size_t n)
 	{
 		if (s == nullptr || n == 0) {
@@ -54,7 +54,7 @@ struct small_string {
 	}
 
 private:
-	boost::container::small_vector<char, StackLength> chars_{};
+	boost::container::small_vector<char, BufferSZ> chars_{};
 };
 
 } // namespace cpp

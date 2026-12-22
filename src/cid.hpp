@@ -29,7 +29,7 @@ constexpr std::size_t kCidNameInline = 40;
 // Nodename storage. Inline for the common case (<= 40 bytes); heap
 // if longer. Luanti has no nodename length cap besides serializeString16
 // (65535). Not null-terminated; use data()/size() or string_view.
-typedef small_string<kCidNameInline> CidName;
+typedef SmallString<kCidNameInline> CidName;
 
 enum CidFlag : std::uint8_t {
 	kCidWalkable    = 1 << 0,
