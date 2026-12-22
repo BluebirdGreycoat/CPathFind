@@ -249,6 +249,8 @@ struct Adjacent {
 				world_local(npos.x), world_local(npos.y),
 				world_local(npos.z));
 			std::size_t i = 0;
+			// The choice of whether the "nearby" set is a compact list or a 64k cid
+			// array is made once, when this callable is instantiated. NOT per voxel.
 			if constexpr (Compact) {
 				if (match_cid<true>(*nearby, cid, i)) {
 					return true;
