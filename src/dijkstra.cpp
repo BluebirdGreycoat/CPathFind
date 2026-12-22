@@ -18,9 +18,7 @@ extern "C" {
 #include "path_common.hpp"
 #include "l_utils.hpp"
 #include "macro_common.hpp"
-
-#include <boost/coroutine2/coroutine.hpp>
-#include <boost/scope_exit.hpp>
+#include "map_job.hpp"
 
 #include <algorithm>
 #include <array>
@@ -39,8 +37,6 @@ extern "C" {
 namespace cpp {
 namespace {
 
-using coro_t = boost::coroutines2::coroutine<void>;
-
 struct OpenNode {
 	float cost = 0;
 	WorldPos pos {};
@@ -51,53 +47,25 @@ inline bool operator>(const OpenNode& a, const OpenNode& b)
 	return a.cost > b.cost;
 }
 
-struct DijkstraParams {
+struct DijkstraParams : public MapJob {
 	PathOpts opts;
-	MapView view;
 	std::unordered_map<WorldPos, float, WorldPosHash> dist;
 	std::unordered_map<WorldPos, WorldPos, WorldPosHash> came_from;
 	std::priority_queue<OpenNode, std::vector<OpenNode>, std::greater<OpenNode>>
 		open;
-	std::vector<BlockPos> need_blocks;
-	std::unordered_set<BlockPos, BlockPosHash> need_seen;
 	std::vector<WorldPos> path;
 	std::string fail;
 	std::uint32_t expansions = 0;
 	std::uint32_t parks = 0;
-	std::uint32_t work_ms = 0;
-	std::chrono::steady_clock::time_point started_at {
-		std::chrono::steady_clock::now()};
-	std::chrono::steady_clock::time_point work_slice_t0 {
-		std::chrono::steady_clock::now()};
-	std::optional<coro_t::push_type> coroutine;
 };
 
 struct DijkstraResult {
 	WorldPos start;
 	WorldPos goal;
-	bool suspended = false;
-	std::vector<BlockPos> need_blocks;
 	std::vector<WorldPos> path;
 	std::string fail;
 	DijkstraStats stats;
 };
-
-// Empty dummy. Needed BlockPoses live on params.need_blocks across park.
-// Do not keep pointers into resume (use-after-free after settle).
-struct DijkstraResume {};
-
-void note_need(DijkstraParams& p, BlockPos bp)
-{
-	if (p.need_seen.insert(bp).second) {
-		p.need_blocks.push_back(bp);
-	}
-}
-
-void clear_need(DijkstraParams& p)
-{
-	p.need_blocks.clear();
-	p.need_seen.clear();
-}
 
 std::optional<NodeInfo> map_lookup(DijkstraParams& p, WorldPos pos)
 {
@@ -199,7 +167,6 @@ DijkstraStats snapshot_stats(const DijkstraParams& p)
 	s.heap = p.open.size();
 	s.mapblocks = p.view.block_count();
 	s.parks = p.parks;
-	s.need = p.need_blocks.size();
 	s.path_len = p.path.size();
 	s.ms = total_ms;
 	s.work_ms = work_ms;
@@ -221,10 +188,6 @@ void dijkstra_to_lua(lua_State* L, DijkstraResult& r)
 	lua_setfield(L, -2, "start");
 	push_xyz(L, r.goal.x, r.goal.y, r.goal.z);
 	lua_setfield(L, -2, "goal");
-	lua_pushboolean(L, r.suspended);
-	lua_setfield(L, -2, "suspended");
-	push_block_array(L, r.need_blocks);
-	lua_setfield(L, -2, "need_blocks");
 	push_pos_array(L, r.path);
 	lua_setfield(L, -2, "path");
 	lua_pushlstring(L, r.fail.data(), r.fail.size());
@@ -233,19 +196,13 @@ void dijkstra_to_lua(lua_State* L, DijkstraResult& r)
 	lua_setfield(L, -2, "stats");
 }
 
-void dijkstra_post(DijkstraParams& p, bool park)
+void dijkstra_post(DijkstraParams& p)
 {
 	auto out = std::make_unique<DijkstraResult>();
 	out->start = p.opts.start;
 	out->goal = p.opts.goal;
-	out->suspended = park;
-	if (park) {
-		++p.parks;
-		out->need_blocks = p.need_blocks;
-	} else {
-		out->path = p.path;
-		out->fail = p.fail;
-	}
+	out->path = p.path;
+	out->fail = p.fail;
 	out->stats = snapshot_stats(p);
 	WorkerManager::instance().post_result(std::move(out), dijkstra_to_lua);
 }
@@ -255,7 +212,7 @@ void finish_fail(DijkstraParams& p, std::string reason)
 	clear_need(p);
 	p.path.clear();
 	p.fail = std::move(reason);
-	dijkstra_post(p, false);
+	dijkstra_post(p);
 }
 
 void finish_path(DijkstraParams& p)
@@ -263,41 +220,7 @@ void finish_path(DijkstraParams& p)
 	clear_need(p);
 	p.fail.clear();
 	reconstruct_path(p);
-	dijkstra_post(p, false);
-}
-
-void park_need_data(DijkstraParams& p)
-{
-	p.path.clear();
-	p.fail.clear();
-	dijkstra_post(p, true);
-}
-
-void reensure_need_blocks(DijkstraParams& p)
-{
-	std::vector<BlockPos> still;
-	for (BlockPos bp : p.need_blocks) {
-		if (!p.view.ensure(bp)) {
-			still.push_back(bp);
-		}
-	}
-	p.need_blocks = std::move(still);
-	p.need_seen.clear();
-	for (BlockPos bp : p.need_blocks) {
-		p.need_seen.insert(bp);
-	}
-}
-
-void yield_park(DijkstraParams& p, coro_t::pull_type& yield)
-{
-	for (;;) {
-		park_need_data(p);
-		yield();
-		reensure_need_blocks(p);
-		if (p.need_blocks.empty()) {
-			return;
-		}
-	}
+	dijkstra_post(p);
 }
 
 std::optional<bool> seed_terminals(DijkstraParams& p)
@@ -331,12 +254,12 @@ std::optional<bool> seed_terminals(DijkstraParams& p)
 }
 
 // The actual coroutine body.
-void dijkstra_main(DijkstraParams& p, coro_t::pull_type& yield)
+void dijkstra_main(DijkstraParams& p, MapJobResume*)
 {
 	for (;;) {
 		auto seed_res = seed_terminals(p);
 		if (!seed_res) {
-			yield_park(p, yield);
+			yield_for_blocks(p);
 			continue;
 		}
 		if (!*seed_res) {
@@ -370,65 +293,17 @@ void dijkstra_main(DijkstraParams& p, coro_t::pull_type& yield)
 		}
 		if (!expand(p, node.pos, node.cost)) {
 			p.open.push(node);
-			yield_park(p, yield);
+			yield_for_blocks(p);
 			slice = 0;
 			continue;
 		}
 		++p.expansions;
 		++slice;
 		if (slice >= p.opts.expansions_per_slice) {
-			yield_park(p, yield);
+			yield_for_blocks(p);
 			slice = 0;
 		}
 	}
-}
-
-// Lua `suspended` vs WorkerManager JobReturn.suspend.
-//
-// Why: Lua must not learn park/resume from C++ internals or job type; the
-// WorkerManager must not parse result payloads. post_result runs mid-work();
-// JobReturn is the function's return, so neither layer can derive the other.
-//
-// What: post_result payloads carry Lua `suspended`; JobReturn.suspend tells
-// the WorkerManager whether to park. They are independent channels, set in
-// the same work() call.
-//
-// How: The coroutine posts with suspended=true then yield()s; work() returns
-// {suspend=true} because the coroutine is still alive. On the final slice the
-// coroutine posts suspended=false and returns; work() returns {}.
-JobReturn dijkstra_job(DijkstraParams& p, DijkstraResume*, JobId)
-{
-	p.work_slice_t0 = std::chrono::steady_clock::now();
-	BOOST_SCOPE_EXIT_ALL(&p) {
-		const auto dt = std::chrono::steady_clock::now() - p.work_slice_t0;
-		p.work_ms += static_cast<std::uint32_t>(
-			std::chrono::duration_cast<std::chrono::milliseconds>(dt)
-				.count());
-	};
-
-	if (!p.coroutine) {
-		// The params struct is a heap object and its address never dangles.
-		// However, we must NOT capture any function locals by reference.
-		// Emplace coroutine into the std::optional on first job initialization.
-		p.coroutine.emplace([&p](coro_t::pull_type& source) {
-			dijkstra_main(p, source);
-		});
-	}
-	(*p.coroutine)(); // Run coroutine until finish or yield.
-	return {.suspend = static_cast<bool>(*p.coroutine)};
-}
-
-PostStatus begin_dijkstra(const PathOpts& opts)
-{
-	auto params = std::make_unique<DijkstraParams>();
-	params->opts = opts;
-	return WorkerManager::instance().post_job(std::move(params), dijkstra_job);
-}
-
-PostStatus resume_dijkstra(JobId id)
-{
-	return WorkerManager::instance().resume_job(
-		id, std::make_unique<DijkstraResume>());
 }
 
 } // namespace
@@ -440,7 +315,12 @@ static int l_begin_dijkstra(lua_State* L)
 	CPATHFIND_LIBRARY_CHECK(L);
 
 	const PathOpts opts = check_path_request(L, 1);
-	const PostStatus st = begin_dijkstra(opts);
+	auto params = std::make_unique<DijkstraParams>();
+	params->opts = opts;
+	set_mapjob_worker(*params, dijkstra_main);
+	std::unique_ptr<MapJob> thunk = std::move(params);
+	const PostStatus st = WorkerManager::instance().post_job(
+		std::move(thunk), mapjob_worker);
 	return push_job_id(L, st.success, st.job_id, LERR_FAILED_TO_QUEUE);
 }
 
@@ -449,7 +329,8 @@ static int l_resume_dijkstra(lua_State* L)
 	CPATHFIND_LIBRARY_CHECK(L);
 
 	const JobId id = static_cast<JobId>(luaL_checknumber(L, 1));
-	const PostStatus st = resume_dijkstra(id);
+	const PostStatus st = WorkerManager::instance().resume_job(
+		id, std::make_unique<MapJobResume>());
 	return push_job_id(L, st.success, st.job_id, LERR_FAILED_TO_RESUME);
 }
 

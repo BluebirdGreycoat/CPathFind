@@ -86,6 +86,13 @@ void clear_need(MapJob& p)
 bool have_missing_blocks(MapJob& p)
 { return !p.need_blocks.empty(); }
 
+void note_need(MapJob& p, BlockPos bp)
+{
+	if (p.need_seen.insert(bp).second) {
+		p.need_blocks.push_back(bp);
+	}
+}
+
 void ensure_block_cuboid(MapJob& p, WorldPos wmin, WorldPos wmax)
 {
 	BlockPos bmin = world_to_block(wmin);

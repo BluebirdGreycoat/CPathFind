@@ -47,6 +47,7 @@ private:
 	std::function<void(MapJob&, MapJobResume*)> worker;
 };
 
+void note_need(MapJob& p, BlockPos bp);
 void ensure_block_cuboid(MapJob& p, WorldPos wmin, WorldPos wmax);
 bool have_missing_blocks(MapJob& p);
 void clear_need(MapJob& p);
