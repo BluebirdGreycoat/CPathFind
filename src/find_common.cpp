@@ -157,21 +157,6 @@ void copy_wanted_counts(const CidWanted& w,
 	}
 }
 
-void ensure_block_cuboid(MapView& view, BlockPos bmin, BlockPos bmax,
-	std::vector<BlockPos>& need_blocks,
-	std::unordered_set<BlockPos, BlockPosHash>& need_seen)
-{
-	need_blocks.clear();
-	need_seen.clear();
-	for_each_block_cuboid(bmin, bmax, [&](BlockPos bp) {
-		if (!view.ensure(bp)) {
-			if (need_seen.insert(bp).second) {
-				need_blocks.push_back(bp);
-			}
-		}
-	});
-}
-
 namespace {
 
 void push_stats(lua_State* L, const FindStats& s)

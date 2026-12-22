@@ -22,9 +22,7 @@ extern "C" {
 #include "l_utils.hpp"
 #include "lua_errors.hpp"
 #include "macro_common.hpp"
-
-#include <boost/coroutine2/coroutine.hpp>
-#include <boost/scope_exit.hpp>
+#include "map_job.hpp"
 
 #include <chrono>
 #include <cstdint>
@@ -48,44 +46,25 @@ using detail::GroupQuery;
 using detail::kApiMisuse;
 using detail::kMaxWorkingVolume;
 
-struct FindNodesParams {
+struct FindNodesParams : public MapJob {
 	WorldPos minp {};
 	WorldPos maxp {};
 	bool all_positions = false;
 	bool counts_only = false;
-	MapView view;
 	std::vector<std::string> queries;
 	std::string error;
 	CidWanted wanted;
 	std::vector<FindHit> hits;
 	std::vector<GroupQuery> groups;
-	std::vector<BlockPos> need_blocks;
-	std::unordered_set<BlockPos, BlockPosHash> need_seen;
 	std::uint32_t scanned = 0;
 	std::uint32_t matches = 0;
 	std::uint32_t parks = 0;
-	std::uint32_t work_ms = 0;
-	std::chrono::steady_clock::time_point started_at {
-		std::chrono::steady_clock::now()};
-	std::chrono::steady_clock::time_point work_slice_t0 {
-		std::chrono::steady_clock::now()};
-	std::optional<coro_t::push_type> coroutine;
 };
 
 struct FindNodesResult {
 	FindResult result;
 	FindStats stats;
 };
-
-// Empty dummy. Needed BlockPoses live on params.need_blocks across park.
-// Do not keep pointers into resume (use-after-free after settle).
-struct FindNodesResume {};
-
-void clear_need(FindNodesParams& p)
-{
-	p.need_blocks.clear();
-	p.need_seen.clear();
-}
 
 FindStats snapshot_stats(const FindNodesParams& p)
 {
@@ -101,7 +80,6 @@ FindStats snapshot_stats(const FindNodesParams& p)
 	FindStats s;
 	s.mapblocks = static_cast<std::uint32_t>(p.view.block_count());
 	s.parks = p.parks;
-	s.need = static_cast<std::uint32_t>(p.need_blocks.size());
 	s.ms = static_cast<std::uint32_t>(total_ms);
 	s.work_ms = static_cast<std::uint32_t>(work_ms);
 	s.scanned = p.scanned;
@@ -110,14 +88,10 @@ FindStats snapshot_stats(const FindNodesParams& p)
 	return s;
 }
 
-void find_nodes_post(FindNodesParams& p, bool park)
+void find_nodes_post(FindNodesParams& p)
 {
 	auto out = std::make_unique<FindNodesResult>();
-	out->result.suspended = park;
-	if (park) {
-		++p.parks;
-		out->result.need_blocks = p.need_blocks;
-	} else if (p.error.empty()) {
+	if (p.error.empty()) {
 		out->result.all_positions = p.all_positions && !p.counts_only;
 		out->result.counts_only = p.counts_only;
 		out->result.groups = p.groups;
@@ -127,11 +101,6 @@ void find_nodes_post(FindNodesParams& p, bool park)
 		detail::copy_wanted_counts(p.wanted, out->result.counts);
 	}
 	out->stats = snapshot_stats(p);
-	if (park) {
-		out->stats.need = static_cast<std::uint32_t>(out->result.need_blocks.size());
-	} else {
-		out->stats.need = 0;
-	}
 	WorkerManager::instance().post_result(std::move(out),
 		detail::find_to_lua<FindNodesResult>);
 }
@@ -139,7 +108,7 @@ void find_nodes_post(FindNodesParams& p, bool park)
 void finish_ok(FindNodesParams& p)
 {
 	clear_need(p);
-	find_nodes_post(p, false);
+	find_nodes_post(p);
 }
 
 void finish_error(FindNodesParams& p)
@@ -148,49 +117,7 @@ void finish_error(FindNodesParams& p)
 		p.error = kApiMisuse;
 	}
 	clear_need(p);
-	find_nodes_post(p, false);
-}
-
-void park_need_data(FindNodesParams& p)
-{
-	find_nodes_post(p, true);
-}
-
-void reensure_need_blocks(FindNodesParams& p)
-{
-	std::vector<BlockPos> still;
-	for (BlockPos bp : p.need_blocks) {
-		if (!p.view.ensure(bp)) {
-			still.push_back(bp);
-		}
-	}
-	p.need_blocks = std::move(still);
-	p.need_seen.clear();
-	for (BlockPos bp : p.need_blocks) {
-		p.need_seen.insert(bp);
-	}
-}
-
-void yield_park(FindNodesParams& p, coro_t::pull_type& yield)
-{
-	for (;;) {
-		park_need_data(p);
-		yield();
-		reensure_need_blocks(p);
-		if (p.need_blocks.empty()) {
-			return;
-		}
-	}
-}
-
-// Per-mapblock sparse scan of the AABB, not a scan of every world
-// position. Converts minp/maxp to covering BlockPos (16^3) and
-// ensure()s each once. Missing cache entries go into need_blocks for
-// one park. scan_area does the dense CID voxel walk after this.
-void ensure_coverage(FindNodesParams& p)
-{
-	detail::ensure_block_cuboid(p.view, world_to_block(p.minp),
-		world_to_block(p.maxp), p.need_blocks, p.need_seen);
+	find_nodes_post(p);
 }
 
 void scan_area(FindNodesParams& p)
@@ -202,7 +129,7 @@ void scan_area(FindNodesParams& p)
 		p.counts_only, AlwaysHit {}, on_hit);
 }
 
-void find_nodes_main(FindNodesParams& p, coro_t::pull_type& yield)
+void find_nodes_main(FindNodesParams& p, MapJobResume*)
 {
 	if (!p.error.empty()) {
 		finish_error(p);
@@ -214,59 +141,12 @@ void find_nodes_main(FindNodesParams& p, coro_t::pull_type& yield)
 		return;
 	}
 	detail::translate_queries(p.queries, p.wanted, p.groups);
-	ensure_coverage(p);
-	if (!p.need_blocks.empty()) {
-		yield_park(p, yield);
+	ensure_block_cuboid(p, p.minp, p.maxp);
+	if (have_missing_blocks(p)) {
+		yield_for_blocks(p);
 	}
 	scan_area(p);
 	finish_ok(p);
-}
-
-// Lua `suspended` vs WorkerManager JobReturn.suspend.
-//
-// Why: Lua must not learn park/resume from C++ internals or job type; the
-// WorkerManager must not parse result payloads. post_result runs mid-work();
-// JobReturn is the function's return, so neither layer can derive the other.
-//
-// What: post_result payloads carry Lua `suspended`; JobReturn.suspend tells
-// the WorkerManager whether to park. They are independent channels, set in
-// the same work() call.
-//
-// How: The coroutine posts with suspended=true then yield()s; work() returns
-// {suspend=true} because the coroutine is still alive. On the final slice the
-// coroutine posts suspended=false and returns; work() returns {}.
-JobReturn find_nodes_job(FindNodesParams& p, FindNodesResume*, JobId)
-{
-	p.work_slice_t0 = std::chrono::steady_clock::now();
-	BOOST_SCOPE_EXIT_ALL(&p) {
-		const auto dt = std::chrono::steady_clock::now() - p.work_slice_t0;
-		p.work_ms += static_cast<std::uint32_t>(
-			std::chrono::duration_cast<std::chrono::milliseconds>(dt)
-				.count());
-	};
-
-	if (!p.coroutine) {
-		// The params struct is a heap object and its address never dangles.
-		// However, we must NOT capture any function locals by reference.
-		// Emplace coroutine into the std::optional on first job initialization.
-		p.coroutine.emplace([&p](coro_t::pull_type& source) {
-			find_nodes_main(p, source);
-		});
-	}
-	(*p.coroutine)(); // Run coroutine until finish or yield.
-	return {.suspend = static_cast<bool>(*p.coroutine)};
-}
-
-PostStatus begin_find_nodes(std::unique_ptr<FindNodesParams> params)
-{
-	return WorkerManager::instance().post_job(
-		std::move(params), find_nodes_job);
-}
-
-PostStatus resume_find_nodes(JobId id)
-{
-	return WorkerManager::instance().resume_job(
-		id, std::make_unique<FindNodesResume>());
 }
 
 } // namespace
@@ -279,6 +159,7 @@ static int l_begin_find_nodes(lua_State* L)
 
 	luaL_checktype(L, 1, LUA_TTABLE);
 	auto params = std::make_unique<FindNodesParams>();
+	set_mapjob_worker(*params, find_nodes_main);
 	params->minp = check_named_pos(L, 1, "minp");
 	params->maxp = check_named_pos(L, 1, "maxp");
 	detail::sort_aabb(params->minp, params->maxp);
@@ -288,7 +169,9 @@ static int l_begin_find_nodes(lua_State* L)
 	params->all_positions = optional_bool(L, 1, "all_positions", false);
 	params->counts_only = optional_bool(L, 1, "counts_only", false);
 
-	const PostStatus st = begin_find_nodes(std::move(params));
+	std::unique_ptr<MapJob> thunk = std::move(params);
+	const PostStatus st = WorkerManager::instance().post_job(
+		std::move(thunk), mapjob_worker);
 	return push_job_id(L, st.success, st.job_id, LERR_FAILED_TO_QUEUE);
 }
 
@@ -297,7 +180,8 @@ static int l_resume_find_nodes(lua_State* L)
 	CPATHFIND_LIBRARY_CHECK(L);
 
 	const JobId id = static_cast<JobId>(luaL_checknumber(L, 1));
-	const PostStatus st = resume_find_nodes(id);
+	const PostStatus st = WorkerManager::instance().resume_job(
+		id, std::make_unique<MapJobResume>());
 	return push_job_id(L, st.success, st.job_id, LERR_FAILED_TO_RESUME);
 }
 

@@ -2,6 +2,7 @@
 #include "map_job.hpp"
 #include "worker.hpp"
 #include "l_utils.hpp"
+#include "voxel_common.hpp"
 
 extern "C" {
 #include <lua.h>
@@ -80,6 +81,24 @@ void clear_need(MapJob& p)
 {
 	p.need_blocks.clear();
 	p.need_seen.clear();
+}
+
+bool have_missing_blocks(MapJob& p)
+{ return !p.need_blocks.empty(); }
+
+void ensure_block_cuboid(MapJob& p, WorldPos wmin, WorldPos wmax)
+{
+	BlockPos bmin = world_to_block(wmin);
+	BlockPos bmax = world_to_block(wmax);
+	p.need_blocks.clear();
+	p.need_seen.clear();
+	for_each_block_cuboid(bmin, bmax, [&](BlockPos bp) {
+		if (!p.view.ensure(bp)) {
+			if (p.need_seen.insert(bp).second) {
+				p.need_blocks.push_back(bp);
+			}
+		}
+	});
 }
 
 // Lua `suspended` vs WorkerManager JobReturn.suspend.

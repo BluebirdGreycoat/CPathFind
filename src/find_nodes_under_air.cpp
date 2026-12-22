@@ -22,9 +22,7 @@ extern "C" {
 #include "l_utils.hpp"
 #include "lua_errors.hpp"
 #include "macro_common.hpp"
-
-#include <boost/coroutine2/coroutine.hpp>
-#include <boost/scope_exit.hpp>
+#include "map_job.hpp"
 
 #include <chrono>
 #include <cstdint>
@@ -49,44 +47,25 @@ using detail::kApiMisuse;
 using detail::kMaxWorkingVolume;
 using detail::UnderAir;
 
-struct FindUnderAirParams {
+struct FindUnderAirParams : public MapJob {
 	WorldPos minp {};
 	WorldPos maxp {};
 	bool all_positions = false;
 	bool counts_only = false;
-	MapView view;
 	std::vector<std::string> queries;
 	std::string error;
 	CidWanted wanted;
 	std::vector<FindHit> hits;
 	std::vector<GroupQuery> groups;
-	std::vector<BlockPos> need_blocks;
-	std::unordered_set<BlockPos, BlockPosHash> need_seen;
 	std::uint32_t scanned = 0;
 	std::uint32_t matches = 0;
 	std::uint32_t parks = 0;
-	std::uint32_t work_ms = 0;
-	std::chrono::steady_clock::time_point started_at {
-		std::chrono::steady_clock::now()};
-	std::chrono::steady_clock::time_point work_slice_t0 {
-		std::chrono::steady_clock::now()};
-	std::optional<coro_t::push_type> coroutine;
 };
 
 struct FindUnderAirResult {
 	FindResult result;
 	FindStats stats;
 };
-
-// Empty dummy. Needed BlockPoses live on params.need_blocks across park.
-// Do not keep pointers into resume (use-after-free after settle).
-struct FindUnderAirResume {};
-
-void clear_need(FindUnderAirParams& p)
-{
-	p.need_blocks.clear();
-	p.need_seen.clear();
-}
 
 FindStats snapshot_stats(const FindUnderAirParams& p)
 {
@@ -102,7 +81,6 @@ FindStats snapshot_stats(const FindUnderAirParams& p)
 	FindStats s;
 	s.mapblocks = static_cast<std::uint32_t>(p.view.block_count());
 	s.parks = p.parks;
-	s.need = static_cast<std::uint32_t>(p.need_blocks.size());
 	s.ms = static_cast<std::uint32_t>(total_ms);
 	s.work_ms = static_cast<std::uint32_t>(work_ms);
 	s.scanned = p.scanned;
@@ -111,14 +89,10 @@ FindStats snapshot_stats(const FindUnderAirParams& p)
 	return s;
 }
 
-void find_under_air_post(FindUnderAirParams& p, bool park)
+void find_under_air_post(FindUnderAirParams& p)
 {
 	auto out = std::make_unique<FindUnderAirResult>();
-	out->result.suspended = park;
-	if (park) {
-		++p.parks;
-		out->result.need_blocks = p.need_blocks;
-	} else if (p.error.empty()) {
+	if (p.error.empty()) {
 		out->result.all_positions = p.all_positions && !p.counts_only;
 		out->result.counts_only = p.counts_only;
 		out->result.groups = p.groups;
@@ -128,11 +102,6 @@ void find_under_air_post(FindUnderAirParams& p, bool park)
 		detail::copy_wanted_counts(p.wanted, out->result.counts);
 	}
 	out->stats = snapshot_stats(p);
-	if (park) {
-		out->stats.need = static_cast<std::uint32_t>(out->result.need_blocks.size());
-	} else {
-		out->stats.need = 0;
-	}
 	WorkerManager::instance().post_result(std::move(out),
 		detail::find_to_lua<FindUnderAirResult>);
 }
@@ -140,7 +109,7 @@ void find_under_air_post(FindUnderAirParams& p, bool park)
 void finish_ok(FindUnderAirParams& p)
 {
 	clear_need(p);
-	find_under_air_post(p, false);
+	find_under_air_post(p);
 }
 
 void finish_error(FindUnderAirParams& p)
@@ -149,39 +118,7 @@ void finish_error(FindUnderAirParams& p)
 		p.error = kApiMisuse;
 	}
 	clear_need(p);
-	find_under_air_post(p, false);
-}
-
-void park_need_data(FindUnderAirParams& p)
-{
-	find_under_air_post(p, true);
-}
-
-void reensure_need_blocks(FindUnderAirParams& p)
-{
-	std::vector<BlockPos> still;
-	for (BlockPos bp : p.need_blocks) {
-		if (!p.view.ensure(bp)) {
-			still.push_back(bp);
-		}
-	}
-	p.need_blocks = std::move(still);
-	p.need_seen.clear();
-	for (BlockPos bp : p.need_blocks) {
-		p.need_seen.insert(bp);
-	}
-}
-
-void yield_park(FindUnderAirParams& p, coro_t::pull_type& yield)
-{
-	for (;;) {
-		park_need_data(p);
-		yield();
-		reensure_need_blocks(p);
-		if (p.need_blocks.empty()) {
-			return;
-		}
-	}
+	find_under_air_post(p);
 }
 
 // Per-mapblock sparse scan of the AABB, plus the mapblock row that
@@ -189,22 +126,11 @@ void yield_park(FindUnderAirParams& p, coro_t::pull_type& yield)
 // Missing cache entries go into need_blocks for one park.
 void ensure_coverage(FindUnderAirParams& p)
 {
-	const BlockPos bmin = world_to_block(p.minp);
-	BlockPos bmax = world_to_block(p.maxp);
-	if (p.maxp.y < std::numeric_limits<std::int16_t>::max()) {
-		const WorldPos above_maxp {
-			p.maxp.x,
-			static_cast<std::int16_t>(
-				static_cast<std::int32_t>(p.maxp.y) + 1),
-			p.maxp.z,
-		};
-		const std::int16_t by = world_to_block(above_maxp).y;
-		if (by > bmax.y) {
-			bmax.y = by;
-		}
-	}
-	detail::ensure_block_cuboid(p.view, bmin, bmax, p.need_blocks,
-		p.need_seen);
+	WorldPos emin = p.minp;
+	WorldPos emax = p.maxp;
+	const auto hi = std::numeric_limits<std::int16_t>::max();
+	if (emax.y < hi) { ++emax.y; }
+	ensure_block_cuboid(p, emin, emax);
 }
 
 void scan_area(FindUnderAirParams& p)
@@ -216,7 +142,7 @@ void scan_area(FindUnderAirParams& p)
 		p.counts_only, UnderAir { &p.view }, on_hit);
 }
 
-void find_under_air_main(FindUnderAirParams& p, coro_t::pull_type& yield)
+void find_under_air_main(FindUnderAirParams& p, MapJobResume*)
 {
 	if (!p.error.empty()) {
 		finish_error(p);
@@ -229,58 +155,11 @@ void find_under_air_main(FindUnderAirParams& p, coro_t::pull_type& yield)
 	}
 	detail::translate_queries(p.queries, p.wanted, p.groups);
 	ensure_coverage(p);
-	if (!p.need_blocks.empty()) {
-		yield_park(p, yield);
+	if (have_missing_blocks(p)) {
+		yield_for_blocks(p);
 	}
 	scan_area(p);
 	finish_ok(p);
-}
-
-// Lua `suspended` vs WorkerManager JobReturn.suspend.
-//
-// Why: Lua must not learn park/resume from C++ internals or job type; the
-// WorkerManager must not parse result payloads. post_result runs mid-work();
-// JobReturn is the function's return, so neither layer can derive the other.
-//
-// What: post_result payloads carry Lua `suspended`; JobReturn.suspend tells
-// the WorkerManager whether to park. They are independent channels, set in
-// the same work() call.
-//
-// How: The coroutine posts with suspended=true then yield()s; work() returns
-// {suspend=true} because the coroutine is still alive. On the final slice the
-// coroutine posts suspended=false and returns; work() returns {}.
-JobReturn find_under_air_job(FindUnderAirParams& p, FindUnderAirResume*, JobId)
-{
-	p.work_slice_t0 = std::chrono::steady_clock::now();
-	BOOST_SCOPE_EXIT_ALL(&p) {
-		const auto dt = std::chrono::steady_clock::now() - p.work_slice_t0;
-		p.work_ms += static_cast<std::uint32_t>(
-			std::chrono::duration_cast<std::chrono::milliseconds>(dt)
-				.count());
-	};
-
-	if (!p.coroutine) {
-		// The params struct is a heap object and its address never dangles.
-		// However, we must NOT capture any function locals by reference.
-		// Emplace coroutine into the std::optional on first job initialization.
-		p.coroutine.emplace([&p](coro_t::pull_type& source) {
-			find_under_air_main(p, source);
-		});
-	}
-	(*p.coroutine)(); // Run coroutine until finish or yield.
-	return {.suspend = static_cast<bool>(*p.coroutine)};
-}
-
-PostStatus begin_find_nodes_under_air(std::unique_ptr<FindUnderAirParams> params)
-{
-	return WorkerManager::instance().post_job(
-		std::move(params), find_under_air_job);
-}
-
-PostStatus resume_find_nodes_under_air(JobId id)
-{
-	return WorkerManager::instance().resume_job(
-		id, std::make_unique<FindUnderAirResume>());
 }
 
 } // namespace
@@ -293,6 +172,7 @@ static int l_begin_find_nodes_under_air(lua_State* L)
 
 	luaL_checktype(L, 1, LUA_TTABLE);
 	auto params = std::make_unique<FindUnderAirParams>();
+	set_mapjob_worker(*params, find_under_air_main);
 	params->minp = check_named_pos(L, 1, "minp");
 	params->maxp = check_named_pos(L, 1, "maxp");
 	detail::sort_aabb(params->minp, params->maxp);
@@ -302,7 +182,9 @@ static int l_begin_find_nodes_under_air(lua_State* L)
 	params->all_positions = optional_bool(L, 1, "all_positions", false);
 	params->counts_only = optional_bool(L, 1, "counts_only", false);
 
-	const PostStatus st = begin_find_nodes_under_air(std::move(params));
+	std::unique_ptr<MapJob> thunk = std::move(params);
+	const PostStatus st = WorkerManager::instance().post_job(
+		std::move(thunk), mapjob_worker);
 	return push_job_id(L, st.success, st.job_id, LERR_FAILED_TO_QUEUE);
 }
 
@@ -311,7 +193,8 @@ static int l_resume_find_nodes_under_air(lua_State* L)
 	CPATHFIND_LIBRARY_CHECK(L);
 
 	const JobId id = static_cast<JobId>(luaL_checknumber(L, 1));
-	const PostStatus st = resume_find_nodes_under_air(id);
+	const PostStatus st = WorkerManager::instance().resume_job(
+		id, std::make_unique<MapJobResume>());
 	return push_job_id(L, st.success, st.job_id, LERR_FAILED_TO_RESUME);
 }
 

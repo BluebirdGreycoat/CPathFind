@@ -25,9 +25,6 @@ extern "C" {
 #include "macro_common.hpp"
 #include "map_job.hpp"
 
-#include <boost/coroutine2/coroutine.hpp>
-#include <boost/scope_exit.hpp>
-
 #include <chrono>
 #include <cstdint>
 #include <limits>
@@ -88,7 +85,6 @@ FindStats snapshot_stats(const FindAdjacentParams& p)
 	FindStats s;
 	s.mapblocks = static_cast<std::uint32_t>(p.view.block_count());
 	s.parks = p.parks;
-	s.need = static_cast<std::uint32_t>(p.need_blocks.size());
 	s.ms = static_cast<std::uint32_t>(total_ms);
 	s.work_ms = static_cast<std::uint32_t>(work_ms);
 	s.scanned = p.scanned;
@@ -157,8 +153,7 @@ void ensure_coverage(FindAdjacentParams& p)
 	if (emax.z < hi) {
 		++emax.z;
 	}
-	detail::ensure_block_cuboid(p.view, world_to_block(emin),
-		world_to_block(emax), p.need_blocks, p.need_seen);
+	ensure_block_cuboid(p, emin, emax);
 }
 
 void scan_area(FindAdjacentParams& p)
@@ -191,7 +186,7 @@ void find_adjacent_main(FindAdjacentParams& p, MapJobResume*)
 	detail::translate_queries(p.queries, p.wanted, p.groups);
 	detail::translate_queries(p.nearby_queries, p.nearby, p.nearby_groups);
 	ensure_coverage(p);
-	if (!p.need_blocks.empty()) {
+	if (have_missing_blocks(p)) {
 		yield_for_blocks(p);
 	}
 	scan_area(p);
