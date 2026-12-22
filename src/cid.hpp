@@ -67,7 +67,6 @@ public:
 	}
 
 private:
-	friend class CidLibrary;
 	boost::container::small_vector<std::uint16_t, 8> ids_{};
 };
 
