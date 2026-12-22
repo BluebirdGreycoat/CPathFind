@@ -23,6 +23,7 @@ extern "C" {
 #include "l_utils.hpp"
 #include "lua_errors.hpp"
 #include "macro_common.hpp"
+#include "map_job.hpp"
 
 #include <boost/coroutine2/coroutine.hpp>
 #include <boost/scope_exit.hpp>
@@ -50,12 +51,11 @@ using detail::GroupQuery;
 using detail::kApiMisuse;
 using detail::kMaxWorkingVolume;
 
-struct FindAdjacentParams {
+struct FindAdjacentParams : public MapJob {
 	WorldPos minp {};
 	WorldPos maxp {};
 	bool all_positions = false;
 	bool counts_only = false;
-	MapView view;
 	std::vector<std::string> queries;
 	std::vector<std::string> nearby_queries;
 	std::string error;
@@ -64,8 +64,6 @@ struct FindAdjacentParams {
 	std::vector<FindHit> hits;
 	std::vector<GroupQuery> groups;
 	std::vector<GroupQuery> nearby_groups;
-	std::vector<BlockPos> need_blocks;
-	std::unordered_set<BlockPos, BlockPosHash> need_seen;
 	std::uint32_t scanned = 0;
 	std::uint32_t matches = 0;
 	std::uint32_t parks = 0;
@@ -74,7 +72,6 @@ struct FindAdjacentParams {
 		std::chrono::steady_clock::now()};
 	std::chrono::steady_clock::time_point work_slice_t0 {
 		std::chrono::steady_clock::now()};
-	std::optional<coro_t::push_type> coroutine;
 };
 
 struct FindAdjacentResult {
@@ -176,18 +173,6 @@ void reensure_need_blocks(FindAdjacentParams& p)
 	}
 }
 
-void yield_park(FindAdjacentParams& p, coro_t::pull_type& yield)
-{
-	for (;;) {
-		park_need_data(p);
-		yield();
-		reensure_need_blocks(p);
-		if (p.need_blocks.empty()) {
-			return;
-		}
-	}
-}
-
 // Per-mapblock sparse scan of the AABB, grown by one node on all six
 // sides so Adjacent can read cardinal neighbors (including faces
 // outside the search box). Missing cache entries go into need_blocks
@@ -236,7 +221,7 @@ void scan_area(FindAdjacentParams& p)
 	}
 }
 
-void find_adjacent_main(FindAdjacentParams& p, coro_t::pull_type& yield)
+void find_adjacent_main(FindAdjacentParams& p)
 {
 	if (!p.error.empty()) {
 		finish_error(p);
@@ -251,7 +236,7 @@ void find_adjacent_main(FindAdjacentParams& p, coro_t::pull_type& yield)
 	detail::translate_queries(p.nearby_queries, p.nearby, p.nearby_groups);
 	ensure_coverage(p);
 	if (!p.need_blocks.empty()) {
-		yield_park(p, yield);
+		yield_for_blocks(p);
 	}
 	scan_area(p);
 	finish_ok(p);
@@ -285,7 +270,8 @@ JobReturn find_adjacent_job(FindAdjacentParams& p, FindAdjacentResume*, JobId)
 		// However, we must NOT capture any function locals by reference.
 		// Emplace coroutine into the std::optional on first job initialization.
 		p.coroutine.emplace([&p](coro_t::pull_type& source) {
-			find_adjacent_main(p, source);
+			p.yield = &source;
+			find_adjacent_main(p);
 		});
 	}
 	(*p.coroutine)(); // Run coroutine until finish or yield.
@@ -342,8 +328,7 @@ static int l_resume_find_nodes_adjacent(lua_State* L)
 void register_find_nodes_adjacent(lua_State* L)
 {
 	set_cfunction(L, "begin_find_nodes_adjacent", l_begin_find_nodes_adjacent);
-	set_cfunction(L, "resume_find_nodes_adjacent",
-		l_resume_find_nodes_adjacent);
+	set_cfunction(L, "resume_find_nodes_adjacent", l_resume_find_nodes_adjacent);
 }
 
 } // namespace cpp
