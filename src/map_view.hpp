@@ -5,7 +5,9 @@
 
 #include "cid.hpp"
 #include "mapblock.hpp"
+#include "stats_table.hpp"
 
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <unordered_map>
@@ -55,17 +57,6 @@ struct NodeInfo {
 	std::uint8_t param2 = 0;
 };
 
-// Lifetime counters for one job's MapView. hits/misses are index();
-// cache_hits/cache_misses are ensure() vs MapManager; last_hits is the
-// in-block shortcut inside block().
-struct MapViewCacheStats {
-	std::uint32_t hits = 0;
-	std::uint32_t misses = 0;
-	std::uint32_t cache_hits = 0;
-	std::uint32_t cache_misses = 0;
-	std::uint32_t last_hits = 0;
-};
-
 class MapView {
 public:
 	void add_block(BlockPos pos, std::shared_ptr<const MapBlock> block);
@@ -84,22 +75,26 @@ public:
 	// index). Use this for CID-only scans of MapBlock::data().
 	const MapBlock* block(BlockPos pos);
 
-	std::size_t block_count() const
-	{
-		return blocks_.size();
-	}
-
-	const MapViewCacheStats& cache_stats() const
-	{
-		return cache_stats_;
-	}
-
 private:
+	friend void fill_stats(const MapView&, StatsTable&);
+
+	// hits/misses are index(); cache_hits/cache_misses are ensure() vs
+	// MapManager; last_hits is the in-block shortcut inside block().
+	struct CacheStats {
+		std::uint32_t hits = 0;
+		std::uint32_t misses = 0;
+		std::uint32_t cache_hits = 0;
+		std::uint32_t cache_misses = 0;
+		std::uint32_t last_hits = 0;
+	};
+
 	std::unordered_map<BlockPos, std::shared_ptr<const MapBlock>, BlockPosHash>
 		blocks_;
 	BlockPos last_pos_ {};
 	const MapBlock* last_block_ = nullptr;
-	MapViewCacheStats cache_stats_ {};
+	CacheStats cache_stats_ {};
 };
+
+void fill_stats(const MapView& v, StatsTable& t);
 
 } // namespace cpp

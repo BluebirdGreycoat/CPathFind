@@ -1,5 +1,6 @@
 
 #include "map_job.hpp"
+#include "stats_table.hpp"
 #include "worker.hpp"
 #include "l_utils.hpp"
 #include "voxel_common.hpp"
@@ -8,7 +9,6 @@ extern "C" {
 #include <lua.h>
 }
 
-#include <chrono>
 #include <cstdint>
 #include <cstddef>
 #include <vector>
@@ -118,6 +118,16 @@ void ensure_block_cuboid(MapJob& p, WorldPos wmin, WorldPos wmax)
 	});
 }
 
+void fill_stats(const MapJob& p, StatsTable& t)
+{
+	p.fill_stats(t);
+}
+
+void MapJob::fill_stats(StatsTable& t) const
+{
+	t.set("need", static_cast<std::uint32_t>(need_blocks.size()));
+}
+
 // Lua `suspended` vs WorkerManager JobReturn.suspend.
 //
 // Why: Lua must not learn park/resume from C++ internals or job type; the
@@ -133,6 +143,8 @@ void ensure_block_cuboid(MapJob& p, WorldPos wmin, WorldPos wmax)
 // coroutine posts suspended=false and returns; work() returns {}.
 JobReturn mapjob_worker(MapJob& p, JobId)
 {
+	StatsScope view_scope(p.view);
+	StatsScope job_scope(p);
 	if (!p.coroutine) {
 		// The params struct is a heap object and its address never dangles.
 		// However, we must NOT capture any function locals by reference.

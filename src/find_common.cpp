@@ -46,34 +46,13 @@ std::uint64_t aabb_volume(WorldPos minp, WorldPos maxp)
 	return dx * dy * dz;
 }
 
-namespace detail {
-namespace {
-
-void push_stats(lua_State* L, const FindStats& s)
-{
-	lua_createtable(L, 0, s.error.empty() ? 7 : 8);
-	set_number_field(L, "scanned", s.scanned);
-	set_number_field(L, "matches", s.matches);
-	if (!s.error.empty()) {
-		lua_pushlstring(L, s.error.data(), s.error.size());
-		lua_setfield(L, -2, "error");
-	}
-}
-
-} // namespace
-
-void find_result_to_lua(lua_State* L, FindResult& r, const FindStats& stats)
+void find_result_to_lua(lua_State* L, FindResult& r)
 {
 	lua_pushboolean(L, r.suspended);
 	lua_setfield(L, -2, "suspended");
 	push_block_array(L, r.need_blocks);
 	lua_setfield(L, -2, "need_blocks");
-	push_stats(L, stats);
-	lua_setfield(L, -2, "stats");
 	if (r.suspended) {
-		return;
-	}
-	if (!stats.error.empty()) {
 		return;
 	}
 
@@ -153,5 +132,4 @@ void find_result_to_lua(lua_State* L, FindResult& r, const FindStats& stats)
 	lua_setfield(L, result_i, "groups");
 }
 
-} // namespace detail
 } // namespace cpp

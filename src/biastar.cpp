@@ -11,7 +11,6 @@ extern "C" {
 }
 
 #include "biastar.hpp"
-#include "biastar_stats.hpp"
 #include "map_view.hpp"
 #include "path_opts.hpp"
 #include "worker.hpp"
@@ -22,7 +21,6 @@ extern "C" {
 
 #include <algorithm>
 #include <array>
-#include <chrono>
 #include <cstdint>
 #include <limits>
 #include <memory>
@@ -74,6 +72,22 @@ struct BiAStarParams : public MapJob {
 	float mu = std::numeric_limits<float>::infinity();
 	WorldPos meet {};
 	Side next_side = Side::Fwd;
+
+	void fill_stats(StatsTable& t) const override
+	{
+		MapJob::fill_stats(t);
+		const auto disc_f = static_cast<std::uint32_t>(dist_f.size());
+		const auto disc_b = static_cast<std::uint32_t>(dist_b.size());
+		const auto open_n = (disc_f > exp_f ? disc_f - exp_f : 0)
+			+ (disc_b > exp_b ? disc_b - exp_b : 0);
+		const std::uint32_t closed = exp_f + exp_b;
+		t.set("closed", closed);
+		t.set("expansions", closed);
+		t.set("open", open_n);
+		t.set("heap", static_cast<std::uint32_t>(
+			open_f.size() + open_b.size()));
+		t.set("path_len", static_cast<std::uint32_t>(path.size()));
+	}
 };
 
 struct BiAStarResult {
@@ -86,7 +100,6 @@ struct BiAStarResult {
 	HeuristicKind heuristic = HeuristicKind::Default;
 	float heuristic_weight = kDefaultHeuristicWeight;
 	SidePickKind side_pick = SidePickKind::Cardinality;
-	BiAStarStats stats;
 };
 
 OpenNode make_open_fwd(float g, WorldPos pos, const BiAStarParams& p)
@@ -230,31 +243,6 @@ void reconstruct_path(BiAStarParams& p)
 	}
 }
 
-BiAStarStats snapshot_stats(const BiAStarParams& p)
-{
-#pragma GCC diagnostic ignored "-Wnarrowing"
-	using std::chrono::duration_cast;
-	using std::chrono::milliseconds;
-	using std::chrono::steady_clock;
-
-	const auto disc_f = static_cast<std::uint32_t>(p.dist_f.size());
-	const auto disc_b = static_cast<std::uint32_t>(p.dist_b.size());
-	const auto open_f = disc_f > p.exp_f ? disc_f - p.exp_f : 0;
-	const auto open_b = disc_b > p.exp_b ? disc_b - p.exp_b : 0;
-
-	BiAStarStats s;
-
-	s.closed = p.exp_f + p.exp_b;
-	s.expansions = s.closed;
-
-	s.open = open_f + open_b;
-	s.heap = p.open_f.size() + p.open_b.size();
-	s.path_len = p.path.size();
-
-	return s;
-#pragma GCC diagnostic pop
-}
-
 void biastar_to_lua(lua_State* L, BiAStarResult& r)
 {
 	push_xyz(L, r.start.x, r.start.y, r.start.z);
@@ -271,8 +259,6 @@ void biastar_to_lua(lua_State* L, BiAStarResult& r)
 	lua_setfield(L, -2, "heuristic_weight");
 	lua_pushstring(L, side_pick_name(r.side_pick));
 	lua_setfield(L, -2, "side_pick");
-	push_stats(L, r.stats);
-	lua_setfield(L, -2, "stats");
 }
 
 void biastar_post(BiAStarParams& p)
@@ -285,7 +271,6 @@ void biastar_post(BiAStarParams& p)
 	out->side_pick = p.opts.side_pick;
 	out->path = p.path;
 	out->fail = p.fail;
-	out->stats = snapshot_stats(p);
 	WorkerManager::instance().post_result(std::move(out), biastar_to_lua);
 }
 

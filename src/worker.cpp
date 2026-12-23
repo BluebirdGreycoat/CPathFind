@@ -7,9 +7,12 @@ extern "C" {
 #include "l_utils.hpp"
 #include "macro_common.hpp"
 
+#include <chrono>
+
 namespace cpp {
 
 thread_local JobId WorkerManager::current_job_id_ = 0;
+thread_local JobItem* WorkerManager::current_job_ = nullptr;
 
 WorkerManager& WorkerManager::instance()
 {
@@ -78,7 +81,14 @@ void WorkerManager::loop()
 		JobReturn jr;
 		if (job.work) {
 			current_job_id_ = job.id;
+			current_job_ = &job;
+			job.runtime.slice_start = std::chrono::steady_clock::now();
 			jr = job.work(job.params.get(), job.id);
+			job.runtime.work_acc += std::chrono::duration_cast<
+				std::chrono::milliseconds>(
+				std::chrono::steady_clock::now()
+					- job.runtime.slice_start);
+			current_job_ = nullptr;
 			current_job_id_ = 0;
 		}
 		settle_after_work(std::move(job), jr);
@@ -150,13 +160,34 @@ void WorkerManager::settle_after_work(JobItem job, JobReturn jr)
 	const bool closed = closed_.load(std::memory_order_acquire);
 	if (closed || !jr.suspend) {
 		pending_resume_.erase(job.id);
-	} else if (pending_resume_.erase(job.id)) {
-		jobs_.push(std::move(job));
-		jobs_cv_.notify_one();
 	} else {
-		parked_.emplace(job.id, std::move(job));
+		++job.runtime.parks;
+		if (pending_resume_.erase(job.id)) {
+			jobs_.push(std::move(job));
+			jobs_cv_.notify_one();
+		} else {
+			parked_.emplace(job.id, std::move(job));
+		}
 	}
 	in_flight_.erase(job.id);
+}
+
+void WorkerManager::fill_worker_stats(StatsTable& t)
+{
+	if (!current_job_) {
+		return;
+	}
+	using std::chrono::duration_cast;
+	using std::chrono::milliseconds;
+	using std::chrono::steady_clock;
+	const auto now = steady_clock::now();
+	const JobRuntime& rt = current_job_->runtime;
+	t.set("ms", static_cast<std::uint32_t>(
+		duration_cast<milliseconds>(now - rt.posted).count()));
+	t.set("work_ms", static_cast<std::uint32_t>(
+		(rt.work_acc + duration_cast<milliseconds>(
+			now - rt.slice_start)).count()));
+	t.set("parks", rt.parks);
 }
 
 std::vector<JobResult> WorkerManager::drain_results()

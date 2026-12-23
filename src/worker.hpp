@@ -1,6 +1,9 @@
 #pragma once
 
+#include "stats_table.hpp"
+
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
@@ -32,11 +35,19 @@ struct PostStatus {
 	JobId job_id = 0;
 };
 
+struct JobRuntime {
+	std::chrono::steady_clock::time_point posted {};
+	std::chrono::steady_clock::time_point slice_start {};
+	std::chrono::milliseconds work_acc {0};
+	std::uint32_t parks = 0;
+};
+
 struct JobItem {
 	using ParamsPtr = std::unique_ptr<void, void(*)(void*)>;
 	// The params structs MUST be heap-stable objects.
 	ParamsPtr params {nullptr, +[](void*) {}};
 	std::function<JobReturn(void* params, JobId id)> work;
+	JobRuntime runtime;
 	JobId id = 0;
 };
 
@@ -44,6 +55,7 @@ struct JobResult {
 	using PayloadPtr = std::unique_ptr<void, void(*)(void*)>;
 	PayloadPtr payload {nullptr, +[](void*) {}};
 	std::function<void(lua_State* L, void* payload)> to_lua;
+	StatsTable stats;
 	JobId job_id = 0;
 };
 
@@ -76,6 +88,7 @@ private:
 
 	void loop();
 	void settle_after_work(JobItem job, JobReturn jr);
+	static void fill_worker_stats(StatsTable& t);
 
 	std::atomic<bool> closed_ {false};
 	std::atomic<bool> started_ {false};
@@ -84,6 +97,7 @@ private:
 	std::vector<std::thread> threads_;
 
 	static thread_local JobId current_job_id_;
+	static thread_local JobItem* current_job_;
 
 	std::mutex jobs_mu_;
 	std::condition_variable jobs_cv_;
@@ -107,6 +121,7 @@ PostStatus WorkerManager::post_job(std::unique_ptr<T> params,
 	JobItem job;
 	const JobId id = next_id_.fetch_add(1, std::memory_order_relaxed);
 	job.id = id;
+	job.runtime.posted = std::chrono::steady_clock::now();
 	job.params = JobItem::ParamsPtr(raw, [](void* p) {
 		delete static_cast<T*>(p);
 	});
@@ -136,6 +151,8 @@ bool WorkerManager::post_result(std::unique_ptr<T> payload, F fn)
 	result.to_lua = [fn = std::move(fn)](lua_State* L, void* p) {
 		fn(L, *static_cast<T*>(p));
 	};
+	fill_worker_stats(result.stats);
+	collect_stats(result.stats);
 	{
 		std::lock_guard<std::mutex> lock(results_mu_);
 		results_.push(std::move(result));

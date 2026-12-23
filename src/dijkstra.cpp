@@ -11,7 +11,6 @@ extern "C" {
 }
 
 #include "dijkstra.hpp"
-#include "dijkstra_stats.hpp"
 #include "map_view.hpp"
 #include "path_opts.hpp"
 #include "worker.hpp"
@@ -22,7 +21,6 @@ extern "C" {
 
 #include <algorithm>
 #include <array>
-#include <chrono>
 #include <cstdint>
 #include <limits>
 #include <memory>
@@ -56,6 +54,17 @@ struct DijkstraParams : public MapJob {
 	std::vector<WorldPos> path;
 	std::string fail;
 	std::uint32_t expansions = 0;
+
+	void fill_stats(StatsTable& t) const override
+	{
+		MapJob::fill_stats(t);
+		const auto discovered = static_cast<std::uint32_t>(dist.size());
+		t.set("closed", expansions);
+		t.set("expansions", expansions);
+		t.set("open", discovered > expansions ? discovered - expansions : 0);
+		t.set("heap", static_cast<std::uint32_t>(open.size()));
+		t.set("path_len", static_cast<std::uint32_t>(path.size()));
+	}
 };
 
 struct DijkstraResult {
@@ -63,7 +72,6 @@ struct DijkstraResult {
 	WorldPos goal;
 	std::vector<WorldPos> path;
 	std::string fail;
-	DijkstraStats stats;
 };
 
 std::optional<NodeInfo> cell_lookup(DijkstraParams& p, WorldPos pos)
@@ -137,27 +145,6 @@ void reconstruct_path(DijkstraParams& p)
 	std::reverse(p.path.begin(), p.path.end());
 }
 
-DijkstraStats snapshot_stats(const DijkstraParams& p)
-{
-#pragma GCC diagnostic ignored "-Wnarrowing"
-	using std::chrono::duration_cast;
-	using std::chrono::milliseconds;
-	using std::chrono::steady_clock;
-
-	const auto discovered = p.dist.size();
-
-	DijkstraStats s;
-
-	s.closed = p.expansions;
-	s.expansions = p.expansions;
-	s.open = discovered > s.closed ? discovered - s.closed : 0;
-	s.heap = p.open.size();
-	s.path_len = p.path.size();
-
-	return s;
-#pragma GCC diagnostic pop
-}
-
 void dijkstra_to_lua(lua_State* L, DijkstraResult& r)
 {
 	push_xyz(L, r.start.x, r.start.y, r.start.z);
@@ -168,8 +155,6 @@ void dijkstra_to_lua(lua_State* L, DijkstraResult& r)
 	lua_setfield(L, -2, "path");
 	lua_pushlstring(L, r.fail.data(), r.fail.size());
 	lua_setfield(L, -2, "fail");
-	push_stats(L, r.stats);
-	lua_setfield(L, -2, "stats");
 }
 
 void dijkstra_post(DijkstraParams& p)
@@ -179,7 +164,6 @@ void dijkstra_post(DijkstraParams& p)
 	out->goal = p.opts.goal;
 	out->path = p.path;
 	out->fail = p.fail;
-	out->stats = snapshot_stats(p);
 	WorkerManager::instance().post_result(std::move(out), dijkstra_to_lua);
 }
 
