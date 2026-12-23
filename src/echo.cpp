@@ -21,6 +21,7 @@ extern "C" {
 #include <string>
 
 namespace cpp {
+using namespace lua;
 namespace {
 
 constexpr auto kEchoWork = std::chrono::seconds(3);

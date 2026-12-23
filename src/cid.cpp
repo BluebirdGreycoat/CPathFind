@@ -19,6 +19,7 @@ extern "C" {
 #include <utility>
 
 namespace cpp {
+using namespace lua;
 
 CidLibrary& CidLibrary::instance()
 {

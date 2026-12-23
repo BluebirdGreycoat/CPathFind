@@ -19,6 +19,7 @@ extern "C" {
 #include <vector>
 
 namespace cpp {
+using namespace lua;
 namespace {
 
 std::array<MapNode, kMapBlockNodes> copy_mapblock_nodes(

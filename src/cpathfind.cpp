@@ -26,6 +26,9 @@ extern "C" {
 #include <cstdint>
 #include <limits>
 
+using cpp::lua::set_cfunction;
+using cpp::lua::set_number_field;
+
 extern "C" {
 
 static int l_initialize(lua_State* L)
@@ -70,7 +73,7 @@ static int l_poll_results(lua_State* L)
 		r->to_lua(L);
 		r->stats.to_lua(L);
 		lua_setfield(L, -2, "stats");
-		cpp::set_number_field(L, "id", static_cast<lua_Number>(r->job_id));
+		set_number_field(L, "id", static_cast<lua_Number>(r->job_id));
 		lua_rawseti(L, -2, i);
 		++i;
 	}
@@ -81,9 +84,9 @@ static int l_poll_results(lua_State* L)
 int luaopen_cpathfind(lua_State* L)
 {
 	lua_createtable(L, 0, 21);
-	cpp::set_cfunction(L, "initialize", l_initialize);
-	cpp::set_cfunction(L, "shutdown", l_shutdown);
-	cpp::set_cfunction(L, "poll_results", l_poll_results);
+	set_cfunction(L, "initialize", l_initialize);
+	set_cfunction(L, "shutdown", l_shutdown);
+	set_cfunction(L, "poll_results", l_poll_results);
 	cpp::register_worker(L);
 	cpp::register_echo(L);
 	cpp::register_echo_coro(L);

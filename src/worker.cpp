@@ -10,6 +10,7 @@ extern "C" {
 #include <chrono>
 
 namespace cpp {
+using namespace lua;
 
 thread_local JobId WorkerManager::current_job_id_ = 0;
 thread_local JobItem* WorkerManager::current_job_ = nullptr;

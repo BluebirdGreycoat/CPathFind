@@ -32,6 +32,7 @@ extern "C" {
 #include <vector>
 
 namespace cpp {
+using namespace lua;
 namespace {
 
 struct OpenNode {

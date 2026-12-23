@@ -18,6 +18,7 @@ extern "C" {
 #include <vector>
 
 namespace cpp {
+using namespace lua;
 
 void sort_aabb(WorldPos& minp, WorldPos& maxp)
 {

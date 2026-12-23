@@ -17,6 +17,7 @@ extern "C" {
 #include <vector>
 
 namespace cpp {
+using namespace lua;
 namespace {
 
 HeuristicKind optional_heuristic(lua_State* L, int table)

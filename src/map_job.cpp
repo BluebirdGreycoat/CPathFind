@@ -19,6 +19,7 @@ extern "C" {
 #include <boost/scope_exit.hpp>
 
 namespace cpp {
+using namespace lua;
 namespace {
 
 struct MapJobResult : JobResult {

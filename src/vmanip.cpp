@@ -16,6 +16,7 @@ extern "C" {
 #include <vector>
 
 namespace cpp {
+using namespace lua;
 namespace {
 
 void read_vec3(lua_State* L, int index, int& x, int& y, int& z)

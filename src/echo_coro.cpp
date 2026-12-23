@@ -22,6 +22,7 @@ extern "C" {
 #include <utility>
 
 namespace cpp {
+using namespace lua;
 namespace {
 
 constexpr int kEchoParks = 3;

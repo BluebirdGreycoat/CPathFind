@@ -38,6 +38,7 @@ extern "C" {
 #include <vector>
 
 namespace cpp {
+using namespace lua;
 namespace {
 
 using neighbor_predicates::Adjacent;

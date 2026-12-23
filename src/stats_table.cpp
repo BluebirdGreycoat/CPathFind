@@ -8,6 +8,7 @@ extern "C" {
 }
 
 namespace cpp {
+using namespace lua;
 namespace {
 
 struct StatsSource {
