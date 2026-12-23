@@ -59,15 +59,18 @@ void ensure_need_blocks(MapJob& p)
 // Why: post_result runs mid-work(), so poll_results can see the payload
 // and call resume_job in the same globalstep, before work() returns and
 // settle_after_work parks. A resume that only looked in parked_ would
-// miss. Do not add post_result_and_suspend.
+// indeed miss.
 //
 // What: This posts suspended=true and need_blocks. Park is JobReturn
 // after yield(), a separate channel from the Lua payload.
 //
-// How: loop() inserts the id into in_flight_ before work(). resume_job
+// However: loop() inserts the id into in_flight_ before work(). resume_job
 // stashes into pending_resume_ while the id is in-flight.
 // settle_after_work consumes that stash or parks, then erases
 // in_flight_ under jobs_mu_. See WorkerManager::settle_after_work.
+//
+// Result: if Lua resumes before the job was actually parked, we do not
+// have a problem: the resume will be noticed and handled.
 void report_need_blocks(MapJob& p)
 {
 	auto out = std::make_unique<MapJobResult>();
