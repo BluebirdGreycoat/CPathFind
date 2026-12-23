@@ -10,7 +10,7 @@ namespace cpp {
 
 // Inclusive mapblock cuboid. Arithmetic >> (world_to_block) is monotonic,
 // so bmin <= bmax on each axis after sort_aabb. int loops avoid wrapping
-// int16 at the world edge.
+// MapInt at the world edge.
 template<typename Fn>
 void for_each_block_cuboid(BlockPos bmin, BlockPos bmax, Fn&& fn)
 {
@@ -24,9 +24,9 @@ void for_each_block_cuboid(BlockPos bmin, BlockPos bmax, Fn&& fn)
 		for (int by = y0; by <= y1; ++by) {
 			for (int bx = x0; bx <= x1; ++bx) {
 				const BlockPos bp {
-					static_cast<std::int16_t>(bx),
-					static_cast<std::int16_t>(by),
-					static_cast<std::int16_t>(bz),
+					static_cast<MapInt>(bx),
+					static_cast<MapInt>(by),
+					static_cast<MapInt>(bz),
 				};
 				fn(bp);
 			}

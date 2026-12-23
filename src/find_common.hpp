@@ -63,7 +63,7 @@ inline bool clip_local(std::int32_t origin, int minp, int maxp, int& lo,
 // overlap. Local z, y, x (x-fastest) so loads are sequential in
 // MapBlock::data() (index = lz * 256 + ly * 16 + lx). WorldPos is
 // origin + local, in int32 so a negative block index << 4 does not wrap
-// int16 early. NeighborPredicate is a later-job hook (under air). CountsOnly
+// MapInt early. NeighborPredicate is a later-job hook (under air). CountsOnly
 // skips OnHit; match_cid still counts. BlockGetter is get(BlockPos) ->
 // const MapBlock*; nullptr means the block is not in the view.
 template<bool Compact, bool CountsOnly, typename BlockGetter, typename Metrics,
@@ -103,9 +103,9 @@ void scan_block(BlockGetter get, WorldPos minp, WorldPos maxp, BlockPos bp,
 					continue;
 				}
 				const WorldPos pos {
-					static_cast<std::int16_t>(ox + lx),
-					static_cast<std::int16_t>(oy + ly),
-					static_cast<std::int16_t>(oz + lz),
+					static_cast<MapInt>(ox + lx),
+					static_cast<MapInt>(oy + ly),
+					static_cast<MapInt>(oz + lz),
 				};
 				if (!pred(pos, cid, get)) {
 					continue;

@@ -20,8 +20,8 @@ namespace cpp {
 namespace lua {
 namespace {
 
-void check_int16_xyz(lua_State* L, int index, std::int16_t& x,
-	std::int16_t& y, std::int16_t& z, const char* range_err)
+void check_map_xyz(lua_State* L, int index, MapInt& x, MapInt& y,
+	MapInt& z, const char* range_err)
 {
 	index = absindex(L, index);
 	luaL_checktype(L, index, LUA_TTABLE);
@@ -29,15 +29,15 @@ void check_int16_xyz(lua_State* L, int index, std::int16_t& x,
 	const lua_Number ny = field_number(L, index, "y");
 	const lua_Number nz = field_number(L, index, "z");
 	const lua_Number lo = static_cast<lua_Number>(
-		std::numeric_limits<std::int16_t>::min());
+		std::numeric_limits<MapInt>::min());
 	const lua_Number hi = static_cast<lua_Number>(
-		std::numeric_limits<std::int16_t>::max());
+		std::numeric_limits<MapInt>::max());
 	if (nx < lo || nx > hi || ny < lo || ny > hi || nz < lo || nz > hi) {
 		luaL_error(L, range_err);
 	}
-	x = static_cast<std::int16_t>(nx);
-	y = static_cast<std::int16_t>(ny);
-	z = static_cast<std::int16_t>(nz);
+	x = static_cast<MapInt>(nx);
+	y = static_cast<MapInt>(ny);
+	z = static_cast<MapInt>(nz);
 }
 
 lua_Number optional_integer(lua_State* L, int table, const char* name,
@@ -96,14 +96,14 @@ int field_int(lua_State* L, int index, const char* name)
 WorldPos check_world_pos(lua_State* L, int index)
 {
 	WorldPos p {};
-	check_int16_xyz(L, index, p.x, p.y, p.z, LERR_WORLDPOS_OUT_OF_RANGE);
+	check_map_xyz(L, index, p.x, p.y, p.z, LERR_WORLDPOS_OUT_OF_RANGE);
 	return p;
 }
 
 BlockPos check_block_pos(lua_State* L, int index)
 {
 	BlockPos p {};
-	check_int16_xyz(L, index, p.x, p.y, p.z, LERR_BLOCKPOS_OUT_OF_RANGE);
+	check_map_xyz(L, index, p.x, p.y, p.z, LERR_BLOCKPOS_OUT_OF_RANGE);
 	return p;
 }
 

@@ -99,7 +99,7 @@ void ensure_coverage(FindUnderAirParams& p)
 {
 	WorldPos emin = p.minp;
 	WorldPos emax = p.maxp;
-	const auto hi = std::numeric_limits<std::int16_t>::max();
+	const auto hi = std::numeric_limits<MapInt>::max();
 	if (emax.y < hi) { ++emax.y; }
 	ensure_block_cuboid(p, emin, emax);
 }

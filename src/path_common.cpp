@@ -78,7 +78,7 @@ bool cell_dangerous(const PathOpts& opts, const NodeInfo& cell)
 namespace heuristic {
 namespace {
 
-std::uint32_t axis_abs(std::int16_t a, std::int16_t b)
+std::uint32_t axis_abs(MapInt a, MapInt b)
 {
 	const std::int32_t d = static_cast<std::int32_t>(a)
 		- static_cast<std::int32_t>(b);

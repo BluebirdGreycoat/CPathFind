@@ -178,17 +178,17 @@ std::optional<bool> valid_standclimb(
 	return false;
 }
 
-// WorldPos fields are int16_t; path_xz / path_height loop offsets are
+// WorldPos fields are MapInt; path_xz / path_height loop offsets are
 // uint16_t. Expressions like pos.x - x and pos.x + x must stay signed.
 // If the unsigned operand did not fit in int, both sides would convert
 // to unsigned and a negative coordinate would wrap (e.g. -5 - 1u).
 // uint16_t does fit, so integer promotions make both operands signed
 // int. Fail these if that mix ever stops being signed int.
 static_assert(sizeof(int) > sizeof(std::uint16_t));
-static_assert(std::is_same_v<decltype(std::int16_t{} - std::uint16_t{}), int>);
-static_assert(std::is_same_v<decltype(std::int16_t{} + std::uint16_t{}), int>);
-static_assert(std::int16_t{-5} - std::uint16_t{1} == -6);
-static_assert(std::int16_t{10} + std::uint16_t{2} == 12);
+static_assert(std::is_same_v<decltype(MapInt{} - std::uint16_t{}), int>);
+static_assert(std::is_same_v<decltype(MapInt{} + std::uint16_t{}), int>);
+static_assert(MapInt{-5} - std::uint16_t{1} == -6);
+static_assert(MapInt{10} + std::uint16_t{2} == 12);
 
 // Same-Y XZ diagonal only (dx and dz nonzero, dy == 0). Cardinals and
 // jump/drop return Allow. Dest and both adjacent body columns must
@@ -425,8 +425,8 @@ std::optional<bool> push_neighbors_hDiag4(
 
 // Y-changing steps stay 4-dir cardinal XZ (no 3D corners, no pure vertical).
 struct Cardinal2D {
-	std::int16_t x = 0;
-	std::int16_t z = 0;
+	MapInt x = 0;
+	MapInt z = 0;
 };
 static constexpr std::array<Cardinal2D, 4> kCardinalDirs {{
 	{-1, 0}, {1, 0}, {0, -1}, {0, 1},

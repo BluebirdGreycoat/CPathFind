@@ -73,9 +73,9 @@ std::vector<MapBlockPush> mapblock_from_snapshot(const VmSnapshot& snap)
 			for (int bx = bminx; bx <= bmaxx; ++bx) {
 				MapBlockPush item;
 				item.pos = BlockPos {
-					static_cast<std::int16_t>(bx),
-					static_cast<std::int16_t>(by),
-					static_cast<std::int16_t>(bz),
+					static_cast<MapInt>(bx),
+					static_cast<MapInt>(by),
+					static_cast<MapInt>(bz),
 				};
 				item.block = std::make_unique<MapBlock>(copy_mapblock_nodes(
 					snap, bx * kMapBlockSize, by * kMapBlockSize,

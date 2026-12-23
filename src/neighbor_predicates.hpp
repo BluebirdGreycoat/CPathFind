@@ -22,18 +22,18 @@ struct AlwaysHit {
 };
 
 // Match only if the node at (x, y+1, z) is air. y+1 may sit outside the
-// AABB (and in the next mapblock). Missing blocks and INT16_MAX y are
+// AABB (and in the next mapblock). Missing blocks and MapInt max y are
 // not air; do not wrap. BlockGetter is get(BlockPos) -> const MapBlock*.
 struct UnderAir {
 	template<typename BlockGetter>
 	bool operator()(WorldPos pos, std::uint16_t, BlockGetter&& get) const
 	{
-		if (pos.y == std::numeric_limits<std::int16_t>::max()) {
+		if (pos.y == std::numeric_limits<MapInt>::max()) {
 			return false;
 		}
 		const WorldPos above {
 			pos.x,
-			static_cast<std::int16_t>(
+			static_cast<MapInt>(
 				static_cast<std::int32_t>(pos.y) + 1),
 			pos.z,
 		};
@@ -47,7 +47,7 @@ struct UnderAir {
 };
 
 // Match if any cardinal (6-dir) neighbor CID is in nearby. Neighbors
-// may sit outside the AABB. Missing blocks and int16 overflow are not
+// may sit outside the AABB. Missing blocks and MapInt overflow are not
 // matches; do not wrap. NeighborPredicate is per wanted hit, so compact vs dense
 // nearby is a runtime pick (not a scan-loop instantiation).
 // BlockGetter is get(BlockPos) -> const MapBlock*.
@@ -66,8 +66,8 @@ struct Adjacent {
 			{0, 1, 0}, {0, -1, 0},
 			{0, 0, 1}, {0, 0, -1},
 		};
-		const auto lo = std::numeric_limits<std::int16_t>::min();
-		const auto hi = std::numeric_limits<std::int16_t>::max();
+		const auto lo = std::numeric_limits<MapInt>::min();
+		const auto hi = std::numeric_limits<MapInt>::max();
 		for (const auto& d : kDelta) {
 			const std::int32_t nx = static_cast<std::int32_t>(pos.x) + d[0];
 			const std::int32_t ny = static_cast<std::int32_t>(pos.y) + d[1];
@@ -77,9 +77,9 @@ struct Adjacent {
 				continue;
 			}
 			const WorldPos npos {
-				static_cast<std::int16_t>(nx),
-				static_cast<std::int16_t>(ny),
-				static_cast<std::int16_t>(nz),
+				static_cast<MapInt>(nx),
+				static_cast<MapInt>(ny),
+				static_cast<MapInt>(nz),
 			};
 			const MapBlock* blk = get(world_to_block(npos));
 			if (!blk) {

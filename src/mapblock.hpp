@@ -3,6 +3,8 @@
 // Read-only 16^3 MapNode snapshot. Does not know its BlockPos or any
 // cache metadata; those live beside it (MapManager, later composition).
 
+#include "common.hpp"
+
 #include <array>
 #include <compare>
 #include <cstddef>
@@ -32,16 +34,16 @@ static_assert(offsetof(MapNode, param2) == 3);
 
 // Node coordinates, matching engine v3s16. The engine world edge is
 // MAX_MAP_GENERATION_LIMIT (31007), so a neighbor of a legal node still
-// fits in int16 (32767). Open/closed sets can store this without
-// widening to int32.
+// fits in MapInt (int16, 32767). Open/closed sets can store this
+// without widening. Widen MapInt if the engine widens map coordinates.
 //
 // WorldPos and BlockPos must stay distinct types and must not be
 // implicitly convertible in either direction. Node 16 is not mapblock
 // 16; convert with world_to_block. This is an API safety requirement.
 struct WorldPos {
-	std::int16_t x = 0;
-	std::int16_t y = 0;
-	std::int16_t z = 0;
+	MapInt x = 0;
+	MapInt y = 0;
+	MapInt z = 0;
 
 	friend bool operator==(const WorldPos&, const WorldPos&) = default;
 	friend auto operator<=>(const WorldPos&, const WorldPos&) = default;
@@ -49,9 +51,9 @@ struct WorldPos {
 
 // Mapblock coordinates (node pos / 16), matching engine v3s16.
 struct BlockPos {
-	std::int16_t x = 0;
-	std::int16_t y = 0;
-	std::int16_t z = 0;
+	MapInt x = 0;
+	MapInt y = 0;
+	MapInt z = 0;
 
 	friend bool operator==(const BlockPos&, const BlockPos&) = default;
 };
@@ -65,25 +67,29 @@ static_assert(!std::is_convertible_v<BlockPos, WorldPos>);
 inline BlockPos world_to_block(WorldPos p)
 {
 	return BlockPos {
-		static_cast<std::int16_t>(p.x >> kMapBlockSizeBits),
-		static_cast<std::int16_t>(p.y >> kMapBlockSizeBits),
-		static_cast<std::int16_t>(p.z >> kMapBlockSizeBits),
+		static_cast<MapInt>(p.x >> kMapBlockSizeBits),
+		static_cast<MapInt>(p.y >> kMapBlockSizeBits),
+		static_cast<MapInt>(p.z >> kMapBlockSizeBits),
 	};
 }
 
 // Local 0..15 inside the mapblock. Two's complement & 15 matches engine
 // (p.X & (MAP_BLOCKSIZE - 1)).
-inline int world_local(std::int16_t n)
+inline int world_local(MapInt n)
 {
 	return n & (kMapBlockSize - 1);
 }
 
+// Packing three axes into size_t assumes 16-bit MapInt.
+static_assert(sizeof(MapInt) == 2);
+
 struct BlockPosHash {
 	std::size_t operator()(BlockPos p) const noexcept
 	{
-		const auto ux = static_cast<std::uint16_t>(p.x);
-		const auto uy = static_cast<std::uint16_t>(p.y);
-		const auto uz = static_cast<std::uint16_t>(p.z);
+		using MapUInt = std::make_unsigned_t<MapInt>;
+		const auto ux = static_cast<MapUInt>(p.x);
+		const auto uy = static_cast<MapUInt>(p.y);
+		const auto uz = static_cast<MapUInt>(p.z);
 		return static_cast<std::size_t>(
 			static_cast<std::uint64_t>(ux)
 			| (static_cast<std::uint64_t>(uy) << 16)
@@ -94,9 +100,10 @@ struct BlockPosHash {
 struct WorldPosHash {
 	std::size_t operator()(WorldPos p) const noexcept
 	{
-		const auto ux = static_cast<std::uint16_t>(p.x);
-		const auto uy = static_cast<std::uint16_t>(p.y);
-		const auto uz = static_cast<std::uint16_t>(p.z);
+		using MapUInt = std::make_unsigned_t<MapInt>;
+		const auto ux = static_cast<MapUInt>(p.x);
+		const auto uy = static_cast<MapUInt>(p.y);
+		const auto uz = static_cast<MapUInt>(p.z);
 		return static_cast<std::size_t>(
 			static_cast<std::uint64_t>(ux)
 			| (static_cast<std::uint64_t>(uy) << 16)
