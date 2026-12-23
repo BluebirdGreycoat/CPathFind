@@ -4,6 +4,7 @@
 // in find_common; jobs pass AlwaysHit, UnderAir, or Adjacent.
 
 #include "content_id_list.hpp"
+#include "common.hpp"
 #include "find_common.hpp"
 
 #include <cstdint>
@@ -41,7 +42,7 @@ struct UnderAir {
 			return false;
 		}
 		return blk->cid(world_local(above.x), world_local(above.y),
-			world_local(above.z)) == detail::kContentAir;
+			world_local(above.z)) == kContentAir;
 	}
 };
 

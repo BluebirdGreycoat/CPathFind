@@ -7,6 +7,7 @@
 #include "content_id_list.hpp"
 #include "mapblock.hpp"
 #include "voxel_common.hpp"
+#include "common.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -55,9 +56,6 @@ struct FindResult {
 };
 
 namespace detail {
-
-// Engine CONTENT_AIR (mapnode.h). Reserved CID, not cid_of("air").
-constexpr std::uint16_t kContentAir = 126;
 
 void find_result_to_lua(lua_State* L, FindResult& r, const FindStats& stats);
 

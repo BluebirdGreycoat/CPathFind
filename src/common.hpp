@@ -1,10 +1,15 @@
 #pragma once
 
 #include <string>
+#include <cstdint>
+#include <cstddef>
 
 namespace cpp {
 
 // Job abort string for bad nodenames or oversize AABB (stats.error).
 constexpr std::string_view kApiMisuse = "API misuse";
+
+// Engine CONTENT_AIR (mapnode.h). Reserved CID, not cid_of("air").
+constexpr std::uint16_t kContentAir = 126;
 
 } // namespace cpp
