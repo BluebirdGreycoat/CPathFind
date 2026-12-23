@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <chrono>
 #include <functional>
+#include <type_traits>
 #include <utility>
 
 #include <boost/coroutine2/coroutine.hpp>
@@ -72,6 +73,7 @@ JobReturn mapjob_worker(MapJob& p, JobId);
 template<class Derived>
 void set_mapjob_worker(MapJob& p, void (*call)(Derived&))
 {
+	static_assert(std::is_base_of_v<MapJob, Derived>);
 	p.worker = [call](MapJob& p_) {
 		auto& p = dynamic_cast<Derived&>(p_);
 		call(p);
