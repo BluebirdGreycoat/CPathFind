@@ -52,9 +52,6 @@ namespace {
 void push_stats(lua_State* L, const FindStats& s)
 {
 	lua_createtable(L, 0, s.error.empty() ? 7 : 8);
-	set_number_field(L, "mapblocks", s.mapblocks);
-	set_number_field(L, "parks", s.parks);
-	set_number_field(L, "need", s.need);
 	set_number_field(L, "scanned", s.scanned);
 	set_number_field(L, "matches", s.matches);
 	if (!s.error.empty()) {

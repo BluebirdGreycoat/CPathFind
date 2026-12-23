@@ -177,6 +177,10 @@ static int l_push_blocks(lua_State* L)
 	// TODO: this copies the bulk data twice. Once to read the VM out of the host
 	// into the snapshot, and again when splitting out the mapblocks. We could
 	// combine these into a single copy step, if copying is ever a bottleneck.
+	// Alternatively, we could return to Lua immediately after taking the
+	// snapshot, and do the block-splitting on a worker thread. But then we would
+	// have to find a way to prevent Lua from resuming jobs before their blocks
+	// are ready!
 	const VmSnapshot snap = read_voxelmanip(L, 1);
 	auto blocks = mapblock_from_snapshot(snap);
 	MapManager::instance().push_blocks(std::move(blocks));

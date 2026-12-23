@@ -33,10 +33,6 @@ struct FindHit {
 
 // Timing and scan counters for the client stats table.
 struct FindStats {
-	// TODO: mapblocks stats belongs with the MapJob.
-	std::uint32_t mapblocks = 0;
-	std::uint32_t parks = 0;
-	std::uint32_t need = 0;
 	std::uint32_t scanned = 0;
 	std::uint32_t matches = 0;
 	std::string error;
