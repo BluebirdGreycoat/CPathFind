@@ -18,7 +18,6 @@ extern "C" {
 
 #include "find_nodes_adjacent.hpp"
 #include "find_common.hpp"
-#include "map_view.hpp"
 #include "worker.hpp"
 #include "l_utils.hpp"
 #include "lua_errors.hpp"
@@ -159,14 +158,15 @@ void scan_area(FindAdjacentParams& p)
 	auto on_hit = [&](std::uint16_t cid, WorldPos pos) {
 		p.hits.push_back(FindHit { cid, pos });
 	};
+	auto get = [&p](BlockPos bp) { return block_lookup(p, bp); };
 
 	if (p.nearby.compact()) {
-		detail::scan_area(p.view, p.minp, p.maxp, p.wanted, p.scanned, p.matches,
-			p.counts_only, Adjacent<true> { &p.view, &p.nearby }, on_hit);
+		detail::scan_area(get, p.minp, p.maxp, p.wanted, p.scanned, p.matches,
+			p.counts_only, Adjacent<true> { &p.nearby }, on_hit);
 	}
 	else {
-		detail::scan_area(p.view, p.minp, p.maxp, p.wanted, p.scanned, p.matches,
-			p.counts_only, Adjacent<false> { &p.view, &p.nearby }, on_hit);
+		detail::scan_area(get, p.minp, p.maxp, p.wanted, p.scanned, p.matches,
+			p.counts_only, Adjacent<false> { &p.nearby }, on_hit);
 	}
 }
 
