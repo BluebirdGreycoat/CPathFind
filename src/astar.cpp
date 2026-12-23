@@ -71,13 +71,23 @@ struct AStarParams : public MapJob {
 	}
 };
 
-struct AStarResult {
+struct AStarResult : JobResult {
 	WorldPos start;
 	WorldPos goal;
 	std::vector<WorldPos> path;
 	std::string fail;
 	HeuristicKind heuristic = HeuristicKind::Default;
 	float heuristic_weight = kDefaultHeuristicWeight;
+
+	void to_lua(lua_State* L) override
+	{
+		set_pos_field(L, "start", start);
+		set_pos_field(L, "goal", goal);
+		set_pos_array_field(L, "path", path);
+		set_string_field(L, "fail", fail);
+		set_string_field(L, "heuristic", heuristic_name(heuristic));
+		set_number_field(L, "heuristic_weight", heuristic_weight);
+	}
 };
 
 OpenNode make_open(float g, WorldPos pos, const AStarParams& p)
@@ -160,22 +170,6 @@ void reconstruct_path(AStarParams& p)
 	std::reverse(p.path.begin(), p.path.end());
 }
 
-void astar_to_lua(lua_State* L, AStarResult& r)
-{
-	push_xyz(L, r.start.x, r.start.y, r.start.z);
-	lua_setfield(L, -2, "start");
-	push_xyz(L, r.goal.x, r.goal.y, r.goal.z);
-	lua_setfield(L, -2, "goal");
-	push_pos_array(L, r.path);
-	lua_setfield(L, -2, "path");
-	lua_pushlstring(L, r.fail.data(), r.fail.size());
-	lua_setfield(L, -2, "fail");
-	lua_pushstring(L, heuristic_name(r.heuristic));
-	lua_setfield(L, -2, "heuristic");
-	lua_pushnumber(L, r.heuristic_weight);
-	lua_setfield(L, -2, "heuristic_weight");
-}
-
 void astar_post(AStarParams& p)
 {
 	auto out = std::make_unique<AStarResult>();
@@ -185,7 +179,7 @@ void astar_post(AStarParams& p)
 	out->heuristic_weight = p.opts.heuristic_weight;
 	out->path = p.path;
 	out->fail = p.fail;
-	WorkerManager::instance().post_result(std::move(out), astar_to_lua);
+	post_job_result(std::move(out));
 }
 
 void finish_fail(AStarParams& p, std::string reason)

@@ -8,6 +8,7 @@
 #include "mapblock.hpp"
 #include "voxel_common.hpp"
 #include "common.hpp"
+#include "worker.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -28,16 +29,17 @@ struct FindHit {
 };
 
 // Shared find-nodes callback payload. Algorithm stats join JobResult.stats
-// through MapJob::fill_stats, not this struct.
-struct FindResult {
+// through MapJob::fill_stats, not this struct. to_lua runs on the server
+// thread from poll_results.
+struct FindResult : JobResult {
 	bool all_positions = false;
 	bool counts_only = false;
 	std::vector<GroupQuery> groups;
 	std::unordered_map<std::uint16_t, std::uint32_t> counts;
 	std::vector<FindHit> hits;
-};
 
-void find_result_to_lua(lua_State* L, FindResult& r);
+	void to_lua(lua_State* L) override;
+};
 
 // Order minp/maxp so min <= max on each axis.
 void sort_aabb(WorldPos& minp, WorldPos& maxp);

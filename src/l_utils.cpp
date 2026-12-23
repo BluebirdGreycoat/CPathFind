@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <limits>
 #include <string>
+#include <string_view>
 #include <vector>
 
 extern "C" {
@@ -223,16 +224,91 @@ void push_block_array(lua_State* L, const std::vector<BlockPos>& v)
 	}
 }
 
+int push_table(lua_State* L, int narr, int nrec)
+{
+	lua_createtable(L, narr, nrec);
+	return lua_gettop(L);
+}
+
 void set_number_field(lua_State* L, const char* name, lua_Number v)
 {
 	lua_pushnumber(L, v);
 	lua_setfield(L, -2, name);
 }
 
+void set_number_field(lua_State* L, std::string_view name, lua_Number v)
+{
+	lua_pushlstring(L, name.data(), name.size());
+	lua_pushnumber(L, v);
+	lua_settable(L, -3);
+}
+
+void set_bool_field(lua_State* L, const char* name, bool v)
+{
+	lua_pushboolean(L, v);
+	lua_setfield(L, -2, name);
+}
+
+void set_string_field(lua_State* L, const char* name, std::string_view v)
+{
+	lua_pushlstring(L, v.data(), v.size());
+	lua_setfield(L, -2, name);
+}
+
+void set_pos_field(lua_State* L, const char* name, WorldPos p)
+{
+	push_xyz(L, p.x, p.y, p.z);
+	lua_setfield(L, -2, name);
+}
+
+void set_pos_array_field(lua_State* L, const char* name,
+	const std::vector<WorldPos>& v)
+{
+	push_pos_array(L, v);
+	lua_setfield(L, -2, name);
+}
+
+void set_block_array_field(lua_State* L, const char* name,
+	const std::vector<BlockPos>& v)
+{
+	push_block_array(L, v);
+	lua_setfield(L, -2, name);
+}
+
+void set_field(lua_State* L, int table, const char* name)
+{
+	lua_setfield(L, absindex(L, table), name);
+}
+
 void set_cfunction(lua_State* L, const char* name, lua_CFunction fn)
 {
 	lua_pushcfunction(L, fn);
 	lua_setfield(L, -2, name);
+}
+
+void dup_rawseti(lua_State* L, int array, int i)
+{
+	array = absindex(L, array);
+	lua_pushvalue(L, -1);
+	lua_rawseti(L, array, i);
+}
+
+void append_named_array(lua_State* L, int table, std::string_view name,
+	int hint, int i)
+{
+	table = absindex(L, table);
+	lua_pushlstring(L, name.data(), name.size());
+	lua_rawget(L, table);
+	if (lua_type(L, -1) == LUA_TNIL) {
+		lua_pop(L, 1);
+		lua_createtable(L, hint, 0);
+		lua_pushlstring(L, name.data(), name.size());
+		lua_pushvalue(L, -2);
+		lua_rawset(L, table);
+	}
+	lua_insert(L, -2);
+	lua_rawseti(L, -2, i);
+	lua_pop(L, 1);
 }
 
 int push_job_id(lua_State* L, bool ok, std::uint64_t id, const char* fail)

@@ -11,6 +11,7 @@ extern "C" {
 #include <cstdint>
 #include <cstddef>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace cpp {
@@ -41,9 +42,26 @@ std::uint32_t optional_u32(lua_State* L, int table, const char* name,
 void push_xyz(lua_State* L, int x, int y, int z);
 void push_pos_array(lua_State* L, const std::vector<WorldPos>& v);
 void push_block_array(lua_State* L, const std::vector<BlockPos>& v);
+int push_table(lua_State* L, int narr, int nrec);
 
 void set_number_field(lua_State* L, const char* name, lua_Number v);
+void set_number_field(lua_State* L, std::string_view name, lua_Number v);
+void set_bool_field(lua_State* L, const char* name, bool v);
+void set_string_field(lua_State* L, const char* name, std::string_view v);
+void set_pos_field(lua_State* L, const char* name, WorldPos p);
+void set_pos_array_field(lua_State* L, const char* name,
+	const std::vector<WorldPos>& v);
+void set_block_array_field(lua_State* L, const char* name,
+	const std::vector<BlockPos>& v);
+void set_field(lua_State* L, int table, const char* name);
 void set_cfunction(lua_State* L, const char* name, lua_CFunction fn);
 int push_job_id(lua_State* L, bool ok, std::uint64_t id, const char* fail);
+
+// Duplicate the top value into array[i]; the original stays on the stack.
+void dup_rawseti(lua_State* L, int array, int i);
+// Pop the top value into table[name][i], creating table[name] as an
+// array of `hint` if missing.
+void append_named_array(lua_State* L, int table, std::string_view name,
+	int hint, int i);
 
 } // namespace cpp

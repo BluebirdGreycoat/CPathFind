@@ -67,11 +67,19 @@ struct DijkstraParams : public MapJob {
 	}
 };
 
-struct DijkstraResult {
+struct DijkstraResult : JobResult {
 	WorldPos start;
 	WorldPos goal;
 	std::vector<WorldPos> path;
 	std::string fail;
+
+	void to_lua(lua_State* L) override
+	{
+		set_pos_field(L, "start", start);
+		set_pos_field(L, "goal", goal);
+		set_pos_array_field(L, "path", path);
+		set_string_field(L, "fail", fail);
+	}
 };
 
 std::optional<NodeInfo> cell_lookup(DijkstraParams& p, WorldPos pos)
@@ -145,18 +153,6 @@ void reconstruct_path(DijkstraParams& p)
 	std::reverse(p.path.begin(), p.path.end());
 }
 
-void dijkstra_to_lua(lua_State* L, DijkstraResult& r)
-{
-	push_xyz(L, r.start.x, r.start.y, r.start.z);
-	lua_setfield(L, -2, "start");
-	push_xyz(L, r.goal.x, r.goal.y, r.goal.z);
-	lua_setfield(L, -2, "goal");
-	push_pos_array(L, r.path);
-	lua_setfield(L, -2, "path");
-	lua_pushlstring(L, r.fail.data(), r.fail.size());
-	lua_setfield(L, -2, "fail");
-}
-
 void dijkstra_post(DijkstraParams& p)
 {
 	auto out = std::make_unique<DijkstraResult>();
@@ -164,7 +160,7 @@ void dijkstra_post(DijkstraParams& p)
 	out->goal = p.opts.goal;
 	out->path = p.path;
 	out->fail = p.fail;
-	WorkerManager::instance().post_result(std::move(out), dijkstra_to_lua);
+	post_job_result(std::move(out));
 }
 
 void finish_fail(DijkstraParams& p, std::string reason)
