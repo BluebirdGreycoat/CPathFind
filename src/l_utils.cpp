@@ -17,6 +17,7 @@ extern "C" {
 }
 
 namespace cpp {
+namespace lua {
 namespace {
 
 void check_int16_xyz(lua_State* L, int index, std::int16_t& x,
@@ -322,4 +323,5 @@ int push_job_id(lua_State* L, bool ok, std::uint64_t id, const char* fail)
 	return 1;
 }
 
+} // namespace lua
 } // namespace cpp

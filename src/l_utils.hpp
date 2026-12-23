@@ -15,6 +15,7 @@ extern "C" {
 #include <vector>
 
 namespace cpp {
+namespace lua {
 
 int absindex(lua_State* L, int index);
 
@@ -64,4 +65,5 @@ void dup_rawseti(lua_State* L, int array, int i);
 void append_named_array(lua_State* L, int table, std::string_view name,
 	int hint, int i);
 
+} // namespace lua
 } // namespace cpp
