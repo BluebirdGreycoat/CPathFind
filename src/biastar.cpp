@@ -241,10 +241,6 @@ BiAStarStats snapshot_stats(const BiAStarParams& p)
 	const auto disc_b = static_cast<std::uint32_t>(p.dist_b.size());
 	const auto open_f = disc_f > p.exp_f ? disc_f - p.exp_f : 0;
 	const auto open_b = disc_b > p.exp_b ? disc_b - p.exp_b : 0;
-	const auto elapsed = steady_clock::now() - p.started_at;
-	const auto live = steady_clock::now() - p.work_slice_t0;
-	const auto total_ms = duration_cast<milliseconds>(elapsed).count();
-	const auto work_ms = p.work_ms + duration_cast<milliseconds>(live).count();
 
 	BiAStarStats s;
 
@@ -254,8 +250,6 @@ BiAStarStats snapshot_stats(const BiAStarParams& p)
 	s.open = open_f + open_b;
 	s.heap = p.open_f.size() + p.open_b.size();
 	s.path_len = p.path.size();
-	s.ms = total_ms;
-	s.work_ms = work_ms;
 
 	return s;
 #pragma GCC diagnostic pop

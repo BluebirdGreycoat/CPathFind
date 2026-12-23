@@ -67,15 +67,8 @@ FindStats snapshot_stats(const FindUnderAirParams& p)
 	using std::chrono::milliseconds;
 	using std::chrono::steady_clock;
 
-	const auto elapsed = steady_clock::now() - p.started_at;
-	const auto live = steady_clock::now() - p.work_slice_t0;
-	const auto total_ms = duration_cast<milliseconds>(elapsed).count();
-	const auto work_ms = p.work_ms + duration_cast<milliseconds>(live).count();
-
 	FindStats s;
 
-	s.ms = total_ms;
-	s.work_ms = work_ms;
 	s.scanned = p.metrics.scanned();
 	s.matches = p.metrics.matches();
 	s.error = p.error;

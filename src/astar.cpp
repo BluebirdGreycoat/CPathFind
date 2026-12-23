@@ -160,10 +160,6 @@ AStarStats snapshot_stats(const AStarParams& p)
 	using std::chrono::milliseconds;
 
 	const auto discovered = p.dist.size();
-	const auto elapsed = steady_clock::now() - p.started_at;
-	const auto live = steady_clock::now() - p.work_slice_t0;
-	const auto total_ms = duration_cast<milliseconds>(elapsed).count();
-	const auto work_ms = p.work_ms + duration_cast<milliseconds>(live).count();
 
 	AStarStats s;
 
@@ -172,8 +168,6 @@ AStarStats snapshot_stats(const AStarParams& p)
 	s.open = discovered > s.closed ? discovered - s.closed : 0;
 	s.heap = p.open.size();
 	s.path_len = p.path.size();
-	s.ms = total_ms;
-	s.work_ms = work_ms;
 
 	return s;
 #pragma GCC diagnostic pop

@@ -133,15 +133,6 @@ void ensure_block_cuboid(MapJob& p, WorldPos wmin, WorldPos wmax)
 // coroutine posts suspended=false and returns; work() returns {}.
 JobReturn mapjob_worker(MapJob& p, JobId)
 {
-	// Keep track of how long we've been running for this timeslice.
-	p.work_slice_t0 = steady_clock::now();
-	BOOST_SCOPE_EXIT_ALL(&p) {
-		const auto dt = steady_clock::now() - p.work_slice_t0;
-		p.work_ms += static_cast<std::uint32_t>(
-			std::chrono::duration_cast<std::chrono::milliseconds>(dt)
-				.count());
-	};
-
 	if (!p.coroutine) {
 		// The params struct is a heap object and its address never dangles.
 		// However, we must NOT capture any function locals by reference.

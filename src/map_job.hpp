@@ -34,10 +34,6 @@ using std::chrono::steady_clock;
 // Base class for map jobs. Derive your job from this.
 // Provides a coroutine stack and compatibility with the job manager.
 struct MapJob {
-	std::uint32_t work_ms = 0;
-	steady_clock::time_point started_at {steady_clock::now()};
-	steady_clock::time_point work_slice_t0 {steady_clock::now()};
-
 	virtual ~MapJob() = default;
 
 private:

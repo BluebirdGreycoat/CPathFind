@@ -15,8 +15,6 @@ struct AStarStats {
 	std::uint32_t heap = 0;
 	std::uint32_t expansions = 0;
 	std::uint32_t path_len = 0;
-	std::uint32_t ms = 0;
-	std::uint32_t work_ms = 0;
 };
 
 void push_stats(lua_State* L, const AStarStats& s);

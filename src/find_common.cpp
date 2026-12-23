@@ -55,8 +55,6 @@ void push_stats(lua_State* L, const FindStats& s)
 	set_number_field(L, "mapblocks", s.mapblocks);
 	set_number_field(L, "parks", s.parks);
 	set_number_field(L, "need", s.need);
-	set_number_field(L, "ms", s.ms);
-	set_number_field(L, "work_ms", s.work_ms);
 	set_number_field(L, "scanned", s.scanned);
 	set_number_field(L, "matches", s.matches);
 	if (!s.error.empty()) {
