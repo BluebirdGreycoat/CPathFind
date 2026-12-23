@@ -108,8 +108,6 @@ void translate_queries(const std::vector<std::string>& queries, CidWanted& w,
 void copy_wanted_counts(const CidWanted& w,
 	std::unordered_map<std::uint16_t, std::uint32_t>& out);
 
-namespace detail {
-
 // Overlap of local [0, 15] with [minp - origin, maxp - origin] on one
 // axis. origin is world of local 0 (block << 4). Interior blocks get
 // the full 16; edges clip to the AABB. False if this axis misses.
@@ -120,8 +118,6 @@ inline bool clip_local(std::int32_t origin, int minp, int maxp, int& lo,
 	hi = std::min(kMapBlockSize - 1, maxp - static_cast<int>(origin));
 	return lo <= hi;
 }
-
-} // namespace detail
 
 // Compact: linear walk of the CID list. Dense: flags[cid]. Compile-time
 // Compact picks one algorithm. Does not increment counts; scan_block
@@ -168,9 +164,9 @@ void scan_block(BlockGetter get, WorldPos minp, WorldPos maxp, BlockPos bp,
 	int ly1 = 0;
 	int lz0 = 0;
 	int lz1 = 0;
-	if (!detail::clip_local(ox, minp.x, maxp.x, lx0, lx1)
-		|| !detail::clip_local(oy, minp.y, maxp.y, ly0, ly1)
-		|| !detail::clip_local(oz, minp.z, maxp.z, lz0, lz1)) {
+	if (!clip_local(ox, minp.x, maxp.x, lx0, lx1)
+		|| !clip_local(oy, minp.y, maxp.y, ly0, ly1)
+		|| !clip_local(oz, minp.z, maxp.z, lz0, lz1)) {
 		return;
 	}
 	const MapBlock* blk = get(bp);
