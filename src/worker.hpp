@@ -60,8 +60,10 @@ public:
 
 	virtual void to_lua(lua_State* L) = 0;
 
-	StatsTable stats;
-	JobId job_id = 0;
+private:
+	StatsTable stats; // TODO: add friend free function `to_lua` in namespace detail
+	JobId job_id = 0; // TODO: add friend free getter/setter  in namespace detail
+
 protected:
 	JobResult(JobResult&&) = default;
 	JobResult& operator=(JobResult&&) = default;
