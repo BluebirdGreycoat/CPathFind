@@ -17,6 +17,7 @@ extern "C" {
 }
 
 #include "common.hpp"
+#include "content_id_list.hpp"
 #include "find_nodes.hpp"
 #include "find_common.hpp"
 #include "neighbor_predicates.hpp"
@@ -48,7 +49,7 @@ struct FindNodesParams : public MapJob {
 	bool counts_only = false;
 	std::vector<std::string> queries;
 	std::string error;
-	CidWanted wanted;
+	ContentIDList wanted;
 	std::vector<FindHit> hits;
 	std::vector<GroupQuery> groups;
 	MetricsRecorder metrics;

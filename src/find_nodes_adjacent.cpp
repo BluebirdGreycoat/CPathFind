@@ -17,6 +17,7 @@ extern "C" {
 }
 
 #include "common.hpp"
+#include "content_id_list.hpp"
 #include "find_nodes_adjacent.hpp"
 #include "find_common.hpp"
 #include "neighbor_predicates.hpp"
@@ -50,8 +51,8 @@ struct FindAdjacentParams : public MapJob {
 	std::vector<std::string> queries;
 	std::vector<std::string> nearby_queries;
 	std::string error;
-	CidWanted wanted;
-	CidWanted nearby;
+	ContentIDList wanted;
+	ContentIDList nearby;
 	std::vector<FindHit> hits;
 	std::vector<GroupQuery> groups;
 	std::vector<GroupQuery> nearby_groups;

@@ -1,20 +1,17 @@
 #pragma once
 
 // Find-nodes scan and result payload shared by find_nodes job packages.
-// Names that job packages call live in cpp. Scan internals, CID expand
-// helpers, and match_cid stay in cpp::detail. Result to_lua runs on the
-// server thread from poll_results.
+// Names that job packages call live in cpp. Scan internals stay in
+// cpp::detail. Result to_lua runs on the server thread from poll_results.
 
-#include "cid.hpp"
+#include "content_id_list.hpp"
 #include "mapblock.hpp"
 #include "voxel_common.hpp"
 
 #include <algorithm>
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <string>
-#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -26,12 +23,6 @@ namespace cpp {
 
 // Inclusive AABB voxel cap, same as engine MAX_WORKING_VOLUME.
 constexpr std::uint64_t kMaxWorkingVolume = 150000000ULL;
-
-// One group: query as given (including "group:") and its member CIDs.
-struct GroupQuery {
-	std::string key;
-	std::vector<std::uint16_t> members;
-};
 
 // One wanted voxel: CID and world position, in scan order.
 struct FindHit {
@@ -65,10 +56,6 @@ struct FindResult {
 
 namespace detail {
 
-// Compact wanted-CID array. Raise this to keep larger specialized groups
-// on the list-walk scan; unique CIDs beyond it promote to the 64k tables.
-constexpr std::size_t kCompactWanted = 8;
-constexpr std::string_view kGroupPrefix = "group:";
 // Engine CONTENT_AIR (mapnode.h). Reserved CID, not cid_of("air").
 constexpr std::uint16_t kContentAir = 126;
 
@@ -83,43 +70,12 @@ void find_to_lua(lua_State* L, Result& r)
 	detail::find_result_to_lua(L, r.result, r.stats);
 }
 
-// Wanted-CID set: compact list (N <= kCompactWanted) or dense 64k flags.
-// Translate starts compact (specialized groups: lava, chest) and promotes
-// if unique CIDs exceed kCompactWanted. Scan instantiates two loops and
-// picks once; the representations are different algorithms, so they
-// cannot share a pointer and do not branch per voxel.
-struct CidWanted {
-	std::vector<std::uint8_t> flags;
-	std::vector<std::uint32_t> counts;
-	std::array<std::uint16_t, detail::kCompactWanted> list {};
-	std::array<std::uint32_t, detail::kCompactWanted> list_counts {};
-	std::size_t list_n = 0;
-
-	bool compact() const
-	{
-		return flags.empty();
-	}
-};
-
 // Order minp/maxp so min <= max on each axis.
 void sort_aabb(WorldPos& minp, WorldPos& maxp);
 // Inclusive AABB voxel count. Used as the kMaxWorkingVolume cap.
 std::uint64_t aabb_volume(WorldPos minp, WorldPos maxp);
-// Expand nodename / group: strings to CidWanted and GroupQuery on the worker.
-void translate_queries(const std::vector<std::string>& queries, CidWanted& w,
-	std::vector<GroupQuery>& groups);
-// Copy non-zero compact list_counts or dense counts into the result map.
-void copy_wanted_counts(const CidWanted& w,
-	std::unordered_map<std::uint16_t, std::uint32_t>& out);
 
 namespace detail {
-
-bool starts_with_group(std::string_view s);
-void promote_dense(CidWanted& w);
-void mark_wanted(CidWanted& w, std::uint16_t cid);
-void add_named_query(CidWanted& w, std::string_view name);
-void add_group_query(CidWanted& w, std::vector<GroupQuery>& groups,
-	std::string_view query);
 
 // Overlap of local [0, 15] with [minp - origin, maxp - origin] on one
 // axis. origin is world of local 0 (block << 4). Interior blocks get
@@ -132,30 +88,6 @@ inline bool clip_local(std::int32_t origin, int minp, int maxp, int& lo,
 	return lo <= hi;
 }
 
-// Compact: linear walk of the CID list. Dense: flags[cid]. Compile-time
-// Compact picks one algorithm. Does not increment counts; scan_block
-// counts after NeighborPredicate so a later under-air reject does not tally.
-//
-// i is an out-parameter for the compact path only. On a compact hit it
-// writes the index into w.list so the caller can ++w.list_counts[*i]
-// without walking the list again. Dense membership is flags[cid] and
-// does not write *i. i must not be null.
-template<bool Compact>
-bool match_cid(const CidWanted& w, std::uint16_t cid, std::size_t* i)
-{
-	if constexpr (Compact) {
-		for (std::size_t k = 0; k < w.list_n; ++k) {
-			if (w.list[k] == cid) {
-				*i = k;
-				return true;
-			}
-		}
-		return false;
-	} else {
-		return w.flags[cid] != 0;
-	}
-}
-
 // One mapblock as a unit: BlockGetter lookup, then CID walk of the AABB
 // overlap. Local z, y, x (x-fastest) so loads are sequential in
 // MapBlock::data() (index = lz * 256 + ly * 16 + lx). WorldPos is
@@ -166,7 +98,7 @@ bool match_cid(const CidWanted& w, std::uint16_t cid, std::size_t* i)
 template<bool Compact, bool CountsOnly, typename BlockGetter, typename Metrics,
 	typename NeighborPredicate, typename OnHit>
 void scan_block(BlockGetter get, WorldPos minp, WorldPos maxp, BlockPos bp,
-	CidWanted& wanted, Metrics& metrics, NeighborPredicate pred, OnHit on_hit)
+	ContentIDList& wanted, Metrics& metrics, NeighborPredicate pred, OnHit on_hit)
 {
 	const std::int32_t ox = static_cast<std::int32_t>(bp.x) << kMapBlockSizeBits;
 	const std::int32_t oy = static_cast<std::int32_t>(bp.y) << kMapBlockSizeBits;
@@ -227,7 +159,7 @@ void scan_block(BlockGetter get, WorldPos minp, WorldPos maxp, BlockPos bp,
 template<bool Compact, bool CountsOnly, typename BlockGetter, typename Metrics,
 	typename NeighborPredicate, typename OnHit>
 void scan_area_impl(BlockGetter get, WorldPos minp, WorldPos maxp,
-	CidWanted& wanted, Metrics& metrics, NeighborPredicate pred, OnHit on_hit)
+	ContentIDList& wanted, Metrics& metrics, NeighborPredicate pred, OnHit on_hit)
 {
 	for_each_covering_block(minp, maxp, [&](BlockPos bp) {
 		scan_block<Compact, CountsOnly>(get, minp, maxp, bp, wanted,
@@ -238,7 +170,7 @@ void scan_area_impl(BlockGetter get, WorldPos minp, WorldPos maxp,
 template<bool Compact, typename BlockGetter, typename Metrics,
 	typename NeighborPredicate, typename OnHit>
 void scan_area_counts(BlockGetter get, WorldPos minp, WorldPos maxp,
-	CidWanted& wanted, Metrics& metrics, bool counts_only,
+	ContentIDList& wanted, Metrics& metrics, bool counts_only,
 	NeighborPredicate pred, OnHit on_hit)
 {
 	if (counts_only) {
@@ -260,7 +192,7 @@ void scan_area_counts(BlockGetter get, WorldPos minp, WorldPos maxp,
 // the scan. Worth measuring if this job is ever a bottleneck.
 template<typename BlockGetter, typename Metrics, typename NeighborPredicate,
 	typename OnHit>
-void scan_area(BlockGetter get, WorldPos minp, WorldPos maxp, CidWanted& wanted,
+void scan_area(BlockGetter get, WorldPos minp, WorldPos maxp, ContentIDList& wanted,
 	Metrics& metrics, bool counts_only, NeighborPredicate pred, OnHit on_hit)
 {
 	// One-time pick after translate (compact vs dense, and CountsOnly).
