@@ -271,7 +271,7 @@ void biastar_post(BiAStarParams& p)
 	out->side_pick = p.opts.side_pick;
 	out->path = p.path;
 	out->fail = p.fail;
-	WorkerManager::instance().post_result(std::move(out));
+	post_job_result(std::move(out));
 }
 
 void finish_fail(BiAStarParams& p, std::string reason)

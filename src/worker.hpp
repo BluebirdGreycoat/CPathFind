@@ -82,10 +82,6 @@ public:
 
 	PostStatus resume_job(JobId id);
 
-	// A single job may `post_result` multiple times if it's doing long-running
-	// work that can produce intermediate results.
-	bool post_result(std::unique_ptr<JobResult> payload);
-
 	std::vector<std::unique_ptr<JobResult>> drain_results();
 
 private:
@@ -96,6 +92,9 @@ private:
 	void loop();
 	void settle_after_work(JobItem job, JobReturn jr);
 	static void fill_worker_stats(StatsTable& t);
+	bool post_result(std::unique_ptr<JobResult> payload);
+
+	friend bool post_job_result(std::unique_ptr<JobResult> payload);
 
 	std::atomic<bool> closed_ {false};
 	std::atomic<bool> started_ {false};
@@ -142,6 +141,10 @@ PostStatus WorkerManager::post_job(std::unique_ptr<T> params,
 	jobs_cv_.notify_one();
 	return {true, id};
 }
+
+// A single job may post_job_result multiple times if it's doing long-running
+// work that can produce intermediate results.
+bool post_job_result(std::unique_ptr<JobResult> payload);
 
 // Module table must be at stack top. Adds this manager's Lua fields.
 void register_worker(lua_State* L);

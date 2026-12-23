@@ -164,7 +164,7 @@ void dijkstra_post(DijkstraParams& p)
 	out->goal = p.opts.goal;
 	out->path = p.path;
 	out->fail = p.fail;
-	WorkerManager::instance().post_result(std::move(out));
+	post_job_result(std::move(out));
 }
 
 void finish_fail(DijkstraParams& p, std::string reason)

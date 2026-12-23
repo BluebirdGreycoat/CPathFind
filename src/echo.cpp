@@ -58,7 +58,7 @@ JobReturn echo_post(EchoParams& p, bool park)
 	out->text = p.text;
 	out->suspends = p.suspends;
 	out->suspended = park;
-	WorkerManager::instance().post_result(std::move(out));
+	post_job_result(std::move(out));
 	return {.suspend = park};
 }
 

@@ -190,6 +190,11 @@ void WorkerManager::fill_worker_stats(StatsTable& t)
 	t.set("parks", rt.parks);
 }
 
+bool post_job_result(std::unique_ptr<JobResult> payload)
+{
+	return WorkerManager::instance().post_result(std::move(payload));
+}
+
 bool WorkerManager::post_result(std::unique_ptr<JobResult> payload)
 {
 	if (closed_.load(std::memory_order_acquire) || !payload) {

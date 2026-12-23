@@ -61,7 +61,7 @@ void echo_coro_post(const std::string& player, const std::string& text,
 	out->text = text;
 	out->suspends = suspends;
 	out->suspended = park;
-	WorkerManager::instance().post_result(std::move(out));
+	post_job_result(std::move(out));
 }
 
 // The actual coroutine body.

@@ -76,7 +76,7 @@ void find_nodes_post(FindNodesParams& p)
 		}
 		copy_wanted_counts(p.wanted, out->counts);
 	}
-	WorkerManager::instance().post_result(std::move(out));
+	post_job_result(std::move(out));
 }
 
 void finish_ok(FindNodesParams& p)

@@ -76,7 +76,7 @@ void report_need_blocks(MapJob& p)
 	auto out = std::make_unique<MapJobResult>();
 	out->need_blocks = p.need_blocks;
 	out->suspended = true;
-	WorkerManager::instance().post_result(std::move(out));
+	post_job_result(std::move(out));
 }
 
 } // namespace detail

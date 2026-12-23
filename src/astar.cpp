@@ -185,7 +185,7 @@ void astar_post(AStarParams& p)
 	out->heuristic_weight = p.opts.heuristic_weight;
 	out->path = p.path;
 	out->fail = p.fail;
-	WorkerManager::instance().post_result(std::move(out));
+	post_job_result(std::move(out));
 }
 
 void finish_fail(AStarParams& p, std::string reason)
