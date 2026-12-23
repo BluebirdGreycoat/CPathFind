@@ -40,6 +40,7 @@ struct EchoResult : JobResult {
 
 	void to_lua(lua_State* L) override
 	{
+		using namespace lua;
 		set_string_field(L, "player", player);
 		set_string_field(L, "text", text);
 		set_number_field(L, "suspends", static_cast<lua_Number>(suspends));
@@ -92,6 +93,7 @@ extern "C" {
 
 static int l_post_echo(lua_State* L)
 {
+	using namespace lua;
 	CPATHFIND_LIBRARY_CHECK(L);
 
 	size_t text_len = 0;
@@ -108,6 +110,7 @@ static int l_post_echo(lua_State* L)
 
 void register_echo(lua_State* L)
 {
+	using namespace lua;
 	set_cfunction(L, "post_echo", l_post_echo);
 }
 

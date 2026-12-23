@@ -20,6 +20,7 @@ namespace {
 
 void read_vec3(lua_State* L, int index, int& x, int& y, int& z)
 {
+	using namespace lua;
 	x = field_int(L, index, "x");
 	y = field_int(L, index, "y");
 	z = field_int(L, index, "z");
@@ -241,6 +242,7 @@ VmSnapshot read_voxelmanip_lua(lua_State* L, int index)
 // VoxelManip userdata.
 VmSnapshot read_voxelmanip(lua_State* L, int index)
 {
+	using namespace lua;
 	index = absindex(L, index);
 	luaL_checkudata(L, index, "VoxelManip");
 	// Engine boxing, not Lua ABI: *(void**)ud = LuaVoxelManip*.
@@ -273,6 +275,7 @@ extern "C" {
 // param0 vs get_data. Production ingest does not pay for this compare.
 static int l_read_voxelmanip(lua_State* L)
 {
+	using namespace lua;
 	VmSnapshot snap = read_voxelmanip(L, 1);
 #if CPATHFIND_HAVE_HOST_LAYOUT
 	// In-game confirmation of both unofficial ABIs (Lua boxing + C++
@@ -314,6 +317,7 @@ static int l_read_voxelmanip(lua_State* L)
 
 void register_vmanip(lua_State* L)
 {
+	using namespace lua;
 	set_cfunction(L, "read_voxelmanip", l_read_voxelmanip);
 #if CPATHFIND_HAVE_HOST_LAYOUT
 	lua_pushboolean(L, 1);

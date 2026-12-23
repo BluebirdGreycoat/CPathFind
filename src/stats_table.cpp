@@ -34,6 +34,7 @@ void StatsTable::set(const char* key, std::string_view value)
 
 void StatsTable::to_lua(lua_State* L) const
 {
+	using namespace lua;
 	push_table(L, 0, static_cast<int>(nums_.size() + strs_.size()));
 	for (const Num& n : nums_) {
 		set_number_field(L, n.key, static_cast<lua_Number>(n.value));

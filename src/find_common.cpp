@@ -48,6 +48,7 @@ std::uint64_t aabb_volume(WorldPos minp, WorldPos maxp)
 
 void FindResult::to_lua(lua_State* L)
 {
+	using namespace lua;
 	CidLibrary& lib = CidLibrary::instance();
 	const int result_i = absindex(L, -1);
 

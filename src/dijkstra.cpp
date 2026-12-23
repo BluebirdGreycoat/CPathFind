@@ -75,6 +75,7 @@ struct DijkstraResult : JobResult {
 
 	void to_lua(lua_State* L) override
 	{
+		using namespace lua;
 		set_pos_field(L, "start", start);
 		set_pos_field(L, "goal", goal);
 		set_pos_array_field(L, "path", path);
@@ -264,6 +265,7 @@ extern "C" {
 
 static int l_begin_dijkstra(lua_State* L)
 {
+	using namespace lua;
 	CPATHFIND_LIBRARY_CHECK(L);
 
 	const PathOpts opts = check_path_request(L, 1);
@@ -282,6 +284,7 @@ static int l_begin_dijkstra(lua_State* L)
 
 void register_dijkstra(lua_State* L)
 {
+	using namespace lua;
 	set_cfunction(L, "begin_dijkstra", l_begin_dijkstra);
 }
 

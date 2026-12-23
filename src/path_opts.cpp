@@ -134,6 +134,7 @@ std::int16_t sat_sub_u16(std::int16_t a, std::uint16_t d)
 
 AvoidSet optional_avoid_positions(lua_State* L, int table)
 {
+	using namespace lua;
 	lua_getfield(L, table, "avoid_positions");
 	if (lua_isnil(L, -1)) {
 		lua_pop(L, 1);
@@ -214,6 +215,7 @@ bool AvoidSet::contains_sorted(WorldPos p) const
 
 PathOpts check_path_request(lua_State* L, int index)
 {
+	using namespace lua;
 	luaL_checktype(L, index, LUA_TTABLE);
 	const int table = absindex(L, index);
 	PathOpts opts;
