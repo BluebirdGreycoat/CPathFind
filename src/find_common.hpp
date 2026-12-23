@@ -12,7 +12,6 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <string>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -31,15 +30,8 @@ struct FindHit {
 	WorldPos pos {};
 };
 
-// Timing and scan counters for the client stats table.
-struct FindStats {
-	std::uint32_t scanned = 0;
-	std::uint32_t matches = 0;
-	std::string error;
-};
-
-// Shared find-nodes callback payload. Each job Result holds this plus
-// a FindStats member.
+// Shared find-nodes callback payload. Algorithm stats join JobResult.stats
+// through MapJob::fill_stats, not this struct.
 struct FindResult {
 	bool suspended = false;
 	bool all_positions = false;
@@ -50,18 +42,7 @@ struct FindResult {
 	std::vector<FindHit> hits;
 };
 
-namespace detail {
-
-void find_result_to_lua(lua_State* L, FindResult& r, const FindStats& stats);
-
-} // namespace detail
-
-// Unpack job Result { result, stats } into find_result_to_lua.
-template<typename Result>
-void find_to_lua(lua_State* L, Result& r)
-{
-	detail::find_result_to_lua(L, r.result, r.stats);
-}
+void find_result_to_lua(lua_State* L, FindResult& r);
 
 // Order minp/maxp so min <= max on each axis.
 void sort_aabb(WorldPos& minp, WorldPos& maxp);

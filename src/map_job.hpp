@@ -3,6 +3,7 @@
 // Coroutine and job worker plumbing for voxel algorithms.
 
 #include "map_view.hpp"
+#include "stats_table.hpp"
 #include "worker.hpp"
 
 #include <vector>
@@ -10,7 +11,6 @@
 #include <unordered_set>
 #include <cstdint>
 #include <cstddef>
-#include <chrono>
 #include <functional>
 #include <type_traits>
 #include <utility>
@@ -29,12 +29,13 @@ void ensure_need_blocks(MapJob& p);
 } // namespace detail
 
 using coro_t = boost::coroutines2::coroutine<void>;
-using std::chrono::steady_clock;
 
 // Base class for map jobs. Derive your job from this.
 // Provides a coroutine stack and compatibility with the job manager.
 struct MapJob {
 	virtual ~MapJob() = default;
+
+	virtual void fill_stats(StatsTable& t) const;
 
 private:
 	friend std::optional<NodeInfo> map_lookup(MapJob&, WorldPos);
@@ -46,11 +47,12 @@ private:
 	friend bool have_missing_blocks(MapJob&);
 	friend void mark_block_missing(MapJob&, BlockPos);
 	friend void ensure_block_cuboid(MapJob&, WorldPos, WorldPos);
+	friend void fill_stats(const MapJob&, StatsTable&);
 
 	template<class Derived> friend
 	void set_mapjob_worker(MapJob& p, void (*call)(Derived&));
 
-	MapView view; // TODO: finished job needs a way to report stats.
+	MapView view;
 	std::vector<BlockPos> need_blocks;
 	std::unordered_set<BlockPos, BlockPosHash> need_seen;
 	std::optional<coro_t::push_type> coroutine;
@@ -58,6 +60,7 @@ private:
 	std::function<void(MapJob&)> worker;
 };
 
+void fill_stats(const MapJob& p, StatsTable& t);
 std::optional<NodeInfo> map_lookup(MapJob& p, WorldPos pos);
 const MapBlock* block_lookup(MapJob& p, BlockPos bp);
 void mark_block_missing(MapJob& p, BlockPos bp);

@@ -85,4 +85,14 @@ const MapBlock* MapView::block(BlockPos pos)
 	return last_block_;
 }
 
+void fill_stats(const MapView& v, StatsTable& t)
+{
+	t.set("mapblocks", static_cast<std::uint32_t>(v.blocks_.size()));
+	t.set("hits", v.cache_stats_.hits);
+	t.set("misses", v.cache_stats_.misses);
+	t.set("cache_hits", v.cache_stats_.cache_hits);
+	t.set("cache_misses", v.cache_stats_.cache_misses);
+	t.set("last_hits", v.cache_stats_.last_hits);
+}
+
 } // namespace cpp

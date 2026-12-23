@@ -11,7 +11,6 @@ extern "C" {
 }
 
 #include "astar.hpp"
-#include "astar_stats.hpp"
 #include "map_view.hpp"
 #include "path_opts.hpp"
 #include "worker.hpp"
@@ -21,7 +20,6 @@ extern "C" {
 #include "map_job.hpp"
 
 #include <array>
-#include <chrono>
 #include <cstdint>
 #include <limits>
 #include <memory>
@@ -60,6 +58,17 @@ struct AStarParams : public MapJob {
 	std::vector<WorldPos> path;
 	std::string fail;
 	std::uint32_t expansions = 0;
+
+	void fill_stats(StatsTable& t) const override
+	{
+		MapJob::fill_stats(t);
+		const auto discovered = static_cast<std::uint32_t>(dist.size());
+		t.set("closed", expansions);
+		t.set("expansions", expansions);
+		t.set("open", discovered > expansions ? discovered - expansions : 0);
+		t.set("heap", static_cast<std::uint32_t>(open.size()));
+		t.set("path_len", static_cast<std::uint32_t>(path.size()));
+	}
 };
 
 struct AStarResult {
@@ -69,7 +78,6 @@ struct AStarResult {
 	std::string fail;
 	HeuristicKind heuristic = HeuristicKind::Default;
 	float heuristic_weight = kDefaultHeuristicWeight;
-	AStarStats stats;
 };
 
 OpenNode make_open(float g, WorldPos pos, const AStarParams& p)
@@ -152,27 +160,6 @@ void reconstruct_path(AStarParams& p)
 	std::reverse(p.path.begin(), p.path.end());
 }
 
-AStarStats snapshot_stats(const AStarParams& p)
-{
-#pragma GCC diagnostic ignored "-Wnarrowing"
-	using std::chrono::duration_cast;
-	using std::chrono::steady_clock;
-	using std::chrono::milliseconds;
-
-	const auto discovered = p.dist.size();
-
-	AStarStats s;
-
-	s.closed = p.expansions;
-	s.expansions = p.expansions;
-	s.open = discovered > s.closed ? discovered - s.closed : 0;
-	s.heap = p.open.size();
-	s.path_len = p.path.size();
-
-	return s;
-#pragma GCC diagnostic pop
-}
-
 void astar_to_lua(lua_State* L, AStarResult& r)
 {
 	push_xyz(L, r.start.x, r.start.y, r.start.z);
@@ -187,8 +174,6 @@ void astar_to_lua(lua_State* L, AStarResult& r)
 	lua_setfield(L, -2, "heuristic");
 	lua_pushnumber(L, r.heuristic_weight);
 	lua_setfield(L, -2, "heuristic_weight");
-	push_stats(L, r.stats);
-	lua_setfield(L, -2, "stats");
 }
 
 void astar_post(AStarParams& p)
@@ -200,7 +185,6 @@ void astar_post(AStarParams& p)
 	out->heuristic_weight = p.opts.heuristic_weight;
 	out->path = p.path;
 	out->fail = p.fail;
-	out->stats = snapshot_stats(p);
 	WorkerManager::instance().post_result(std::move(out), astar_to_lua);
 }
 

@@ -71,6 +71,8 @@ static int l_poll_results(lua_State* L)
 		if (r.to_lua) {
 			r.to_lua(L, r.payload.get());
 		}
+		r.stats.to_lua(L);
+		lua_setfield(L, -2, "stats");
 		cpp::set_number_field(L, "id", static_cast<lua_Number>(r.job_id));
 		lua_rawseti(L, -2, i);
 		++i;

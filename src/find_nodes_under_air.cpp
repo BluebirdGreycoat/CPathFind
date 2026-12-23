@@ -27,7 +27,6 @@ extern "C" {
 #include "macro_common.hpp"
 #include "map_job.hpp"
 
-#include <chrono>
 #include <cstdint>
 #include <limits>
 #include <memory>
@@ -53,45 +52,32 @@ struct FindUnderAirParams : public MapJob {
 	std::vector<FindHit> hits;
 	std::vector<GroupQuery> groups;
 	MetricsRecorder metrics;
+
+	void fill_stats(StatsTable& t) const override
+	{
+		MapJob::fill_stats(t);
+		t.set("scanned", metrics.scanned());
+		t.set("matches", metrics.matches());
+		if (!error.empty()) {
+			t.set("error", error);
+		}
+	}
 };
-
-struct FindUnderAirResult {
-	FindResult result;
-	FindStats stats;
-};
-
-FindStats snapshot_stats(const FindUnderAirParams& p)
-{
-#pragma GCC diagnostic ignored "-Wnarrowing"
-	using std::chrono::duration_cast;
-	using std::chrono::milliseconds;
-	using std::chrono::steady_clock;
-
-	FindStats s;
-
-	s.scanned = p.metrics.scanned();
-	s.matches = p.metrics.matches();
-	s.error = p.error;
-
-	return s;
-#pragma GCC diagnostic pop
-}
 
 void find_under_air_post(FindUnderAirParams& p)
 {
-	auto out = std::make_unique<FindUnderAirResult>();
+	auto out = std::make_unique<FindResult>();
 	if (p.error.empty()) {
-		out->result.all_positions = p.all_positions && !p.counts_only;
-		out->result.counts_only = p.counts_only;
-		out->result.groups = p.groups;
+		out->all_positions = p.all_positions && !p.counts_only;
+		out->counts_only = p.counts_only;
+		out->groups = p.groups;
 		if (!p.counts_only) {
-			out->result.hits = std::move(p.hits);
+			out->hits = std::move(p.hits);
 		}
-		copy_wanted_counts(p.wanted, out->result.counts);
+		copy_wanted_counts(p.wanted, out->counts);
 	}
-	out->stats = snapshot_stats(p);
 	WorkerManager::instance().post_result(std::move(out),
-		find_to_lua<FindUnderAirResult>);
+		find_result_to_lua);
 }
 
 void finish_ok(FindUnderAirParams& p)
