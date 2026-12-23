@@ -195,14 +195,38 @@ bool post_job_result(std::unique_ptr<JobResult> payload)
 	return WorkerManager::instance().post_result(std::move(payload));
 }
 
+namespace detail {
+
+void to_lua(lua_State* L, const JobResult& r)
+{
+	r.stats.to_lua(L);
+}
+
+JobId job_id(const JobResult& r)
+{
+	return r.job_id;
+}
+
+void set_job_id(JobResult& r, JobId id)
+{
+	r.job_id = id;
+}
+
+StatsTable& stats(JobResult& r)
+{
+	return r.stats;
+}
+
+} // namespace detail
+
 bool WorkerManager::post_result(std::unique_ptr<JobResult> payload)
 {
 	if (closed_.load(std::memory_order_acquire) || !payload) {
 		return false;
 	}
-	payload->job_id = current_job_id_;
-	fill_worker_stats(payload->stats);
-	collect_stats(payload->stats);
+	detail::set_job_id(*payload, current_job_id_);
+	fill_worker_stats(detail::stats(*payload));
+	collect_stats(detail::stats(*payload));
 	{
 		std::lock_guard<std::mutex> lock(results_mu_);
 		results_.push(std::move(payload));

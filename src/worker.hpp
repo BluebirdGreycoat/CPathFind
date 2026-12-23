@@ -51,6 +51,17 @@ struct JobItem {
 	JobId id = 0;
 };
 
+class JobResult;
+
+namespace detail {
+
+void to_lua(lua_State* L, const JobResult& r);
+JobId job_id(const JobResult& r);
+void set_job_id(JobResult& r, JobId id);
+StatsTable& stats(JobResult& r);
+
+} // namespace detail
+
 class JobResult {
 public:
 	JobResult() = default;
@@ -61,8 +72,13 @@ public:
 	virtual void to_lua(lua_State* L) = 0;
 
 private:
-	StatsTable stats; // TODO: add friend free function `to_lua` in namespace detail
-	JobId job_id = 0; // TODO: add friend free getter/setter  in namespace detail
+	friend void detail::to_lua(lua_State* L, const JobResult& r);
+	friend JobId detail::job_id(const JobResult& r);
+	friend void detail::set_job_id(JobResult& r, JobId id);
+	friend StatsTable& detail::stats(JobResult& r);
+
+	StatsTable stats;
+	JobId job_id = 0;
 
 protected:
 	JobResult(JobResult&&) = default;
