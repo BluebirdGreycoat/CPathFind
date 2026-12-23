@@ -7,6 +7,7 @@
 #include <compare>
 #include <cstddef>
 #include <cstdint>
+#include <type_traits>
 
 namespace cpp {
 
@@ -33,6 +34,10 @@ static_assert(offsetof(MapNode, param2) == 3);
 // MAX_MAP_GENERATION_LIMIT (31007), so a neighbor of a legal node still
 // fits in int16 (32767). Open/closed sets can store this without
 // widening to int32.
+//
+// WorldPos and BlockPos must stay distinct types and must not be
+// implicitly convertible in either direction. Node 16 is not mapblock
+// 16; convert with world_to_block. This is an API safety requirement.
 struct WorldPos {
 	std::int16_t x = 0;
 	std::int16_t y = 0;
@@ -50,6 +55,9 @@ struct BlockPos {
 
 	friend bool operator==(const BlockPos&, const BlockPos&) = default;
 };
+
+static_assert(!std::is_convertible_v<WorldPos, BlockPos>);
+static_assert(!std::is_convertible_v<BlockPos, WorldPos>);
 
 // Floor-div by 16. Arithmetic >> matches engine getContainerPos
 // (p.X >> MAP_BLOCKSIZE_BITS). Do not use toward-zero / 16: node -1
