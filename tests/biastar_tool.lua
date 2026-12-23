@@ -10,7 +10,7 @@ local function on_result(r, pname)
 		chat_msg(pname, ("BiA* job %s: %s"):format(
 			tostring(r.id), format_stats(r.stats)))
 	end
-	if cpathfind.finish_or_resume(r, cpathfind.resume_biastar) then
+	if cpathfind.finish_or_resume(r) then
 		return
 	end
 	if r.path and #r.path > 0 then

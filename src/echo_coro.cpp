@@ -117,11 +117,6 @@ PostStatus post_echo_coro(std::string text, std::string player)
 	return WorkerManager::instance().post_job(std::move(params), echo_coro_job);
 }
 
-PostStatus resume_echo_coro(JobId id)
-{
-	return WorkerManager::instance().resume_job(id);
-}
-
 } // namespace
 
 extern "C" {
@@ -140,21 +135,11 @@ static int l_post_echo_coro(lua_State* L)
 	return push_job_id(L, st.success, st.job_id, LERR_FAILED_TO_QUEUE);
 }
 
-static int l_resume_echo_coro(lua_State* L)
-{
-	CPATHFIND_LIBRARY_CHECK(L);
-
-	const JobId id = static_cast<JobId>(luaL_checknumber(L, 1));
-	const PostStatus st = resume_echo_coro(id);
-	return push_job_id(L, st.success, st.job_id, LERR_FAILED_TO_RESUME);
-}
-
 } // extern "C"
 
 void register_echo_coro(lua_State* L)
 {
 	set_cfunction(L, "post_echo_coro", l_post_echo_coro);
-	set_cfunction(L, "resume_echo_coro", l_resume_echo_coro);
 }
 
 } // namespace cpp

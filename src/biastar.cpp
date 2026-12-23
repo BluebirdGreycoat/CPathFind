@@ -503,21 +503,11 @@ static int l_begin_biastar(lua_State* L)
 	return push_job_id(L, st.success, st.job_id, LERR_FAILED_TO_QUEUE);
 }
 
-static int l_resume_biastar(lua_State* L)
-{
-	CPATHFIND_LIBRARY_CHECK(L);
-
-	const JobId id = static_cast<JobId>(luaL_checknumber(L, 1));
-	const PostStatus st = WorkerManager::instance().resume_job(id);
-	return push_job_id(L, st.success, st.job_id, LERR_FAILED_TO_RESUME);
-}
-
 } // extern "C"
 
 void register_biastar(lua_State* L)
 {
 	set_cfunction(L, "begin_biastar", l_begin_biastar);
-	set_cfunction(L, "resume_biastar", l_resume_biastar);
 }
 
 } // namespace cpp

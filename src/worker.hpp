@@ -143,4 +143,7 @@ bool WorkerManager::post_result(std::unique_ptr<T> payload, F fn)
 	return true;
 }
 
+// Module table must be at stack top. Adds this manager's Lua fields.
+void register_worker(lua_State* L);
+
 } // namespace cpp

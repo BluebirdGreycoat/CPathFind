@@ -12,22 +12,14 @@ local function post_echo(text, player, on_done, userdata)
 	return job_id, err
 end
 
-local function resume_echo(job_id)
-	local E = cpathfind.native
-	if not E then
-		return nil, "cpathfind: not loaded"
-	end
-	return E.resume_echo(job_id)
-end
-
 -- Runs when the job returns. Must resume or finish.
 local function callback(r)
 	chat_msg(r.player, ("%s (from job: %d, suspends: %d)"):format(
 		r.text, r.id, r.suspends))
 	if r.suspended then
-		local ok, resume_err = resume_echo(r.id)
+		local ok, resume_err = cpathfind.resume_job(r.id)
 		if not ok then
-			error(resume_err or "cpathfind: resume_echo failed")
+			error(resume_err or "cpathfind: resume_job failed")
 		end
 	end
 end

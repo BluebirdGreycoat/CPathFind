@@ -304,21 +304,11 @@ static int l_begin_dijkstra(lua_State* L)
 	return push_job_id(L, st.success, st.job_id, LERR_FAILED_TO_QUEUE);
 }
 
-static int l_resume_dijkstra(lua_State* L)
-{
-	CPATHFIND_LIBRARY_CHECK(L);
-
-	const JobId id = static_cast<JobId>(luaL_checknumber(L, 1));
-	const PostStatus st = WorkerManager::instance().resume_job(id);
-	return push_job_id(L, st.success, st.job_id, LERR_FAILED_TO_RESUME);
-}
-
 } // extern "C"
 
 void register_dijkstra(lua_State* L)
 {
 	set_cfunction(L, "begin_dijkstra", l_begin_dijkstra);
-	set_cfunction(L, "resume_dijkstra", l_resume_dijkstra);
 }
 
 } // namespace cpp
