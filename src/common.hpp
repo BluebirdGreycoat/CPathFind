@@ -6,6 +6,10 @@
 
 namespace cpp {
 
+// Signed axis type for WorldPos and BlockPos. Matches engine v3s16
+// today; change this if the engine widens map coordinates.
+using MapInt = std::int16_t;
+
 // Job abort string for bad nodenames or oversize AABB (stats.error).
 constexpr std::string_view kApiMisuse = "API misuse";
 

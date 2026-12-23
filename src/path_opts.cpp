@@ -112,24 +112,24 @@ SidePickKind optional_side_pick(lua_State* L, int table)
 	return k;
 }
 
-std::int16_t sat_add_u16(std::int16_t a, std::uint16_t d)
+MapInt sat_add_u16(MapInt a, std::uint16_t d)
 {
 	const int v = static_cast<int>(a) + static_cast<int>(d);
-	const int hi = static_cast<int>(std::numeric_limits<std::int16_t>::max());
+	const int hi = static_cast<int>(std::numeric_limits<MapInt>::max());
 	if (v > hi) {
-		return std::numeric_limits<std::int16_t>::max();
+		return std::numeric_limits<MapInt>::max();
 	}
-	return static_cast<std::int16_t>(v);
+	return static_cast<MapInt>(v);
 }
 
-std::int16_t sat_sub_u16(std::int16_t a, std::uint16_t d)
+MapInt sat_sub_u16(MapInt a, std::uint16_t d)
 {
 	const int v = static_cast<int>(a) - static_cast<int>(d);
-	const int lo = static_cast<int>(std::numeric_limits<std::int16_t>::min());
+	const int lo = static_cast<int>(std::numeric_limits<MapInt>::min());
 	if (v < lo) {
-		return std::numeric_limits<std::int16_t>::min();
+		return std::numeric_limits<MapInt>::min();
 	}
-	return static_cast<std::int16_t>(v);
+	return static_cast<MapInt>(v);
 }
 
 AvoidSet optional_avoid_positions(lua_State* L, int table)

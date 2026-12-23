@@ -104,8 +104,8 @@ void ensure_coverage(FindAdjacentParams& p)
 {
 	WorldPos emin = p.minp;
 	WorldPos emax = p.maxp;
-	const auto lo = std::numeric_limits<std::int16_t>::min();
-	const auto hi = std::numeric_limits<std::int16_t>::max();
+	const auto lo = std::numeric_limits<MapInt>::min();
+	const auto hi = std::numeric_limits<MapInt>::max();
 	if (emin.x > lo) {
 		--emin.x;
 	}
