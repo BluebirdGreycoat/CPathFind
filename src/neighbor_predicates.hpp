@@ -3,6 +3,7 @@
 // NeighborPredicate functors for find-nodes scans. Scan templates live
 // in find_common; jobs pass AlwaysHit, UnderAir, or Adjacent.
 
+#include "content_id_list.hpp"
 #include "find_common.hpp"
 
 #include <cstdint>
@@ -51,7 +52,7 @@ struct UnderAir {
 // BlockGetter is get(BlockPos) -> const MapBlock*.
 template<bool Compact>
 struct Adjacent {
-	const CidWanted* nearby = nullptr;
+	const ContentIDList* nearby = nullptr;
 
 	template<typename BlockGetter>
 	bool operator()(WorldPos pos, std::uint16_t, BlockGetter&& get) const
