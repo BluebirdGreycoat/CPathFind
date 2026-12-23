@@ -1,8 +1,8 @@
 #pragma once
 
 // Match functors for find-nodes scans that are not ContentIDList
-// membership. Scan templates live in find_common; a later walkable job
-// passes MatchWalkable.
+// membership. Scan templates live in find_common;
+// find_walkable_surfaces passes MatchWalkable.
 
 #include "cid.hpp"
 
