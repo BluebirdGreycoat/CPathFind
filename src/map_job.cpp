@@ -53,18 +53,27 @@ void ensure_need_blocks(MapJob& p)
 	}
 }
 
+// Post need_blocks before the coroutine yields. Lua may resume before
+// this job is parked; that is safe, not a race.
+//
+// Why: post_result runs mid-work(), so poll_results can see the payload
+// and call resume_job in the same globalstep, before work() returns and
+// settle_after_work parks. A resume that only looked in parked_ would
+// miss. Do not add post_result_and_suspend.
+//
+// What: This posts suspended=true and need_blocks. Park is JobReturn
+// after yield(), a separate channel from the Lua payload.
+//
+// How: loop() inserts the id into in_flight_ before work(). resume_job
+// stashes into pending_resume_ while the id is in-flight.
+// settle_after_work consumes that stash or parks, then erases
+// in_flight_ under jobs_mu_. See WorkerManager::settle_after_work.
 void report_need_blocks(MapJob& p)
 {
 	auto out = std::make_unique<MapJobResult>();
 	out->need_blocks = p.need_blocks;
 	out->suspended = true;
 	WorkerManager::instance().post_result(std::move(out), result_to_lua);
-	// TODO: Question. What happens if Lua picks up the result we just posted,
-	// and then calls the resume-job function **before** we have actually told
-	// the worker manager that we need to be suspended? Race condition!? If this
-	// is indeed the case, the only solution would be to find a way to tell the
-	// worker manager to suspend the job **before** it posts the message to Lua!
-	// Maybe we need a `post_result_and_suspend` function? `suspend_with_result`?
 }
 
 } // namespace detail
