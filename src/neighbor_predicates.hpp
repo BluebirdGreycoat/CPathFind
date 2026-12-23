@@ -10,6 +10,7 @@
 
 namespace cpp {
 namespace detail {
+namespace neighbor_predicates {
 
 struct AlwaysHit {
 	template<typename BlockGetter>
@@ -101,5 +102,6 @@ struct Adjacent {
 	}
 };
 
+} // namespace neighbor_predicates
 } // namespace detail
 } // namespace cpp

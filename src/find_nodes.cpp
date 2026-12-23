@@ -38,7 +38,7 @@ extern "C" {
 namespace cpp {
 namespace {
 
-using detail::AlwaysHit;
+using detail::neighbor_predicates::AlwaysHit;
 using detail::CidWanted;
 using detail::FindHit;
 using detail::FindResult;

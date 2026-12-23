@@ -39,7 +39,7 @@ extern "C" {
 namespace cpp {
 namespace {
 
-using detail::Adjacent;
+using detail::neighbor_predicates::Adjacent;
 using detail::CidWanted;
 using detail::FindHit;
 using detail::FindResult;
