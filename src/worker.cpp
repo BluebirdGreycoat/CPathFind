@@ -78,6 +78,25 @@ void WorkerManager::loop()
 	}
 }
 
+// Requeue a parked job, or remember the resume if work() has not parked
+// yet.
+//
+// Why: post_result runs mid-work(), so Lua can poll and call resume_job
+// in the same globalstep before settle_after_work parks. That is allowed.
+// A parked_-only lookup would miss and fail.
+//
+// What: Under jobs_mu_: parked_ requeues; in_flight_ records the id in
+// pending_resume_ (a second in-flight resume of the same slice fails);
+// otherwise fail (finished, unknown, or still queued). closed_ or id 0
+// fail before the lock.
+//
+// How: in_flight_ is set before work() and erased only at the end of
+// settle_after_work, still under this lock, so a park payload from this
+// slice cannot be visible while the id is in neither set. Combinations:
+// resume-then-park fills pending_resume_ and settle requeues; park-then-
+// resume hits parked_; resume concurrent with settle is one lock winner
+// (mailbox or parked_, never a gap). A pending id is dropped if the
+// slice does not suspend. See settle_after_work.
 PostStatus WorkerManager::resume_job(JobId id)
 {
 	if (closed_.load(std::memory_order_acquire) || id == 0) {
