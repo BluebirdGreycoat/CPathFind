@@ -36,8 +36,7 @@ struct JobItem {
 	using ParamsPtr = std::unique_ptr<void, void(*)(void*)>;
 	// The params structs MUST be heap-stable objects.
 	ParamsPtr params {nullptr, +[](void*) {}};
-	ParamsPtr resume {nullptr, +[](void*) {}};
-	std::function<JobReturn(void* params, void* resume, JobId id)> work;
+	std::function<JobReturn(void* params, JobId id)> work;
 	JobId id = 0;
 };
 
@@ -57,16 +56,11 @@ public:
 	void stop();
 	bool closed() const;
 
-	template<typename R, typename T, typename F>
-	PostStatus post_job(std::unique_ptr<T> params, F fn);
-
-	template<typename T, typename R>
-	PostStatus post_job(std::unique_ptr<T> params,
-		JobReturn (*fn)(T&, R*, JobId));
-
-	// TODO: get rid of the resume payload pointer, nobody uses it.
 	template<typename T>
-	PostStatus resume_job(JobId id, std::unique_ptr<T> payload);
+	PostStatus post_job(std::unique_ptr<T> params,
+		JobReturn (*fn)(T&, JobId));
+
+	PostStatus resume_job(JobId id);
 
 	// A single job may `post_result` multiple times if it's doing long-running
 	// work that can produce intermediate results.
@@ -95,15 +89,16 @@ private:
 	std::condition_variable jobs_cv_;
 	std::queue<JobItem> jobs_;
 	std::unordered_map<JobId, JobItem> parked_;
-	std::unordered_map<JobId, JobItem::ParamsPtr> pending_resume_;
+	std::unordered_set<JobId> pending_resume_;
 	std::unordered_set<JobId> in_flight_;
 
 	std::mutex results_mu_;
 	std::queue<JobResult> results_;
 };
 
-template<typename R, typename T, typename F>
-PostStatus WorkerManager::post_job(std::unique_ptr<T> params, F fn)
+template<typename T>
+PostStatus WorkerManager::post_job(std::unique_ptr<T> params,
+	JobReturn (*fn)(T&, JobId))
 {
 	if (closed_.load(std::memory_order_acquire) || !params) {
 		return {false, 0};
@@ -115,8 +110,8 @@ PostStatus WorkerManager::post_job(std::unique_ptr<T> params, F fn)
 	job.params = JobItem::ParamsPtr(raw, [](void* p) {
 		delete static_cast<T*>(p);
 	});
-	job.work = [fn = std::move(fn)](void* p, void* r, JobId job_id) {
-		return fn(*static_cast<T*>(p), static_cast<R*>(r), job_id);
+	job.work = [fn](void* p, JobId job_id) {
+		return fn(*static_cast<T*>(p), job_id);
 	};
 	{
 		std::lock_guard<std::mutex> lock(jobs_mu_);
@@ -124,45 +119,6 @@ PostStatus WorkerManager::post_job(std::unique_ptr<T> params, F fn)
 	}
 	jobs_cv_.notify_one();
 	return {true, id};
-}
-
-template<typename T, typename R>
-PostStatus WorkerManager::post_job(std::unique_ptr<T> params,
-	JobReturn (*fn)(T&, R*, JobId))
-{
-	return post_job<R, T, JobReturn (*)(T&, R*, JobId)>(
-		std::move(params), fn);
-}
-
-template<typename T>
-PostStatus WorkerManager::resume_job(JobId id, std::unique_ptr<T> payload)
-{
-	if (closed_.load(std::memory_order_acquire) || !payload || id == 0) {
-		return {false, id};
-	}
-	T* raw = payload.release();
-	JobItem::ParamsPtr resume(raw, [](void* p) {
-		delete static_cast<T*>(p);
-	});
-	{
-		std::lock_guard<std::mutex> lock(jobs_mu_);
-		if (auto parked = parked_.find(id); parked != parked_.end()) {
-			JobItem job = std::move(parked->second);
-			parked_.erase(parked);
-			job.resume = std::move(resume);
-			jobs_.push(std::move(job));
-			jobs_cv_.notify_one();
-			return {true, id};
-		}
-		if (in_flight_.contains(id)) {
-			if (pending_resume_.contains(id)) {
-				return {false, id};
-			}
-			pending_resume_.emplace(id, std::move(resume));
-			return {true, id};
-		}
-	}
-	return {false, id};
 }
 
 template<typename T, typename F>
