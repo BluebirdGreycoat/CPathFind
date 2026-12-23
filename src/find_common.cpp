@@ -48,14 +48,6 @@ std::uint64_t aabb_volume(WorldPos minp, WorldPos maxp)
 
 void find_result_to_lua(lua_State* L, FindResult& r)
 {
-	lua_pushboolean(L, r.suspended);
-	lua_setfield(L, -2, "suspended");
-	push_block_array(L, r.need_blocks);
-	lua_setfield(L, -2, "need_blocks");
-	if (r.suspended) {
-		return;
-	}
-
 	CidLibrary& lib = CidLibrary::instance();
 	const int result_i = lua_gettop(L);
 

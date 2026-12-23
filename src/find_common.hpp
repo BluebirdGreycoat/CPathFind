@@ -33,10 +33,8 @@ struct FindHit {
 // Shared find-nodes callback payload. Algorithm stats join JobResult.stats
 // through MapJob::fill_stats, not this struct.
 struct FindResult {
-	bool suspended = false;
 	bool all_positions = false;
 	bool counts_only = false;
-	std::vector<BlockPos> need_blocks;
 	std::vector<GroupQuery> groups;
 	std::unordered_map<std::uint16_t, std::uint32_t> counts;
 	std::vector<FindHit> hits;
