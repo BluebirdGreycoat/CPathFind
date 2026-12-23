@@ -21,9 +21,6 @@ struct lua_State;
 
 namespace cpp {
 
-// Inclusive AABB voxel cap, same as engine MAX_WORKING_VOLUME.
-constexpr std::uint64_t kMaxWorkingVolume = 150000000ULL;
-
 // One wanted voxel: CID and world position, in scan order.
 struct FindHit {
 	std::uint16_t cid = 0;

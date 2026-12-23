@@ -12,4 +12,7 @@ constexpr std::string_view kApiMisuse = "API misuse";
 // Engine CONTENT_AIR (mapnode.h). Reserved CID, not cid_of("air").
 constexpr std::uint16_t kContentAir = 126;
 
+// Inclusive AABB voxel cap, same as engine MAX_WORKING_VOLUME.
+constexpr std::uint64_t kMaxWorkingVolume = 150000000ULL;
+
 } // namespace cpp
