@@ -9,6 +9,9 @@ local function callback(result, pname, stats)
 			.. tostring((stats or {}).error))
 		return
 	end
+	if result.positions and #result.positions > 0 then
+		cpathfind.highlight_path(result.positions, pname)
+	end
 	chat_msg(pname, ("positions %d"):format(#(result.positions or {})))
 end
 
