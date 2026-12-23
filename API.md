@@ -37,7 +37,7 @@ present on success and on `nil` result.
 
 Jobs add extra keys, listed in each function.
 
-__Path jobs__ (`find_path`):
+__Path Jobs__:
 
 | Field | Meaning |
 | --- | --- |
@@ -47,8 +47,7 @@ __Path jobs__ (`find_path`):
 | `expansions` | fully resolved closes (`Bidirectional A*`: sum of both searches) |
 | `path_len` | waypoint count (`0` if `result` is `nil`) |
 
-__Scan jobs__ (`find_nodes_in_area`, `find_nodes_in_area_under_air`,
-`find_nodes_adjacent`, `find_walkable_surfaces`, `find_clusters`):
+__Scan Jobs__:
 
 | Field | Meaning |
 | --- | --- |
