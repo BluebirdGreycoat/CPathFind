@@ -107,22 +107,14 @@ OpenNode make_open_bwd(float g, WorldPos pos, const BiAStarParams& p)
 	};
 }
 
-std::optional<NodeInfo> map_lookup(BiAStarParams& p, WorldPos pos)
+std::optional<NodeInfo> cell_lookup(BiAStarParams& p, WorldPos pos)
 {
 	if (p.opts.avoid.contains(pos)) {
 		NodeInfo info;
 		info.flags.bits = kCidAvoid;
 		return info;
 	}
-	if (auto info = p.view.index(pos)) {
-		return info;
-	}
-	const BlockPos bp = world_to_block(pos);
-	if (!p.view.ensure(bp)) {
-		note_need(p, bp);
-		return std::nullopt;
-	}
-	return p.view.index(pos);
+	return map_lookup(p, pos);
 }
 
 bool check_path_cost(DistMap& dist, WorldPos cur, WorldPos nxt,
@@ -159,7 +151,7 @@ void maybe_update_mu(BiAStarParams& p, WorldPos n)
 bool expand_fwd(BiAStarParams& p, WorldPos cur, float cur_g)
 {
 	std::array<WorldPos, kMaxNeighbors> nbs {};
-	const auto lookup = [&](WorldPos pos) { return map_lookup(p, pos); };
+	const auto lookup = [&](WorldPos pos) { return cell_lookup(p, pos); };
 	const auto n = valid_neighbors(p.opts, cur, nbs.data(), nbs.size(), lookup);
 	if (!n) { return false; }
 
@@ -185,7 +177,7 @@ bool expand_fwd(BiAStarParams& p, WorldPos cur, float cur_g)
 bool expand_bwd(BiAStarParams& p, WorldPos cur, float cur_g)
 {
 	std::array<WorldPos, kMaxNeighbors> nbs {};
-	const auto lookup = [&](WorldPos pos) { return map_lookup(p, pos); };
+	const auto lookup = [&](WorldPos pos) { return cell_lookup(p, pos); };
 	const auto n = valid_reverse_neighbors(
 		p.opts, cur, nbs.data(), nbs.size(), lookup);
 	if (!n) { return false; }
@@ -261,17 +253,9 @@ BiAStarStats snapshot_stats(const BiAStarParams& p)
 
 	s.open = open_f + open_b;
 	s.heap = p.open_f.size() + p.open_b.size();
-	s.mapblocks = p.view.block_count();
 	s.path_len = p.path.size();
 	s.ms = total_ms;
 	s.work_ms = work_ms;
-
-	const MapViewCacheStats& c = p.view.cache_stats();
-	s.hits = c.hits;
-	s.misses = c.misses;
-	s.cache_hits = c.cache_hits;
-	s.cache_misses = c.cache_misses;
-	s.last_hits = c.last_hits;
 
 	return s;
 #pragma GCC diagnostic pop
@@ -313,7 +297,6 @@ void biastar_post(BiAStarParams& p)
 
 void finish_fail(BiAStarParams& p, std::string reason)
 {
-	clear_need(p);
 	p.path.clear();
 	p.fail = std::move(reason);
 	biastar_post(p);
@@ -321,7 +304,6 @@ void finish_fail(BiAStarParams& p, std::string reason)
 
 void finish_path(BiAStarParams& p)
 {
-	clear_need(p);
 	p.fail.clear();
 	if (p.path.empty()) {
 		reconstruct_path(p);
@@ -331,7 +313,7 @@ void finish_path(BiAStarParams& p)
 
 std::optional<bool> seed_terminals(BiAStarParams& p)
 {
-	auto lookup = [&](WorldPos pos) { return map_lookup(p, pos); };
+	auto lookup = [&](WorldPos pos) { return cell_lookup(p, pos); };
 	WorldPos start {};
 	WorldPos goal {};
 	auto start_ok = snap_standable(p.opts, p.opts.start, lookup, start);

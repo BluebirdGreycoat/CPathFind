@@ -81,16 +81,10 @@ void yield_for_blocks(MapJob& p)
 	}
 }
 
-void clear_need(MapJob& p)
-{
-	p.need_blocks.clear();
-	p.need_seen.clear();
-}
-
 bool have_missing_blocks(MapJob& p)
 { return !p.need_blocks.empty(); }
 
-void note_need(MapJob& p, BlockPos bp)
+void mark_block_missing(MapJob& p, BlockPos bp)
 {
 	if (p.need_seen.insert(bp).second) {
 		p.need_blocks.push_back(bp);
@@ -147,6 +141,19 @@ JobReturn mapjob_worker(MapJob& p, MapJobResume*, JobId)
 	}
 	(*p.coroutine)(); // Run coroutine until finish or yield.
 	return {.suspend = static_cast<bool>(*p.coroutine)};
+}
+
+std::optional<NodeInfo> map_lookup(MapJob& p, WorldPos pos)
+{
+	if (auto info = p.view.index(pos)) {
+		return info;
+	}
+	const BlockPos bp = world_to_block(pos);
+	if (!p.view.ensure(bp)) {
+		mark_block_missing(p, bp);
+		return std::nullopt;
+	}
+	return p.view.index(pos);
 }
 
 } // namespace cpp

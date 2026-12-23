@@ -78,7 +78,6 @@ FindStats snapshot_stats(const FindNodesParams& p)
 
 	FindStats s;
 
-	s.mapblocks = p.view.block_count();
 	s.ms = total_ms;
 	s.work_ms = work_ms;
 	s.scanned = p.scanned;
@@ -108,7 +107,6 @@ void find_nodes_post(FindNodesParams& p)
 
 void finish_ok(FindNodesParams& p)
 {
-	clear_need(p);
 	find_nodes_post(p);
 }
 
@@ -117,7 +115,6 @@ void finish_error(FindNodesParams& p)
 	if (p.error.empty()) {
 		p.error = kApiMisuse;
 	}
-	clear_need(p);
 	find_nodes_post(p);
 }
 

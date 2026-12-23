@@ -81,22 +81,14 @@ OpenNode make_open(float g, WorldPos pos, const AStarParams& p)
 	};
 }
 
-std::optional<NodeInfo> map_lookup(AStarParams& p, WorldPos pos)
+std::optional<NodeInfo> cell_lookup(AStarParams& p, WorldPos pos)
 {
 	if (p.opts.avoid.contains(pos)) {
 		NodeInfo info;
 		info.flags.bits = kCidAvoid;
 		return info;
 	}
-	if (auto info = p.view.index(pos)) {
-		return info;
-	}
-	const BlockPos bp = world_to_block(pos);
-	if (!p.view.ensure(bp)) {
-		note_need(p, bp);
-		return std::nullopt;
-	}
-	return p.view.index(pos);
+	return map_lookup(p, pos);
 }
 
 bool check_path_cost(AStarParams& p, WorldPos cur, WorldPos nxt,
@@ -119,7 +111,7 @@ bool check_path_cost(AStarParams& p, WorldPos cur, WorldPos nxt,
 bool expand(AStarParams& p, WorldPos cur, float cur_g)
 {
 	std::array<WorldPos, kMaxNeighbors> nbs {};
-	const auto lookup = [&](WorldPos pos) { return map_lookup(p, pos); };
+	const auto lookup = [&](WorldPos pos) { return cell_lookup(p, pos); };
 	const auto n = valid_neighbors(p.opts, cur, nbs.data(), nbs.size(), lookup);
 	if (!n) { return false; }
 
@@ -179,17 +171,9 @@ AStarStats snapshot_stats(const AStarParams& p)
 	s.expansions = p.expansions;
 	s.open = discovered > s.closed ? discovered - s.closed : 0;
 	s.heap = p.open.size();
-	s.mapblocks = p.view.block_count();
 	s.path_len = p.path.size();
 	s.ms = total_ms;
 	s.work_ms = work_ms;
-
-	const MapViewCacheStats& c = p.view.cache_stats();
-	s.hits = c.hits;
-	s.misses = c.misses;
-	s.cache_hits = c.cache_hits;
-	s.cache_misses = c.cache_misses;
-	s.last_hits = c.last_hits;
 
 	return s;
 #pragma GCC diagnostic pop
@@ -228,7 +212,6 @@ void astar_post(AStarParams& p)
 
 void finish_fail(AStarParams& p, std::string reason)
 {
-	clear_need(p);
 	p.path.clear();
 	p.fail = std::move(reason);
 	astar_post(p);
@@ -236,7 +219,6 @@ void finish_fail(AStarParams& p, std::string reason)
 
 void finish_path(AStarParams& p)
 {
-	clear_need(p);
 	p.fail.clear();
 	reconstruct_path(p);
 	astar_post(p);
@@ -244,7 +226,7 @@ void finish_path(AStarParams& p)
 
 std::optional<bool> seed_terminals(AStarParams& p)
 {
-	auto lookup = [&](WorldPos pos) { return map_lookup(p, pos); };
+	auto lookup = [&](WorldPos pos) { return cell_lookup(p, pos); };
 	WorldPos start {};
 	WorldPos goal {};
 	auto start_ok = snap_standable(p.opts, p.opts.start, lookup, start);

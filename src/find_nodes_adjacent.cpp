@@ -83,7 +83,6 @@ FindStats snapshot_stats(const FindAdjacentParams& p)
 
 	FindStats s;
 
-	s.mapblocks = p.view.block_count();
 	s.ms = total_ms;
 	s.work_ms = work_ms;
 	s.scanned = p.scanned;
@@ -113,7 +112,6 @@ void find_adjacent_post(FindAdjacentParams& p)
 
 void finish_ok(FindAdjacentParams& p)
 {
-	clear_need(p);
 	find_adjacent_post(p);
 }
 
@@ -122,7 +120,6 @@ void finish_error(FindAdjacentParams& p)
 	if (p.error.empty()) {
 		p.error = kApiMisuse;
 	}
-	clear_need(p);
 	find_adjacent_post(p);
 }
 
