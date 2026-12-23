@@ -19,6 +19,44 @@ Except where noted, all APIs are non-blocking.
 - `cpathfind.drop_blocks`: Immediately remove listed mapblocks from the
   cache.
 
+# Stats
+
+Every job callback receives a `stats` table of job-lifetime totals. It is
+present on success and on `nil` result.
+
+| Field | Meaning |
+| --- | --- |
+| `mapblocks` | blocks in this job's map view |
+| `parks` | need-data or time-slice yields (`0` on a warm cache) |
+| `need` | mapblocks requested on the last park (`0` on finish) |
+| `ms` | wall time from post to this result, includes server delays |
+| `work_ms` | time actually running the job |
+| `hits` / `misses` | map-view index found vs missing |
+| `cache_hits` / `cache_misses` | pull from the process map cache vs miss |
+| `last_hits` | last-block shortcut |
+
+Jobs add extra keys, listed in each function.
+
+__Path jobs__ (`find_path`):
+
+| Field | Meaning |
+| --- | --- |
+| `open` | discovered nodes not yet expanded (`Bidirectional A*` sums both sides; a join node counts twice) |
+| `closed` | same as `expansions` |
+| `heap` | lazy open-set size (`Bidirectional A*` sums both heaps) |
+| `expansions` | fully resolved closes (`Bidirectional A*`: sum of both searches) |
+| `path_len` | waypoint count (`0` if `result` is `nil`) |
+
+__Scan jobs__ (`find_nodes_in_area`, `find_nodes_in_area_under_air`,
+`find_nodes_adjacent`, `find_walkable_surfaces`, `find_clusters`):
+
+| Field | Meaning |
+| --- | --- |
+| `scanned` | voxels visited |
+| `matches` | voxels that matched the job's filter (`find_walkable_surfaces`: floors that passed walkable + bodyspace; `find_clusters`: unfiltered CID hits) |
+| `clusters` | `find_clusters` only: surviving clusters after `min_size` |
+| `error` | present on abort (`"API misuse"`); omitted on success |
+
 # cpathfind.find_path
 
 High-level non-blocking pathfind. Algorithm work runs async inside the library.
@@ -68,8 +106,9 @@ Called __once__, on the final result only.
   Later keys (edge flags, metadata) land on this table. Empty paths and
   other internal failures all result in the callback receiving `nil`.
 - `userdata`: the third argument to `find_path`, or `nil`.
-- `stats`: table of running totals for that job (see below). Present on success
-  and on `nil` result.
+- `stats`: table of running totals (see Stats). Present on success and on
+  `nil` result. Extra keys: `open`, `closed`, `heap`, `expansions`,
+  `path_len`.
 
 Same `start` and `goal`: `result.path` is a single waypoint.
 
@@ -195,9 +234,10 @@ side's current min-`f` node (the heap top), not a second min-`g` heap.
 ### `max_expansions`
 
 Hard cap on fully resolved closes. Hitting the cap finishes as no path (`nil`
-in the callback). Ground searches sit on a 2D sheet so `50000` is usually
-plenty; flying 26-dir fills a 3D volume and can burn it on a modest path length.
-Raise the cap or use `heuristic_weight > 1` for long flying queries.
+in the callback): that means you flooded the zone, not that the map failed to
+load. Ground searches sit on a 2D sheet so `50000` is usually plenty; flying
+26-dir fills a 3D volume and can burn it on a modest path length. Raise the
+cap or use `heuristic_weight > 1` for long flying queries.
 
 ### `expansions_per_slice`
 
@@ -229,29 +269,6 @@ other positions you want the path to route around) into the list.
 Do not put `start` or `goal` in the set: seed then fails and the callback gets
 `nil`. When pathing _to_ an entity, omit that entity’s cells or use an adjacent
 goal.
-
-## Stats
-
-Third callback argument. Counters are job lifetime totals.
-
-| Field | Meaning |
-| --- | --- |
-| `open` | discovered nodes not yet expanded (`Bidirectional A*` sums both sides; a join node counts twice) |
-| `closed` | same as `expansions` |
-| `heap` | lazy open-set size (`Bidirectional A*` sums both heaps) |
-| `mapblocks` | blocks in this job's map view |
-| `expansions` | fully resolved closes (`Bidirectional A*`: sum of both searches) |
-| `parks` | need-data or time-slice yields |
-| `need` | mapblocks requested on the last park (`0` on finish) |
-| `path_len` | waypoint count (`0` if `result` is `nil`) |
-| `ms` | wall time from post to this result, includes server delays |
-| `work_ms` | time actually running the algorithm |
-| `hits` / `misses` | map-view index found vs missing |
-| `cache_hits` / `cache_misses` | pull from the process map cache vs miss |
-| `last_hits` | last-block shortcut |
-
-If your API call hits `max_expansions` and returns a nil result, that means you
-flooded the zone. It is not the same as failure to read the map.
 
 ## Example
 
@@ -332,8 +349,9 @@ Called __once__, on the final result only.
     Each `{x, y, z}` is the **same table** as in `result.nodes[name]`,
     not a copy.
 - `userdata`: the third argument to `find_nodes_in_area`, or `nil`.
-- `stats`: table of running totals for that job (see below). Present on
-  success and on `nil` result. `stats.error` is set when `result` is `nil`.
+- `stats`: table of running totals (see Stats). Present on success and on
+  `nil` result. Extra keys: `scanned`, `matches`, and `error` when
+  `result` is `nil`.
 
 An empty `nodenames` list still yields this table (empty maps), not `nil`.
 
@@ -362,21 +380,6 @@ worker thread. Unknown names/groups are skipped. A missing or non-string
 | `nodenames` | required | a string, or an array of strings. Mix of `"mod:node"` and `"group:foo"`. Unknown names/groups are skipped. |
 | `all_positions` | `false` | if true, `result.positions` is a flat array of every hit. Each entry aliases the table already stored under `result.nodes`. Ignored when `counts_only` is true. |
 | `counts_only` | `false` | if true, the callback gets counts only: `result.nodes[name]` is a number, `groups` is unchanged, and no position tables are stored or returned. |
-
-## Stats
-
-Third callback argument. Counters are job lifetime totals.
-
-| Field | Meaning |
-| --- | --- |
-| `mapblocks` | blocks in this job's map view |
-| `parks` | need-data yields (`0` on a warm cache; `1` on a cold cuboid) |
-| `need` | mapblocks requested on the last park (`0` on finish) |
-| `ms` | wall time from post to this result, includes server delays |
-| `work_ms` | time actually running the scan |
-| `scanned` | voxels visited |
-| `matches` | voxels that matched the CID filter |
-| `error` | present on abort (`"API misuse"`); omitted on success |
 
 ## Example
 
@@ -429,8 +432,9 @@ local job_id, err = cpathfind.find_nodes_in_area_under_air(args, on_done, userda
 
 `args` is the same table as `find_nodes_in_area` (`minp`, `maxp`,
 `nodenames`, optional `all_positions` / `counts_only`). Immediate returns
-and the callback are the same. `y+1` is read even when it sits above
-`maxp`; the volume cap is still the node AABB, not the extra row.
+and the callback are the same, including `stats` extras (`scanned`,
+`matches`, `error`). `y+1` is read even when it sits above `maxp`; the
+volume cap is still the node AABB, not the extra row.
 
 ## Example
 
@@ -479,9 +483,10 @@ local job_id, err = cpathfind.find_nodes_adjacent(args, on_done, userdata)
 `args` is the same table as `find_nodes_in_area` (`minp`, `maxp`,
 `nodenames`, optional `all_positions` / `counts_only`) plus required
 `nearby` (same type as `nodenames`: a string or dense string array,
-including `group:`). Immediate returns and the callback are the same.
-Neighbors are read even when they sit outside `minp`/`maxp`; the volume
-cap is still the node AABB, not the one-node shell.
+including `group:`). Immediate returns and the callback are the same,
+including `stats` extras (`scanned`, `matches`, `error`). Neighbors are
+read even when they sit outside `minp`/`maxp`; the volume cap is still
+the node AABB, not the one-node shell.
 
 Missing or bad-type `nearby` is API misuse (callback `nil`,
 `stats.error`). An empty `nearby` list (or all unknown names) still
@@ -567,8 +572,9 @@ Called __once__, on the final result only.
     (mapblock Z, Y, X then local z, y, x, x-fastest). Integers (engine
     `v3s16`). Empty if nothing matched. Later keys land on this table.
 - `userdata`: the third argument to `find_walkable_surfaces`, or `nil`.
-- `stats`: table of running totals for that job (see below). Present on
-  success and on `nil` result. `stats.error` is set when `result` is `nil`.
+- `stats`: table of running totals (see Stats). Present on success and on
+  `nil` result. Extra keys: `scanned`, `matches`, and `error` when
+  `result` is `nil`.
 
 ## Options (`args`)
 
@@ -597,21 +603,6 @@ a required block. The volume cap is still the node AABB.
 
 Jump, drop, climb, flying, diagonals, `avoid_positions`, and `pass_doors`
 are ignored.
-
-## Stats
-
-Third callback argument. Counters are job lifetime totals.
-
-| Field | Meaning |
-| --- | --- |
-| `mapblocks` | blocks in this job's map view |
-| `parks` | need-data yields (`0` on a warm cache; `1` on a cold cuboid) |
-| `need` | mapblocks requested on the last park (`0` on finish) |
-| `ms` | wall time from post to this result, includes server delays |
-| `work_ms` | time actually running the scan |
-| `scanned` | voxels visited |
-| `matches` | floors that passed walkable + bodyspace |
-| `error` | present on abort (`"API misuse"`); omitted on success |
 
 ## Example
 
@@ -698,8 +689,9 @@ Called __once__, on the final result only.
     - `counts_only`: no array part and no `result.positions`. Only
       `count` and `centroid`.
 - `userdata`: the third argument to `find_clusters`, or `nil`.
-- `stats`: table of running totals for that job (see below). Present on
-  success and on `nil` result. `stats.error` is set when `result` is `nil`.
+- `stats`: table of running totals (see Stats). Present on success and on
+  `nil` result. Extra keys: `scanned`, `matches`, `clusters`, and `error`
+  when `result` is `nil`.
 
 An empty `nodenames` list still yields this table (empty `positions` /
 `clusters`), not `nil`.
@@ -729,22 +721,6 @@ worker thread. Unknown names/groups are skipped. A missing or non-string
 | `nodenames` | required | a string, or an array of strings. Mix of `"mod:node"` and `"group:foo"`. Unknown names/groups are skipped. |
 | `counts_only` | `false` | if true, omit `result.positions` and cluster member arrays; each cluster still has `count` and `centroid`. |
 | `min_size` | `1` | drop clusters with fewer members than this. Integer `1..2^32-1`. |
-
-## Stats
-
-Third callback argument. Counters are job lifetime totals.
-
-| Field | Meaning |
-| --- | --- |
-| `mapblocks` | blocks in this job's map view |
-| `parks` | need-data yields (`0` on a warm cache; `1` on a cold cuboid) |
-| `need` | mapblocks requested on the last park (`0` on finish) |
-| `ms` | wall time from post to this result, includes server delays |
-| `work_ms` | time actually running the scan |
-| `scanned` | voxels visited |
-| `matches` | voxels that matched the CID filter (unfiltered hit count) |
-| `clusters` | surviving clusters after `min_size` |
-| `error` | present on abort (`"API misuse"`); omitted on success |
 
 ## Example
 
