@@ -19,6 +19,73 @@ Except where noted, all APIs are non-blocking.
 - `cpathfind.drop_blocks`: Immediately remove listed mapblocks from the
   cache.
 
+# Jobs
+
+The six `find_*` functions are jobs: they return immediately and call
+you back later. Map-cache helpers are not jobs (see Map cache).
+
+```lua
+local job_id, err = cpathfind.find_path(args, on_done, userdata)
+```
+
+Every job takes the same three arguments: `args` (table), `on_done`
+(function), and optional `userdata`. `args` is read immediately and not
+mutated. Unknown keys are ignored. Omit anything you do not need
+(`nil`).
+
+Positions are tables with numeric `x`, `y`, `z` in __int16__ range
+(`-32768..32767`). Use integer node coordinates; fractions truncate
+toward zero.
+
+## Immediate returns
+
+- `job_id` (number): queued. The callback runs later from the poll loop.
+- `nil, err` (string):
+  - `"cpathfind: not loaded"` — native library missing.
+  - `"cpathfind: expected argument table"`
+  - `"cpathfind: expected callback"`
+  - `"cpathfind: failed to queue"` — worker would not accept the job.
+  - `"cpathfind: not initialized"` — library closed.
+
+A job may list extra immediate errors.
+
+Bad field types/ranges on `args` __raise__ a Lua error instead of
+returning `nil, err`. Do not pass malformed arguments.
+
+Some mistakes still queue. The callback then gets `result = nil` and
+`stats.error` `"API misuse"` (bad `nodenames`, oversize AABB).
+
+There is no cancel API. Dropping the callback is not supported once
+posted.
+
+## Callback
+
+```lua
+function on_done(result, userdata, stats)
+```
+
+Called __once__, on the final result only.
+
+- `result`: a table, or `nil` (no path, or API misuse). Shape is per job.
+- `userdata`: the third argument, or `nil`.
+- `stats`: always present, on success and on `nil` result. See Stats.
+
+## Scan jobs
+
+`find_nodes_in_area`, `find_nodes_in_area_under_air`,
+`find_nodes_adjacent`, `find_walkable_surfaces`, and `find_clusters`
+share an AABB (`minp`, `maxp`, any order). Inclusive volume must be
+≤ 150000000 (engine `MAX_WORKING_VOLUME`). Over that, the callback gets
+`nil` with `stats.error` `"API misuse"`. These scans do not time-slice;
+a max-size scan occupies a worker until it finishes.
+
+Hits are listed in mapblock Z, Y, X then local z, y, x (x-fastest).
+
+When the job takes `nodenames`, it is a string or a dense string array
+(mix `"mod:node"` and `"group:foo"`). Unknown names/groups are skipped.
+A missing or non-string value is API misuse. An empty list still
+callbacks an empty result table, not `nil`.
+
 # Stats
 
 Every job callback receives a `stats` table of job-lifetime totals. It is
@@ -58,70 +125,33 @@ __Scan Jobs__:
 
 # cpathfind.find_path
 
-High-level non-blocking pathfind. Algorithm work runs async inside the library.
-The client callback sees a result table (or `nil`) plus stats.
+Find a path from start to goal. Not `core.find_path`: it does not block,
+and it has no `"A*_noprefetch"` algorithm.
 
-This is not `core.find_path`: it does not block the server thread, and it has no
-`"A*_noprefetch"` algorithm.
+Extra immediate `nil, err`: `"cpathfind: unknown algorithm"`,
+`"cpathfind: expected centerline"`.
 
-## Call
+`result` is `nil` if no path, otherwise a table:
 
-```lua
-local job_id, err = cpathfind.find_path(args, on_done, userdata)
-```
-
-`args` is copied; the caller table is not mutated. Unknown keys on `args` are
-ignored.
-
-### Immediate returns
-
-- `job_id` (number): queued. The callback runs later from the poll loop.
-- `nil, err` (string):
-  - `"cpathfind: not loaded"` — native library missing.
-  - `"cpathfind: expected argument table"`
-  - `"cpathfind: expected callback"`
-  - `"cpathfind: expected centerline"` — `centerline` set and not a boolean.
-  - `"cpathfind: unknown algorithm"` — not `"A*"`, `"Dijkstra"`, or `"Bidirectional A*"`.
-  - `"cpathfind: failed to queue"` — worker would not accept the job.
-  - `"cpathfind: not initialized"` — library closed.
-
-Bad field types/ranges on the options table __raise__ (`luaL_error`) instead of
-returning `nil, err`. Do not pass malformed arguments.
-
-There is no cancel API. Dropping the callback is not supported once posted.
-
-### Callback
-
-```lua
-function on_done(result, userdata, stats)
-```
-
-Called __once__, on the final result only.
-
-- `result`: `nil` if no path, otherwise a table:
-  - `path`: 1-based array of `{x, y, z}` node waypoints, __start first, goal last__.
-    Integers (engine `v3s16`) unless `centerline` is on and
-    `path_xz > 1`, in which case x/z may be `n+0.5`.
+- `path`: 1-based array of `{x, y, z}` node waypoints, __start first,
+  goal last__. Integers (engine `v3s16`) unless `centerline` is on and
+  `path_xz > 1`, in which case x/z may be `n+0.5`.
   Later keys (edge flags, metadata) land on this table. Empty paths and
   other internal failures all result in the callback receiving `nil`.
-- `userdata`: the third argument to `find_path`, or `nil`.
-- `stats`: table of running totals (see Stats). Present on success and on
-  `nil` result. Extra keys: `open`, `closed`, `heap`, `expansions`,
-  `path_len`.
 
 Same `start` and `goal`: `result.path` is a single waypoint.
 
+If `start` or `goal` is not itself a standable/climbable origin but lies
+inside the body prism of a nearby one (`path_xz` × `path_height` AABB),
+it is replaced by the nearest such origin. The callback `result.path` is
+still __start first, goal last__ after that snap.
+
+Extra `stats` keys: `open`, `closed`, `heap`, `expansions`, `path_len`.
+
 ## Options (`args`)
 
-Required: `start`, `goal`, `algorithm`. Everything else may be omitted (`nil`).
-
-Positions are tables with numeric `x`, `y`, `z` in __int16__ range
-(`-32768..32767`). Use integer node coordinates; fractions truncate toward zero.
-
-If `start` or `goal` is not itself a standable/climbable origin but lies
-inside the body prism of a nearby one (`path_xz` × `path_height` AABB), it
-is replaced by the nearest such origin. The callback `result.path` is still
-__start first, goal last__ after that snap.
+Required: `start`, `goal`, `algorithm`. Everything else may be omitted
+(`nil`).
 
 | Field | Default | Notes |
 | --- | --- | --- |
@@ -290,87 +320,33 @@ end, userdata)
 
 # cpathfind.find_nodes_in_area
 
-High-level non-blocking find-nodes-in-area. The scan work runs asynchronously
-inside the binary. The client callback sees a result table (or `nil`) plus
-stats.
+Find matching nodes in an AABB. Not `core.find_nodes_in_area`: it always
+returns positions grouped by nodename (no `grouped` flag), it includes
+group totals, and missing mapblocks are loaded through the map cache
+instead of treated as `ignore`.
 
-This is not `core.find_nodes_in_area`: it does not block the server thread
-for the scan, it always returns positions grouped by nodename (no `grouped`
-flag), it includes group totals, and missing mapblocks are loaded through
-the map cache instead of treated as `ignore`.
+`result` is `nil` on API misuse (bad `nodenames`, oversize AABB),
+otherwise:
 
-## Call
+- `nodes`: only for names with hits (missing key means 0).
+  - Default: `{ ["mod:stone"] = { {x, y, z}, ... }, ... }`. Integers
+    (engine `v3s16`). Count of a name is `#result.nodes[name]`.
+  - `counts_only`: `{ ["mod:stone"] = 12, ... }` (a number, not a
+    position list). Count of a name is `result.nodes[name] or 0`.
+- `groups`: `{ ["group:tree"] = 4, ... }` keyed by the query string as
+  given. Requested groups appear even at 0.
+- `positions`: present only if `all_positions` is true and
+  `counts_only` is not. A 1-based array of every hit in scan order.
+  Each `{x, y, z}` is the **same table** as in `result.nodes[name]`,
+  not a copy.
 
-```lua
-local job_id, err = cpathfind.find_nodes_in_area(args, on_done, userdata)
-```
-
-`args` is read immediately; the caller table is not mutated. Unknown keys
-on `args` are ignored.
-
-### Immediate returns
-
-- `job_id` (number): queued. The callback runs later from the poll loop.
-- `nil, err` (string):
-  - `"cpathfind: not loaded"` — native library missing.
-  - `"cpathfind: expected argument table"`
-  - `"cpathfind: expected callback"`
-  - `"cpathfind: failed to queue"` — worker would not accept the job.
-  - `"cpathfind: not initialized"` — library closed.
-
-Bad `minp` / `maxp` / `all_positions` / `counts_only` types/ranges __raise__
-(`luaL_error`) instead of returning `nil, err`. Bad `nodenames` (missing, not
-a string, or not a dense string array) and oversize AABB still queue; the
-callback receives `nil` with `stats.error`.
-
-There is no cancel API. Dropping the callback is not supported once posted.
-
-### Callback
-
-```lua
-function on_done(result, userdata, stats)
-```
-
-Called __once__, on the final result only.
-
-- `result`: table, or `nil` on API misuse (bad `nodenames`, oversize AABB)
-  - `nodes`: only for names with hits (missing key means 0).
-    - Default: `{ ["mod:stone"] = { {x, y, z}, ... }, ... }`. Integers
-      (engine `v3s16`). Count of a name is `#result.nodes[name]`. Scan
-      order inside each list is mapblock Z, Y, X then local z, y, x
-      (x-fastest).
-    - `counts_only`: `{ ["mod:stone"] = 12, ... }` (a number, not a
-      position list). Count of a name is `result.nodes[name] or 0`.
-  - `groups`: `{ ["group:tree"] = 4, ... }` keyed by the query string as
-    given. Requested groups appear even at 0.
-  - `positions`: present only if `all_positions` is true and
-    `counts_only` is not. A 1-based array of every hit in scan order.
-    Each `{x, y, z}` is the **same table** as in `result.nodes[name]`,
-    not a copy.
-- `userdata`: the third argument to `find_nodes_in_area`, or `nil`.
-- `stats`: table of running totals (see Stats). Present on success and on
-  `nil` result. Extra keys: `scanned`, `matches`, and `error` when
-  `result` is `nil`.
-
-An empty `nodenames` list still yields this table (empty maps), not `nil`.
+Extra `stats` keys: `scanned`, `matches`, and `error` when `result` is
+`nil`.
 
 ## Options (`args`)
 
 Required: `minp`, `maxp`, `nodenames`. Everything else may be omitted
 (`nil`).
-
-Positions are tables with numeric `x`, `y`, `z` in __int16__ range
-(`-32768..32767`). Use integer node coordinates; fractions truncate toward
-zero. `minp` and `maxp` may be given in any order; each axis is sorted.
-
-Inclusive AABB volume must be ≤ 150000000 (engine `MAX_WORKING_VOLUME`).
-Over that the callback receives `nil` with `stats.error` `"API misuse"`.
-A max-size scan can occupy a worker until it finishes: this call does
-not time-slice.
-
-`nodenames` is copied as strings and translated to content ids on the
-worker thread. Unknown names/groups are skipped. A missing or non-string
-`nodenames` value is API misuse (callback `nil`, `stats.error`).
 
 | Field | Default | Notes |
 | --- | --- | --- |
@@ -399,41 +375,20 @@ local job_id, err = cpathfind.find_nodes_in_area({
 end, userdata)
 ```
 
-Operator smoke test (`server` privilege):
-`/cpathfind_find_nodes [radius] [nodenames...]`. After C++ changes, fully exit
-Luanti so autobuild remaps `cpathfind.so`. Compare a modest AABB with
-`core.find_nodes_in_area(..., true)` for the same names: positions per nodename
-should match (order may differ). `result.groups["group:tree"]` should equal
-the sum of `#result.nodes[name]` over members. A cold cache parks once
-(`stats.parks == 1`); a repeat of the same AABB parks 0. With
-`all_positions`, `#result.positions` equals `stats.matches`, and those
-entries are the same tables as in `result.nodes`. With `counts_only`,
-`result.nodes[name]` is a number and `result.positions` is omitted.
-
 # cpathfind.find_nodes_in_area_under_air
 
-Same job as `find_nodes_in_area`, except a wanted node counts only when the
-node at `(x, y+1, z)` is air (`CONTENT_AIR`). Result shape, options, parks,
-volume cap, and abort-via-callback are unchanged.
+Same as `find_nodes_in_area`, except a wanted node counts only when the
+node at `(x, y+1, z)` is air (`CONTENT_AIR`). `y+1` is read even when it
+sits above `maxp`; the volume cap is still the node AABB, not the extra
+row.
 
-This is not `core.find_nodes_in_area_under_air`: it does not block the
-server thread, it returns grouped `nodes` / `groups` / optional `positions`
-(not a flat position list), it supports `counts_only`, and missing
-mapblocks are loaded through the map cache. The engine also skips nodes
-that **are** air; this API does not — if `"air"` is in `nodenames`,
-stacked air matches.
+Not `core.find_nodes_in_area_under_air`: it returns grouped `nodes` /
+`groups` / optional `positions` (not a flat position list), it supports
+`counts_only`, and missing mapblocks are loaded through the map cache.
+The engine also skips nodes that **are** air; this API does not — if
+`"air"` is in `nodenames`, stacked air matches.
 
-## Call
-
-```lua
-local job_id, err = cpathfind.find_nodes_in_area_under_air(args, on_done, userdata)
-```
-
-`args` is the same table as `find_nodes_in_area` (`minp`, `maxp`,
-`nodenames`, optional `all_positions` / `counts_only`). Immediate returns
-and the callback are the same, including `stats` extras (`scanned`,
-`matches`, `error`). `y+1` is read even when it sits above `maxp`; the
-volume cap is still the node AABB, not the extra row.
+Same options and extra `stats` keys as `find_nodes_in_area`.
 
 ## Example
 
@@ -453,43 +408,23 @@ local job_id, err = cpathfind.find_nodes_in_area_under_air({
 end, userdata)
 ```
 
-Operator smoke test (`server` privilege):
-`/cpathfind_find_nodes_under_air [radius] [nodenames...]`. After C++ changes,
-fully exit Luanti so autobuild remaps `cpathfind.so`. Compare a modest
-AABB with `core.find_nodes_in_area_under_air` for a **non-air** name as a
-position set (`all_positions`); order may differ. A cold cache parks once
-(`stats.parks == 1`); a repeat of the same AABB parks 0 (the extra `y+1`
-row may add one mapblock layer). With `counts_only`, `result.nodes[name]`
-is a number and `result.positions` is omitted.
-
 # cpathfind.find_nodes_adjacent
 
-Same job as `find_nodes_in_area`, except a wanted node counts only when
+Same as `find_nodes_in_area`, except a wanted node counts only when
 **any** of its six cardinal neighbors (`±X`, `±Y`, `±Z`, no diagonals)
-matches `nearby`. One matching neighbor is enough; the hit does not need
-to touch every named nearby node. Result shape, parks, volume cap, and
-abort-via-callback are unchanged.
+matches `nearby`. One matching neighbor is enough. Neighbors are read
+even when they sit outside `minp`/`maxp`; the volume cap is still the
+node AABB, not the one-node shell.
 
 `result.groups` is keyed from `nodenames` only. Nearby `group:` queries
 are a predicate, not counted groups.
 
-## Call
+`nearby` is required (same type as `nodenames`: a string or dense string
+array, including `group:`). Missing or bad-type `nearby` is API misuse.
+An empty `nearby` list (or all unknown names) still yields the result
+table with no hits, not `nil`.
 
-```lua
-local job_id, err = cpathfind.find_nodes_adjacent(args, on_done, userdata)
-```
-
-`args` is the same table as `find_nodes_in_area` (`minp`, `maxp`,
-`nodenames`, optional `all_positions` / `counts_only`) plus required
-`nearby` (same type as `nodenames`: a string or dense string array,
-including `group:`). Immediate returns and the callback are the same,
-including `stats` extras (`scanned`, `matches`, `error`). Neighbors are
-read even when they sit outside `minp`/`maxp`; the volume cap is still
-the node AABB, not the one-node shell.
-
-Missing or bad-type `nearby` is API misuse (callback `nil`,
-`stats.error`). An empty `nearby` list (or all unknown names) still
-yields the result table with no hits, not `nil`.
+Same extra `stats` keys as `find_nodes_in_area`.
 
 ## Example
 
@@ -510,87 +445,34 @@ local job_id, err = cpathfind.find_nodes_adjacent({
 end, userdata)
 ```
 
-Operator smoke test (`server` privilege):
-`/cpathfind_find_nodes_adjacent [radius] [nodenames...]` (`nearby` is
-hardcoded to `"air"`). After C++ changes, fully exit Luanti so autobuild
-remaps `cpathfind.so`. For a solid `nodenames` and `nearby = "air"`, hits
-are a superset of `find_nodes_in_area_under_air` on the same AABB
-(under-air is +Y only). A cold cache parks once (`stats.parks == 1`); a
-repeat of the same AABB parks 0 (the grown cuboid may add a one-block
-shell). With `counts_only`, `result.nodes[name]` is a number and
-`result.positions` is omitted.
-
 # cpathfind.find_walkable_surfaces
 
-High-level non-blocking search for walkable floors that have valid body
-space above them. The scan runs asynchronously inside the binary. The
-client callback sees a result envelope (or `nil`) plus stats.
+Find walkable floors that have valid body space above them. This is not
+a find-nodes job: there is no `nodenames` filter and the callback is not
+`nodes` / `groups`. A hit is a walkable node **P** in the AABB whose
+standing origin `(P.x, P.y+1, P.z)` passes the pathfinder's
+`valid_bodyspace` for the given body size. The returned positions are
+the floors, not the standing origins.
 
-This is not a find-nodes job: there is no `nodenames` filter and the
-callback is not `nodes` / `groups`. A hit is a walkable node **P** in
-the AABB whose standing origin `(P.x, P.y+1, P.z)` passes the
-pathfinder's `valid_bodyspace` for the given body size. The returned
-positions are the floors, not the standing origins.
+`result` is `nil` on API misuse (oversize AABB), otherwise:
 
-## Call
-
-```lua
-local job_id, err = cpathfind.find_walkable_surfaces(args, on_done, userdata)
-```
-
-`args` is read immediately; the caller table is not mutated. Unknown keys
-on `args` are ignored.
-
-### Immediate returns
-
-- `job_id` (number): queued. The callback runs later from the poll loop.
-- `nil, err` (string):
-  - `"cpathfind: not loaded"` — native library missing.
-  - `"cpathfind: expected argument table"`
-  - `"cpathfind: expected callback"`
-  - `"cpathfind: failed to queue"` — worker would not accept the job.
-  - `"cpathfind: not initialized"` — library closed.
-
-Bad `minp` / `maxp` / `path_height` / `path_xz` / `dangerous_paths`
-types/ranges __raise__ (`luaL_error`) instead of returning `nil, err`.
-Oversize AABB still queues; the callback receives `nil` with
-`stats.error`.
-
-There is no cancel API. Dropping the callback is not supported once posted.
-
-### Callback
-
-```lua
-function on_done(result, userdata, stats)
-```
-
-Called __once__, on the final result only.
-
-- `result`: table, or `nil` on API misuse (oversize AABB)
-  - `positions`: 1-based array of `{x, y, z}` floor nodes in scan order
-    (mapblock Z, Y, X then local z, y, x, x-fastest). Integers (engine
-    `v3s16`). Empty if nothing matched. Later keys land on this table.
-- `userdata`: the third argument to `find_walkable_surfaces`, or `nil`.
-- `stats`: table of running totals (see Stats). Present on success and on
-  `nil` result. Extra keys: `scanned`, `matches`, and `error` when
-  `result` is `nil`.
-
-## Options (`args`)
-
-Required: `minp`, `maxp`. Everything else may be omitted (`nil`).
-
-Positions are tables with numeric `x`, `y`, `z` in __int16__ range
-(`-32768..32767`). Use integer node coordinates; fractions truncate toward
-zero. `minp` and `maxp` may be given in any order; each axis is sorted.
-
-Inclusive AABB volume must be ≤ 150000000 (engine `MAX_WORKING_VOLUME`).
-Over that the callback receives `nil` with `stats.error` `"API misuse"`.
-A max-size scan can occupy a worker until it finishes: this call does
-not time-slice.
+- `positions`: 1-based array of `{x, y, z}` floor nodes in scan order.
+  Integers (engine `v3s16`). Empty if nothing matched. Later keys land
+  on this table.
 
 Body size may extend the mapblocks loaded outside the AABB (`+X`/`+Z` by
 `path_xz - 1`, `+Y` by `path_height`) so the bodyspace check never misses
 a required block. The volume cap is still the node AABB.
+
+Jump, drop, climb, flying, diagonals, `avoid_positions`, and `pass_doors`
+are ignored.
+
+Extra `stats` keys: `scanned`, `matches`, and `error` when `result` is
+`nil`.
+
+## Options (`args`)
+
+Required: `minp`, `maxp`. Everything else may be omitted (`nil`).
 
 | Field | Default | Notes |
 | --- | --- | --- |
@@ -599,9 +481,6 @@ a required block. The volume cap is still the node AABB.
 | `path_height` | `1` | body cells above the floor, integer `1..16` |
 | `path_xz` | `1` | footprint width/depth, integer `1..16` |
 | `dangerous_paths` | `false` | allow liquid / hurt as floor or body |
-
-Jump, drop, climb, flying, diagonals, `avoid_positions`, and `pass_doors`
-are ignored.
 
 ## Example
 
@@ -620,98 +499,39 @@ local job_id, err = cpathfind.find_walkable_surfaces({
 end, userdata)
 ```
 
-Operator smoke test (`server` privilege):
-`/cpathfind_find_walkable_surfaces [radius] [path_height] [path_xz]`.
-After C++ changes, fully exit Luanti so autobuild remaps `cpathfind.so`.
-A cold cache parks once (`stats.parks == 1`); a repeat of the same AABB
-parks 0 (body size may add mapblock layers past `maxp`).
-
 # cpathfind.find_clusters
 
-High-level non-blocking cluster search. Named nodes in an AABB are
-grouped into 6-dir (face-adjacent) connected components, then filtered
-(for example by minimum size). The work runs asynchronously inside the
-binary. The client callback sees a result envelope (or `nil`) plus stats.
+Group named nodes in an AABB into 6-dir (face-adjacent) connected
+components, then filter (for example by minimum size). Not
+`cluster_find.nearby`: that helper returns one nest cell. This job
+returns every match and every surviving cluster. Mixed nodenames in one
+query are one membership set: stone next to dirt is one cluster.
 
-This is not `cluster_find.nearby`: that helper returns one nest cell.
-This job returns every match and every surviving cluster. Mixed
-nodenames in one query are one membership set: stone next to dirt is
-one cluster.
+`result` is `nil` on API misuse (bad `nodenames`, oversize AABB),
+otherwise:
 
-## Call
+- `positions`: 1-based array of every matching node in scan order,
+  including members of clusters dropped by `min_size`. Integers
+  (engine `v3s16`). Omitted when `counts_only` is true.
+- `clusters`: dense 1-based array. IDs are 1..N in seed (scan) order
+  after filtering. `#result.clusters` is the surviving count. Each
+  entry is a table:
+  - `count`: member count
+  - `centroid`: `{x, y, z}` integer cell nearest the cluster mean
+    (always a member)
+  - Default: array part is the member `{x, y, z}` tables, the same
+    objects as in `result.positions`. `#result.clusters[id]` equals
+    `result.clusters[id].count`. `centroid` aliases that member.
+  - `counts_only`: no array part and no `result.positions`. Only
+    `count` and `centroid`.
 
-```lua
-local job_id, err = cpathfind.find_clusters(args, on_done, userdata)
-```
-
-`args` is read immediately; the caller table is not mutated. Unknown keys
-on `args` are ignored.
-
-### Immediate returns
-
-- `job_id` (number): queued. The callback runs later from the poll loop.
-- `nil, err` (string):
-  - `"cpathfind: not loaded"` — native library missing.
-  - `"cpathfind: expected argument table"`
-  - `"cpathfind: expected callback"`
-  - `"cpathfind: failed to queue"` — worker would not accept the job.
-  - `"cpathfind: not initialized"` — library closed.
-
-Bad `minp` / `maxp` / `counts_only` / `min_size` types/ranges __raise__
-(`luaL_error`) instead of returning `nil, err`. Bad `nodenames` (missing,
-not a string, or not a dense string array) and oversize AABB still
-queue; the callback receives `nil` with `stats.error`.
-
-There is no cancel API. Dropping the callback is not supported once posted.
-
-### Callback
-
-```lua
-function on_done(result, userdata, stats)
-```
-
-Called __once__, on the final result only.
-
-- `result`: table, or `nil` on API misuse (bad `nodenames`, oversize AABB)
-  - `positions`: 1-based array of every matching node in scan order,
-    including members of clusters dropped by `min_size`. Integers
-    (engine `v3s16`). Omitted when `counts_only` is true.
-  - `clusters`: dense 1-based array. IDs are 1..N in seed (scan) order
-    after filtering. `#result.clusters` is the surviving count. Each
-    entry is a table:
-    - `count`: member count
-    - `centroid`: `{x, y, z}` integer cell nearest the cluster mean
-      (always a member)
-    - Default: array part is the member `{x, y, z}` tables, the same
-      objects as in `result.positions`. `#result.clusters[id]` equals
-      `result.clusters[id].count`. `centroid` aliases that member.
-    - `counts_only`: no array part and no `result.positions`. Only
-      `count` and `centroid`.
-- `userdata`: the third argument to `find_clusters`, or `nil`.
-- `stats`: table of running totals (see Stats). Present on success and on
-  `nil` result. Extra keys: `scanned`, `matches`, `clusters`, and `error`
-  when `result` is `nil`.
-
-An empty `nodenames` list still yields this table (empty `positions` /
-`clusters`), not `nil`.
+Extra `stats` keys: `scanned`, `matches`, `clusters`, and `error` when
+`result` is `nil`.
 
 ## Options (`args`)
 
 Required: `minp`, `maxp`, `nodenames`. Everything else may be omitted
 (`nil`).
-
-Positions are tables with numeric `x`, `y`, `z` in __int16__ range
-(`-32768..32767`). Use integer node coordinates; fractions truncate toward
-zero. `minp` and `maxp` may be given in any order; each axis is sorted.
-
-Inclusive AABB volume must be ≤ 150000000 (engine `MAX_WORKING_VOLUME`).
-Over that the callback receives `nil` with `stats.error` `"API misuse"`.
-A max-size scan can occupy a worker until it finishes: this call does
-not time-slice.
-
-`nodenames` is copied as strings and translated to content ids on the
-worker thread. Unknown names/groups are skipped. A missing or non-string
-`nodenames` value is API misuse (callback `nil`, `stats.error`).
 
 | Field | Default | Notes |
 | --- | --- | --- |
@@ -740,12 +560,6 @@ local job_id, err = cpathfind.find_clusters({
 	-- result.clusters[1][1] == a table in result.positions
 end, userdata)
 ```
-
-Operator smoke test (`server` privilege):
-`/cpathfind_find_clusters [radius] [min_size] [nodenames...]`.
-After C++ changes, fully exit Luanti so autobuild remaps `cpathfind.so`.
-A cold cache parks once (`stats.parks == 1`); a repeat of the same AABB
-parks 0.
 
 # Map cache
 
@@ -833,4 +647,3 @@ cpathfind.drop_blocks({
 	{x = 0, y = 0, z = 0},
 })
 ```
-
