@@ -156,12 +156,18 @@ inline bool clip_local(std::int32_t origin, int minp, int maxp, int& lo,
 // Compact: linear walk of the CID list. Dense: flags[cid]. Compile-time
 // Compact picks one algorithm. Does not increment counts; scan_block
 // counts after NeighborPredicate so a later under-air reject does not tally.
+//
+// i is an out-parameter for the compact path only. On a compact hit it
+// writes the index into w.list so the caller can ++w.list_counts[*i]
+// without walking the list again. Dense membership is flags[cid] and
+// does not write *i. i must not be null.
 template<bool Compact>
-bool match_cid(const CidWanted& w, std::uint16_t cid, std::size_t& i)
+bool match_cid(const CidWanted& w, std::uint16_t cid, std::size_t* i)
 {
 	if constexpr (Compact) {
-		for (i = 0; i < w.list_n; ++i) {
-			if (w.list[i] == cid) {
+		for (std::size_t k = 0; k < w.list_n; ++k) {
+			if (w.list[k] == cid) {
+				*i = k;
 				return true;
 			}
 		}
@@ -217,10 +223,10 @@ struct Adjacent {
 			// The choice of whether the "nearby" set is a compact list or a 64k cid
 			// array is made once, when this callable is instantiated. NOT per voxel.
 			if constexpr (Compact) {
-				if (match_cid<true>(*nearby, cid, i)) {
+				if (match_cid<true>(*nearby, cid, &i)) {
 					return true;
 				}
-			} else if (match_cid<false>(*nearby, cid, i)) {
+			} else if (match_cid<false>(*nearby, cid, &i)) {
 				return true;
 			}
 		}
@@ -268,7 +274,7 @@ void scan_block(BlockGetter get, WorldPos minp, WorldPos maxp, BlockPos bp,
 				metrics.add_scanned();
 				const std::uint16_t cid = node->param0;
 				std::size_t wi = 0;
-				if (!match_cid<Compact>(wanted, cid, wi)) {
+				if (!match_cid<Compact>(wanted, cid, &wi)) {
 					continue;
 				}
 				const WorldPos pos {
