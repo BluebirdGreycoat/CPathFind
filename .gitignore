@@ -27,3 +27,4 @@ Makefile~
 *.d
 host_probe
 vmanip_layout.hpp
+test/test_cluster

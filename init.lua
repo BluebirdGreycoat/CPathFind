@@ -18,6 +18,7 @@ local LEAVES = {
 	"find_path.lua",
 	"find_nodes.lua",
 	"find_walkable_surfaces.lua",
+	"find_clusters.lua",
 }
 for k, v in ipairs(LEAVES) do
 	dofile(cpathfind.modpath .. "/lua/" .. v)
@@ -31,6 +32,7 @@ local TESTS = {
 	"find_nodes_under_air.lua",
 	"find_nodes_adjacent.lua",
 	"find_walkable_surfaces.lua",
+	"find_clusters.lua",
 	"vmanip_test.lua",
 	"path_highlight.lua",
 	"dijkstra_tool.lua",
