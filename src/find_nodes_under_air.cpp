@@ -38,13 +38,6 @@ extern "C" {
 namespace cpp {
 namespace {
 
-using detail::CidWanted;
-using detail::FindHit;
-using detail::FindResult;
-using detail::FindStats;
-using detail::GroupQuery;
-using detail::kApiMisuse;
-using detail::kMaxWorkingVolume;
 using neighbor_predicates::UnderAir;
 
 struct FindUnderAirParams : public MapJob {
@@ -99,11 +92,11 @@ void find_under_air_post(FindUnderAirParams& p)
 		if (!p.counts_only) {
 			out->result.hits = std::move(p.hits);
 		}
-		detail::copy_wanted_counts(p.wanted, out->result.counts);
+		copy_wanted_counts(p.wanted, out->result.counts);
 	}
 	out->stats = snapshot_stats(p);
 	WorkerManager::instance().post_result(std::move(out),
-		detail::find_to_lua<FindUnderAirResult>);
+		find_to_lua<FindUnderAirResult>);
 }
 
 void finish_ok(FindUnderAirParams& p)
@@ -137,7 +130,7 @@ void scan_area(FindUnderAirParams& p)
 		p.hits.push_back(FindHit { cid, pos });
 	};
 	auto get = [&p](BlockPos bp) { return block_lookup(p, bp); };
-	detail::scan_area(get, p.minp, p.maxp, p.wanted, p.metrics,
+	scan_area(get, p.minp, p.maxp, p.wanted, p.metrics,
 		p.counts_only, UnderAir {}, on_hit);
 }
 
@@ -147,12 +140,12 @@ void find_under_air_main(FindUnderAirParams& p, MapJobResume*)
 		finish_error(p);
 		return;
 	}
-	if (detail::aabb_volume(p.minp, p.maxp) > kMaxWorkingVolume) {
+	if (aabb_volume(p.minp, p.maxp) > kMaxWorkingVolume) {
 		p.error = kApiMisuse;
 		finish_error(p);
 		return;
 	}
-	detail::translate_queries(p.queries, p.wanted, p.groups);
+	translate_queries(p.queries, p.wanted, p.groups);
 	ensure_coverage(p);
 	if (have_missing_blocks(p)) {
 		yield_for_blocks(p);
@@ -174,9 +167,9 @@ static int l_begin_find_nodes_under_air(lua_State* L)
 	set_mapjob_worker(*params, find_under_air_main);
 	params->minp = check_named_pos(L, 1, "minp");
 	params->maxp = check_named_pos(L, 1, "maxp");
-	detail::sort_aabb(params->minp, params->maxp);
+	sort_aabb(params->minp, params->maxp);
 	if (!copy_named_string_list(L, 1, "nodenames", params->queries)) {
-		params->error = detail::kApiMisuse;
+		params->error = kApiMisuse;
 	}
 	params->all_positions = optional_bool(L, 1, "all_positions", false);
 	params->counts_only = optional_bool(L, 1, "counts_only", false);

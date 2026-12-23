@@ -51,7 +51,7 @@ struct UnderAir {
 // BlockGetter is get(BlockPos) -> const MapBlock*.
 template<bool Compact>
 struct Adjacent {
-	const detail::CidWanted* nearby = nullptr;
+	const CidWanted* nearby = nullptr;
 
 	template<typename BlockGetter>
 	bool operator()(WorldPos pos, std::uint16_t, BlockGetter&& get) const
