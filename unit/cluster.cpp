@@ -1,5 +1,4 @@
-#define BOOST_TEST_MODULE cluster
-#include <boost/test/included/unit_test.hpp>
+#include <boost/test/unit_test.hpp>
 
 #include "cluster.hpp"
 #include "floodfill.hpp"

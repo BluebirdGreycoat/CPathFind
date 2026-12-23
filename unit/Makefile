@@ -7,7 +7,9 @@ CPPFLAGS += -I../src
 SRCS := $(wildcard *.cpp)
 BIN := unit_tests
 # Algorithm TUs the tests call. Not a wildcard: src/*.cpp is the
-# library and must not be linked into this binary.
+# library and must not be linked into this binary. Compiled in one
+# g++ invocation so unit/cluster.cpp and src/cluster.cpp stay
+# distinct TUs.
 SRC_SRCS := ../src/cluster.cpp
 
 .PHONY: all clean
