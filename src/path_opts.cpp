@@ -213,6 +213,18 @@ bool AvoidSet::contains_sorted(WorldPos p) const
 	return std::binary_search(pos.begin(), pos.end(), p);
 }
 
+void fill_surface_opts(lua_State* L, int index, PathOpts& opts)
+{
+	using namespace lua;
+	luaL_checktype(L, index, LUA_TTABLE);
+	const int table = absindex(L, index);
+	opts.path_height = optional_u16(L, table, "path_height",
+		kDefaultPathHeight, 1, kMaxPathHeight);
+	opts.path_xz = optional_u16(L, table, "path_xz",
+		kDefaultPathXZ, 1, kMaxPathXZ);
+	opts.dangerous_paths = optional_bool(L, table, "dangerous_paths", false);
+}
+
 PathOpts check_path_request(lua_State* L, int index)
 {
 	using namespace lua;

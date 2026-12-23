@@ -134,4 +134,8 @@ void fill_search_aabb(PathOpts& opts);
 // Table at index: required start/goal, optional jump/drop/height/bools.
 PathOpts check_path_request(lua_State* L, int index);
 
+// Optional body-size and dangerous_paths. Does not require start/goal.
+// Used by find_walkable_surfaces. Other PathOpts fields stay at defaults.
+void fill_surface_opts(lua_State* L, int index, PathOpts& opts);
+
 } // namespace cpp

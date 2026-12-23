@@ -8,6 +8,8 @@
   but only nodes with air above them.
 - `cpathfind.find_nodes_adjacent`: Same as `find_nodes_in_area`, but only
   nodes next to a named neighbor.
+- `cpathfind.find_walkable_surfaces`: Find walkable floors with valid
+  body space above them, without blocking the server.
 - `cpathfind.push_blocks`: Copy a VoxelManip's mapblocks into the process
   map cache.
 - `cpathfind.evict_blocks`: Drop map-cache entries unused longer than
@@ -511,6 +513,126 @@ are a superset of `find_nodes_in_area_under_air` on the same AABB
 repeat of the same AABB parks 0 (the grown cuboid may add a one-block
 shell). With `counts_only`, `result.nodes[name]` is a number and
 `result.positions` is omitted.
+
+# cpathfind.find_walkable_surfaces
+
+High-level non-blocking search for walkable floors that have valid body
+space above them. The scan runs asynchronously inside the binary. The
+client callback sees a result envelope (or `nil`) plus stats.
+
+This is not a find-nodes job: there is no `nodenames` filter and the
+callback is not `nodes` / `groups`. A hit is a walkable node **P** in
+the AABB whose standing origin `(P.x, P.y+1, P.z)` passes the
+pathfinder's `valid_bodyspace` for the given body size. The returned
+positions are the floors, not the standing origins.
+
+## Call
+
+```lua
+local job_id, err = cpathfind.find_walkable_surfaces(args, on_done, userdata)
+```
+
+`args` is read immediately; the caller table is not mutated. Unknown keys
+on `args` are ignored.
+
+### Immediate returns
+
+- `job_id` (number): queued. The callback runs later from the poll loop.
+- `nil, err` (string):
+  - `"cpathfind: not loaded"` — native library missing.
+  - `"cpathfind: expected argument table"`
+  - `"cpathfind: expected callback"`
+  - `"cpathfind: failed to queue"` — worker would not accept the job.
+  - `"cpathfind: not initialized"` — library closed.
+
+Bad `minp` / `maxp` / `path_height` / `path_xz` / `dangerous_paths`
+types/ranges __raise__ (`luaL_error`) instead of returning `nil, err`.
+Oversize AABB still queues; the callback receives `nil` with
+`stats.error`.
+
+There is no cancel API. Dropping the callback is not supported once posted.
+
+### Callback
+
+```lua
+function on_done(result, userdata, stats)
+```
+
+Called __once__, on the final result only.
+
+- `result`: table, or `nil` on API misuse (oversize AABB)
+  - `positions`: 1-based array of `{x, y, z}` floor nodes in scan order
+    (mapblock Z, Y, X then local z, y, x, x-fastest). Integers (engine
+    `v3s16`). Empty if nothing matched. Later keys land on this table.
+- `userdata`: the third argument to `find_walkable_surfaces`, or `nil`.
+- `stats`: table of running totals for that job (see below). Present on
+  success and on `nil` result. `stats.error` is set when `result` is `nil`.
+
+## Options (`args`)
+
+Required: `minp`, `maxp`. Everything else may be omitted (`nil`).
+
+Positions are tables with numeric `x`, `y`, `z` in __int16__ range
+(`-32768..32767`). Use integer node coordinates; fractions truncate toward
+zero. `minp` and `maxp` may be given in any order; each axis is sorted.
+
+Inclusive AABB volume must be ≤ 150000000 (engine `MAX_WORKING_VOLUME`).
+Over that the callback receives `nil` with `stats.error` `"API misuse"`.
+A max-size scan can occupy a worker until it finishes: this call does
+not time-slice.
+
+Body size may extend the mapblocks loaded outside the AABB (`+X`/`+Z` by
+`path_xz - 1`, `+Y` by `path_height`) so the bodyspace check never misses
+a required block. The volume cap is still the node AABB.
+
+| Field | Default | Notes |
+| --- | --- | --- |
+| `minp` | required | `{x, y, z}` |
+| `maxp` | required | `{x, y, z}` |
+| `path_height` | `1` | body cells above the floor, integer `1..16` |
+| `path_xz` | `1` | footprint width/depth, integer `1..16` |
+| `dangerous_paths` | `false` | allow liquid / hurt as floor or body |
+
+Jump, drop, climb, flying, diagonals, `avoid_positions`, and `pass_doors`
+are ignored.
+
+## Stats
+
+Third callback argument. Counters are job lifetime totals.
+
+| Field | Meaning |
+| --- | --- |
+| `mapblocks` | blocks in this job's map view |
+| `parks` | need-data yields (`0` on a warm cache; `1` on a cold cuboid) |
+| `need` | mapblocks requested on the last park (`0` on finish) |
+| `ms` | wall time from post to this result, includes server delays |
+| `work_ms` | time actually running the scan |
+| `scanned` | voxels visited |
+| `matches` | floors that passed walkable + bodyspace |
+| `error` | present on abort (`"API misuse"`); omitted on success |
+
+## Example
+
+```lua
+local job_id, err = cpathfind.find_walkable_surfaces({
+	minp = {x = 0, y = 0, z = 0},
+	maxp = {x = 15, y = 15, z = 15},
+	path_height = 2,
+	path_xz = 1,
+}, function(result, user, stats)
+	if not result then
+		-- stats.error
+		return
+	end
+	-- result.positions[1] .. result.positions[#result.positions]
+end, userdata)
+```
+
+Operator smoke test (`server` privilege):
+`/cpathfind_find_walkable_surfaces [radius] [path_height] [path_xz]`.
+After C++ changes, fully exit Luanti so autobuild remaps `cpathfind.so`.
+A cold cache parks once (`stats.parks == 1`); a repeat of the same AABB
+parks 0 (body size may add mapblock layers past `maxp`).
 
 # Map cache
 
