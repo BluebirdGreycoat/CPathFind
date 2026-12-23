@@ -39,8 +39,6 @@ struct EchoResult {
 	bool suspended = false;
 };
 
-struct EchoResume {};
-
 void echo_to_lua(lua_State* L, EchoResult& r)
 {
 	lua_pushlstring(L, r.player.data(), r.player.size());
@@ -77,7 +75,7 @@ JobReturn echo_post(EchoParams& p, bool park)
 // How: Copy params into a result (do not move: the JobItem still owns them).
 // On each park, suspended=true then return {suspend=true}. On the final run,
 // suspended=false and return {}. echo_post keeps those two in lockstep.
-JobReturn echo_work(EchoParams& p, EchoResume*, JobId)
+JobReturn echo_work(EchoParams& p, JobId)
 {
 	std::this_thread::sleep_for(kEchoWork);
 	++p.suspends;
@@ -94,7 +92,7 @@ PostStatus post_echo(std::string text, std::string player)
 
 PostStatus resume_echo(JobId id)
 {
-	return WorkerManager::instance().resume_job(id, std::make_unique<EchoResume>());
+	return WorkerManager::instance().resume_job(id);
 }
 
 } // namespace

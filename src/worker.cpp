@@ -71,12 +71,36 @@ void WorkerManager::loop()
 		JobReturn jr;
 		if (job.work) {
 			current_job_id_ = job.id;
-			jr = job.work(job.params.get(), job.resume.get(), job.id);
+			jr = job.work(job.params.get(), job.id);
 			current_job_id_ = 0;
 		}
-		job.resume.reset();
 		settle_after_work(std::move(job), jr);
 	}
+}
+
+PostStatus WorkerManager::resume_job(JobId id)
+{
+	if (closed_.load(std::memory_order_acquire) || id == 0) {
+		return {false, id};
+	}
+	{
+		std::lock_guard<std::mutex> lock(jobs_mu_);
+		if (auto parked = parked_.find(id); parked != parked_.end()) {
+			JobItem job = std::move(parked->second);
+			parked_.erase(parked);
+			jobs_.push(std::move(job));
+			jobs_cv_.notify_one();
+			return {true, id};
+		}
+		if (in_flight_.contains(id)) {
+			if (pending_resume_.contains(id)) {
+				return {false, id};
+			}
+			pending_resume_.insert(id);
+			return {true, id};
+		}
+	}
+	return {false, id};
 }
 
 // Resume-race mailbox.
@@ -90,20 +114,17 @@ void WorkerManager::loop()
 // resume_job, or requeue immediately if resume_job already ran.
 //
 // How: in_flight_ holds ids currently in work() on any pool thread, so
-// resume_job stashes into pending_resume_ instead of failing. This helper,
-// under jobs_mu_, consumes that stash or parks, then erases only this
-// job's id. closed_ or !suspend drops the job (in-flight post_result is a
-// no-op once the worker is shut down).
+// resume_job records the id in pending_resume_ instead of failing. This
+// helper, under jobs_mu_, consumes that id or parks, then erases only this
+// job's in_flight_ entry. closed_ or !suspend drops the job (in-flight
+// post_result is a no-op once the worker is shut down).
 void WorkerManager::settle_after_work(JobItem job, JobReturn jr)
 {
 	std::lock_guard<std::mutex> lock(jobs_mu_);
 	const bool closed = closed_.load(std::memory_order_acquire);
 	if (closed || !jr.suspend) {
 		pending_resume_.erase(job.id);
-	} else if (auto pending = pending_resume_.find(job.id);
-			pending != pending_resume_.end()) {
-		job.resume = std::move(pending->second);
-		pending_resume_.erase(pending);
+	} else if (pending_resume_.erase(job.id)) {
 		jobs_.push(std::move(job));
 		jobs_cv_.notify_one();
 	} else {

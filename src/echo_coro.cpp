@@ -41,8 +41,6 @@ struct EchoCoroResult {
 	bool suspended = false;
 };
 
-struct EchoCoroResume {};
-
 void echo_coro_to_lua(lua_State* L, EchoCoroResult& r)
 {
 	lua_pushlstring(L, r.player.data(), r.player.size());
@@ -96,7 +94,7 @@ void echo_coro_main(EchoCoroParams& self, coro_t::pull_type& yield)
 // How: The coroutine posts with suspended=true then yield()s; work() returns
 // {suspend=true} because the coroutine is still alive. On the final slice the
 // coroutine posts suspended=false and returns; work() returns {}.
-JobReturn echo_coro_job(EchoCoroParams& p, EchoCoroResume*, JobId)
+JobReturn echo_coro_job(EchoCoroParams& p, JobId)
 {
 	if (!p.coroutine) {
 		// The params struct is a heap object and its address never dangles.
@@ -121,8 +119,7 @@ PostStatus post_echo_coro(std::string text, std::string player)
 
 PostStatus resume_echo_coro(JobId id)
 {
-	return WorkerManager::instance().resume_job(
-		id, std::make_unique<EchoCoroResume>());
+	return WorkerManager::instance().resume_job(id);
 }
 
 } // namespace

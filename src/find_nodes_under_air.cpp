@@ -136,7 +136,7 @@ void scan_area(FindUnderAirParams& p)
 		p.counts_only, UnderAir {}, on_hit);
 }
 
-void find_under_air_main(FindUnderAirParams& p, MapJobResume*)
+void find_under_air_main(FindUnderAirParams& p)
 {
 	if (!p.error.empty()) {
 		finish_error(p);
@@ -187,8 +187,7 @@ static int l_resume_find_nodes_under_air(lua_State* L)
 	CPATHFIND_LIBRARY_CHECK(L);
 
 	const JobId id = static_cast<JobId>(luaL_checknumber(L, 1));
-	const PostStatus st = WorkerManager::instance().resume_job(
-		id, std::make_unique<MapJobResume>());
+	const PostStatus st = WorkerManager::instance().resume_job(id);
 	return push_job_id(L, st.success, st.job_id, LERR_FAILED_TO_RESUME);
 }
 

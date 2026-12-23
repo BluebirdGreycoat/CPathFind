@@ -131,7 +131,7 @@ void ensure_block_cuboid(MapJob& p, WorldPos wmin, WorldPos wmax)
 // How: The coroutine posts with suspended=true then yield()s; work() returns
 // {suspend=true} because the coroutine is still alive. On the final slice the
 // coroutine posts suspended=false and returns; work() returns {}.
-JobReturn mapjob_worker(MapJob& p, MapJobResume*, JobId)
+JobReturn mapjob_worker(MapJob& p, JobId)
 {
 	// Keep track of how long we've been running for this timeslice.
 	p.work_slice_t0 = steady_clock::now();
@@ -148,7 +148,7 @@ JobReturn mapjob_worker(MapJob& p, MapJobResume*, JobId)
 		// Emplace coroutine into the std::optional on first job initialization.
 		p.coroutine.emplace([&p](coro_t::pull_type& source) {
 			p.yield = &source; // So the yield function can find it later.
-			p.worker(p, nullptr);
+			p.worker(p);
 		});
 	}
 	(*p.coroutine)(); // Run coroutine until finish or yield.
