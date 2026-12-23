@@ -81,10 +81,11 @@ static int l_poll_results(lua_State* L)
 // Library opener.
 int luaopen_cpathfind(lua_State* L)
 {
-	lua_createtable(L, 0, 28);
+	lua_createtable(L, 0, 21);
 	cpp::set_cfunction(L, "initialize", l_initialize);
 	cpp::set_cfunction(L, "shutdown", l_shutdown);
 	cpp::set_cfunction(L, "poll_results", l_poll_results);
+	cpp::register_worker(L);
 	cpp::register_echo(L);
 	cpp::register_echo_coro(L);
 	cpp::register_vmanip(L);

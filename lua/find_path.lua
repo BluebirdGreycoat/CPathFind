@@ -10,8 +10,7 @@ local function offset_path_xz(path, dx)
 end
 
 local function find_path_callback(status, params)
-	local resume = params.resume
-	if cpathfind.finish_or_resume(status, resume) then
+	if cpathfind.finish_or_resume(status) then
 		return
 	end
 	local finisher = params.finisher
@@ -44,16 +43,12 @@ function cpathfind.find_path(args, finisher, userdata)
 
 	local algo = args.algorithm
 	local post
-	local resume
 	if algo == "A*" then
 		post = cpathfind.begin_astar
-		resume = cpathfind.resume_astar
 	elseif algo == "Dijkstra" then
 		post = cpathfind.begin_dijkstra
-		resume = cpathfind.resume_dijkstra
 	elseif algo == "Bidirectional A*" then
 		post = cpathfind.begin_biastar
-		resume = cpathfind.resume_biastar
 	else
 		return nil, "cpathfind: unknown algorithm"
 	end
@@ -77,7 +72,6 @@ function cpathfind.find_path(args, finisher, userdata)
 	return post(opts, find_path_callback, {
 		finisher = finisher,
 		userdata = userdata,
-		resume = resume,
 		dx = dx,
 	})
 end

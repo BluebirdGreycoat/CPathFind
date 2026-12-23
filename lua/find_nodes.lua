@@ -8,19 +8,10 @@ function cpathfind.begin_find_nodes(opts, on_done, userdata)
 	return job_id, err
 end
 
-function cpathfind.resume_find_nodes(job_id)
-	local E = cpathfind.native
-	if not E then
-		return nil, "cpathfind: not loaded"
-	end
-	return E.resume_find_nodes(job_id)
-end
-
 -- Parks and resume stay inside this mod. Client callback sees the
 -- final result table, or nil on API misuse.
 local function find_nodes_callback(status, params)
-	local resume = params.resume
-	if cpathfind.finish_or_resume(status, resume) then
+	if cpathfind.finish_or_resume(status) then
 		return
 	end
 	local stats = status.stats
@@ -56,7 +47,6 @@ function cpathfind.find_nodes_in_area(args, finisher, userdata)
 	return cpathfind.begin_find_nodes(args, find_nodes_callback, {
 		finisher = finisher,
 		userdata = userdata,
-		resume = cpathfind.resume_find_nodes,
 	})
 end
 
@@ -68,14 +58,6 @@ function cpathfind.begin_find_nodes_under_air(opts, on_done, userdata)
 	local job_id, err = E.begin_find_nodes_under_air(opts)
 	cpathfind.record_job_callback(job_id, on_done, userdata)
 	return job_id, err
-end
-
-function cpathfind.resume_find_nodes_under_air(job_id)
-	local E = cpathfind.native
-	if not E then
-		return nil, "cpathfind: not loaded"
-	end
-	return E.resume_find_nodes_under_air(job_id)
 end
 
 -- Client docs: mods/cpathfind/API.md (`cpathfind.find_nodes_in_area_under_air`).
@@ -94,7 +76,6 @@ function cpathfind.find_nodes_in_area_under_air(args, finisher, userdata)
 	return cpathfind.begin_find_nodes_under_air(args, find_nodes_callback, {
 		finisher = finisher,
 		userdata = userdata,
-		resume = cpathfind.resume_find_nodes_under_air,
 	})
 end
 
@@ -106,14 +87,6 @@ function cpathfind.begin_find_nodes_adjacent(opts, on_done, userdata)
 	local job_id, err = E.begin_find_nodes_adjacent(opts)
 	cpathfind.record_job_callback(job_id, on_done, userdata)
 	return job_id, err
-end
-
-function cpathfind.resume_find_nodes_adjacent(job_id)
-	local E = cpathfind.native
-	if not E then
-		return nil, "cpathfind: not loaded"
-	end
-	return E.resume_find_nodes_adjacent(job_id)
 end
 
 -- Client docs: mods/cpathfind/API.md (`cpathfind.find_nodes_adjacent`).
@@ -132,6 +105,5 @@ function cpathfind.find_nodes_adjacent(args, finisher, userdata)
 	return cpathfind.begin_find_nodes_adjacent(args, find_nodes_callback, {
 		finisher = finisher,
 		userdata = userdata,
-		resume = cpathfind.resume_find_nodes_adjacent,
 	})
 end

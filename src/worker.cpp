@@ -1,4 +1,11 @@
+extern "C" {
+#include <lua.h>
+#include <lauxlib.h>
+}
+
 #include "worker.hpp"
+#include "l_utils.hpp"
+#include "macro_common.hpp"
 
 namespace cpp {
 
@@ -162,6 +169,24 @@ std::vector<JobResult> WorkerManager::drain_results()
 		results_.pop();
 	}
 	return out;
+}
+
+extern "C" {
+
+static int l_resume_job(lua_State* L)
+{
+	CPATHFIND_LIBRARY_CHECK(L);
+
+	const JobId id = static_cast<JobId>(luaL_checknumber(L, 1));
+	const PostStatus st = WorkerManager::instance().resume_job(id);
+	return push_job_id(L, st.success, st.job_id, LERR_FAILED_TO_RESUME);
+}
+
+} // extern "C"
+
+void register_worker(lua_State* L)
+{
+	set_cfunction(L, "resume_job", l_resume_job);
 }
 
 } // namespace cpp

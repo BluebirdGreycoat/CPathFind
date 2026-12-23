@@ -91,19 +91,19 @@ local function load_need_blocks(need_blocks)
 	end
 end
 
--- True if this result was a park (need-data or time-slice). Resume is
--- the job package's resume_* so find_path and on_*_result share I/O.
-function cpathfind.finish_or_resume(r, resume_fn)
+-- True if this result was a park (need-data or time-slice). All jobs
+-- resume through resume_job so find_path and on_*_result share I/O.
+function cpathfind.finish_or_resume(r)
 	if not r.suspended then
 		return false
 	end
 	if r.need_blocks and #r.need_blocks > 0 then
 		-- This function blocks until C++ has copied everything.
-		-- This means a job's resume function will NOT be called until all the
+		-- This means resume_job will NOT be called until all the
 		-- blocks it requested have been ingested; so the job does not spin.
 		load_need_blocks(r.need_blocks)
 	end
-	local ok, err = resume_fn(r.id)
+	local ok, err = cpathfind.resume_job(r.id)
 	if not ok then
 		error(err or "cpathfind: resume failed")
 	end

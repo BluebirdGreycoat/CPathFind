@@ -11,6 +11,14 @@ function cpathfind.poll_results()
 	return E.poll_results()
 end
 
+function cpathfind.resume_job(job_id)
+	local E = cpathfind.native
+	if not E then
+		return nil, "cpathfind: not loaded"
+	end
+	return E.resume_job(job_id)
+end
+
 function cpathfind.record_job_callback(job_id, on_done, userdata)
 	if not job_id or type(on_done) ~= "function" then
 		return
