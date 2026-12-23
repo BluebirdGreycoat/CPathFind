@@ -90,8 +90,8 @@ inline bool clip_local(std::int32_t origin, int minp, int maxp, int& lo,
 // overlap. Local z, y, x (x-fastest) so loads are sequential in
 // MapBlock::data() (index = lz * 256 + ly * 16 + lx). WorldPos is
 // origin + local, in int32 so a negative block index << 4 does not wrap
-// int16 early. NeighborPredicate is a later-job hook (under air). CountsOnly skips
-// OnHit; match_cid still counts. BlockGetter is get(BlockPos) ->
+// int16 early. NeighborPredicate is a later-job hook (under air). CountsOnly
+// skips OnHit; match_cid still counts. BlockGetter is get(BlockPos) ->
 // const MapBlock*; nullptr means the block is not in the view.
 template<bool Compact, bool CountsOnly, typename BlockGetter, typename Metrics,
 	typename NeighborPredicate, typename OnHit>
@@ -190,8 +190,9 @@ void scan_area_counts(BlockGetter get, WorldPos minp, WorldPos maxp,
 // the scan. Worth measuring if this job is ever a bottleneck.
 template<typename BlockGetter, typename Metrics, typename NeighborPredicate,
 	typename OnHit>
-void scan_area(BlockGetter get, WorldPos minp, WorldPos maxp, ContentIDList& wanted,
-	Metrics& metrics, bool counts_only, NeighborPredicate pred, OnHit on_hit)
+void scan_area(BlockGetter get, WorldPos minp, WorldPos maxp,
+	ContentIDList& wanted, Metrics& metrics, bool counts_only,
+	NeighborPredicate pred, OnHit on_hit)
 {
 	// One-time pick after translate (compact vs dense, and CountsOnly).
 	// Do not test those flags in the voxel loop: that would still be
