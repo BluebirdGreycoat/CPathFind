@@ -3,8 +3,8 @@
 // Find-nodes scan and result payload shared by find_nodes job packages.
 // Scan templates and CidWanted are worker-thread (no lua_*). Result
 // to_lua runs on the server thread from poll_results. Later "find under
-// conditions" jobs reuse the covering-block walk and replace Extra
-// rather than rewriting scan_block.
+// conditions" jobs reuse the covering-block walk and replace
+// NeighborPredicate rather than rewriting scan_block.
 
 #include "cid.hpp"
 #include "mapblock.hpp"
@@ -155,7 +155,7 @@ inline bool clip_local(std::int32_t origin, int minp, int maxp, int& lo,
 
 // Compact: linear walk of the CID list. Dense: flags[cid]. Compile-time
 // Compact picks one algorithm. Does not increment counts; scan_block
-// counts after Extra so a later under-air reject does not tally.
+// counts after NeighborPredicate so a later under-air reject does not tally.
 template<bool Compact>
 bool match_cid(const CidWanted& w, std::uint16_t cid, std::size_t& i)
 {
@@ -173,7 +173,7 @@ bool match_cid(const CidWanted& w, std::uint16_t cid, std::size_t& i)
 
 // Match if any cardinal (6-dir) neighbor CID is in nearby. Neighbors
 // may sit outside the AABB. Missing blocks and int16 overflow are not
-// matches; do not wrap. Extra is per wanted hit, so compact vs dense
+// matches; do not wrap. NeighborPredicate is per wanted hit, so compact vs dense
 // nearby is a runtime pick (not a scan-loop instantiation).
 // BlockGetter is get(BlockPos) -> const MapBlock*.
 template<bool Compact>
@@ -232,14 +232,14 @@ struct Adjacent {
 // overlap. Local z, y, x (x-fastest) so loads are sequential in
 // MapBlock::data() (index = lz * 256 + ly * 16 + lx). WorldPos is
 // origin + local, in int32 so a negative block index << 4 does not wrap
-// int16 early. Extra is a later-job hook (under air). CountsOnly skips
+// int16 early. NeighborPredicate is a later-job hook (under air). CountsOnly skips
 // OnHit; match_cid still counts. BlockGetter is get(BlockPos) ->
 // const MapBlock*; nullptr means the block is not in the view.
-template<bool Compact, bool CountsOnly, typename BlockGetter, typename Extra,
-	typename OnHit>
+template<bool Compact, bool CountsOnly, typename BlockGetter,
+	typename NeighborPredicate, typename OnHit>
 void scan_block(BlockGetter get, WorldPos minp, WorldPos maxp, BlockPos bp,
 	CidWanted& wanted, std::uint32_t& scanned, std::uint32_t& matches,
-	Extra extra, OnHit on_hit)
+	NeighborPredicate pred, OnHit on_hit)
 {
 	const std::int32_t ox = static_cast<std::int32_t>(bp.x) << kMapBlockSizeBits;
 	const std::int32_t oy = static_cast<std::int32_t>(bp.y) << kMapBlockSizeBits;
@@ -277,7 +277,7 @@ void scan_block(BlockGetter get, WorldPos minp, WorldPos maxp, BlockPos bp,
 					static_cast<std::int16_t>(oy + ly),
 					static_cast<std::int16_t>(oz + lz),
 				};
-				if (!extra(pos, cid, get)) {
+				if (!pred(pos, cid, get)) {
 					continue;
 				}
 				if constexpr (Compact) {
@@ -297,29 +297,30 @@ void scan_block(BlockGetter get, WorldPos minp, WorldPos maxp, BlockPos bp,
 // Covering mapblocks in Z, Y, X. Each 16^3 is looked up once and
 // scanned as a unit. This is not a world-linear AABB walk, which would
 // hop between snapshots at every 16-node boundary.
-template<bool Compact, bool CountsOnly, typename BlockGetter, typename Extra,
-	typename OnHit>
+template<bool Compact, bool CountsOnly, typename BlockGetter,
+	typename NeighborPredicate, typename OnHit>
 void scan_area_impl(BlockGetter get, WorldPos minp, WorldPos maxp,
 	CidWanted& wanted, std::uint32_t& scanned, std::uint32_t& matches,
-	Extra extra, OnHit on_hit)
+	NeighborPredicate pred, OnHit on_hit)
 {
 	for_each_covering_block(minp, maxp, [&](BlockPos bp) {
 		scan_block<Compact, CountsOnly>(get, minp, maxp, bp, wanted,
-			scanned, matches, extra, on_hit);
+			scanned, matches, pred, on_hit);
 	});
 }
 
-template<bool Compact, typename BlockGetter, typename Extra, typename OnHit>
+template<bool Compact, typename BlockGetter, typename NeighborPredicate,
+	typename OnHit>
 void scan_area_counts(BlockGetter get, WorldPos minp, WorldPos maxp,
 	CidWanted& wanted, std::uint32_t& scanned, std::uint32_t& matches,
-	bool counts_only, Extra extra, OnHit on_hit)
+	bool counts_only, NeighborPredicate pred, OnHit on_hit)
 {
 	if (counts_only) {
 		scan_area_impl<Compact, true>(get, minp, maxp, wanted, scanned,
-			matches, extra, on_hit);
+			matches, pred, on_hit);
 	} else {
 		scan_area_impl<Compact, false>(get, minp, maxp, wanted, scanned,
-			matches, extra, on_hit);
+			matches, pred, on_hit);
 	}
 }
 
@@ -327,22 +328,22 @@ void scan_area_counts(BlockGetter get, WorldPos minp, WorldPos maxp,
 // volume can flip the tradeoff: a huge box favors flags[cid] even for
 // small N, and a tiny box can make the 64k tables more expensive than
 // the scan. Worth measuring if this job is ever a bottleneck.
-template<typename BlockGetter, typename Extra, typename OnHit>
+template<typename BlockGetter, typename NeighborPredicate, typename OnHit>
 void scan_area(BlockGetter get, WorldPos minp, WorldPos maxp, CidWanted& wanted,
 	std::uint32_t& scanned, std::uint32_t& matches, bool counts_only,
-	Extra extra, OnHit on_hit)
+	NeighborPredicate pred, OnHit on_hit)
 {
 	// One-time pick after translate (compact vs dense, and CountsOnly).
 	// Do not test those flags in the voxel loop: that would still be
 	// two algorithms behind a branch, and a pointer cannot unify
-	// list-walk with flags[cid]. Extra stays a template for the same
-	// reason (later under-air jobs).
+	// list-walk with flags[cid]. NeighborPredicate stays a template for
+	// the same reason (later under-air jobs).
 	if (wanted.compact()) {
 		scan_area_counts<true>(get, minp, maxp, wanted, scanned, matches,
-			counts_only, extra, on_hit);
+			counts_only, pred, on_hit);
 	} else {
 		scan_area_counts<false>(get, minp, maxp, wanted, scanned, matches,
-			counts_only, extra, on_hit);
+			counts_only, pred, on_hit);
 	}
 }
 

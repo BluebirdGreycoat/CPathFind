@@ -7,7 +7,7 @@
 //
 // Scan, CID membership, covering-block ensure, and result to_lua live in
 // find_common. This package keeps job/Lua wiring. Later "find under
-// conditions" jobs reuse find_common and replace Extra. Lua copies
+// conditions" jobs reuse find_common and replace NeighborPredicate. Lua copies
 // nodenames as-is; name/group -> CID runs on the worker.
 
 extern "C" {

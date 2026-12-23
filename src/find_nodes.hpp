@@ -6,7 +6,8 @@
 // the Lua `suspended` vs JobReturn.suspend split.
 //
 // Scan and result to_lua live in find_common. Copy this package for later
-// "find nodes under conditions" jobs: reuse find_common and replace Extra.
+// "find nodes under conditions" jobs: reuse find_common and replace
+// NeighborPredicate.
 // Lua copies nodenames as-is; name/group -> CID runs on the worker.
 
 struct lua_State;
