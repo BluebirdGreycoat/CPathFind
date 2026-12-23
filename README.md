@@ -1,8 +1,5 @@
 # CPathFind
 
-Important Notice: this mod is currently being developed. I've also found a bug
-in how data is moved between threads. Be patient while I work on it. 2026/12/22.
-
 ![A found path highlighted as red particles.](cpathfind.png)
 
 CPathFind is a pathfinding library written in C++. The library is meant to hook
