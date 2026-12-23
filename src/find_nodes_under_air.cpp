@@ -17,7 +17,7 @@ extern "C" {
 
 #include "find_nodes_under_air.hpp"
 #include "find_common.hpp"
-#include "map_view.hpp"
+#include "metrics_recorder.hpp"
 #include "worker.hpp"
 #include "l_utils.hpp"
 #include "lua_errors.hpp"
@@ -56,8 +56,7 @@ struct FindUnderAirParams : public MapJob {
 	CidWanted wanted;
 	std::vector<FindHit> hits;
 	std::vector<GroupQuery> groups;
-	std::uint32_t scanned = 0;
-	std::uint32_t matches = 0;
+	MetricsRecorder metrics;
 };
 
 struct FindUnderAirResult {
@@ -81,8 +80,8 @@ FindStats snapshot_stats(const FindUnderAirParams& p)
 
 	s.ms = total_ms;
 	s.work_ms = work_ms;
-	s.scanned = p.scanned;
-	s.matches = p.matches;
+	s.scanned = p.metrics.scanned();
+	s.matches = p.metrics.matches();
 	s.error = p.error;
 
 	return s;
@@ -136,8 +135,9 @@ void scan_area(FindUnderAirParams& p)
 	auto on_hit = [&](std::uint16_t cid, WorldPos pos) {
 		p.hits.push_back(FindHit { cid, pos });
 	};
-	detail::scan_area(p.view, p.minp, p.maxp, p.wanted, p.scanned, p.matches,
-		p.counts_only, UnderAir { &p.view }, on_hit);
+	auto get = [&p](BlockPos bp) { return block_lookup(p, bp); };
+	detail::scan_area(get, p.minp, p.maxp, p.wanted, p.metrics,
+		p.counts_only, UnderAir {}, on_hit);
 }
 
 void find_under_air_main(FindUnderAirParams& p, MapJobResume*)

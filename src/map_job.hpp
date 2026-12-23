@@ -43,6 +43,7 @@ struct MapJob {
 
 private:
 	friend std::optional<NodeInfo> map_lookup(MapJob&, WorldPos);
+	friend const MapBlock* block_lookup(MapJob&, BlockPos);
 	friend void detail::ensure_need_blocks(MapJob&);
 	friend void detail::report_need_blocks(MapJob&);
 	friend void yield_for_blocks(MapJob&);
@@ -63,6 +64,7 @@ private:
 };
 
 std::optional<NodeInfo> map_lookup(MapJob& p, WorldPos pos);
+const MapBlock* block_lookup(MapJob& p, BlockPos bp);
 void mark_block_missing(MapJob& p, BlockPos bp);
 void ensure_block_cuboid(MapJob& p, WorldPos wmin, WorldPos wmax);
 bool have_missing_blocks(MapJob& p);

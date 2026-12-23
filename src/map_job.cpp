@@ -156,4 +156,9 @@ std::optional<NodeInfo> map_lookup(MapJob& p, WorldPos pos)
 	return p.view.index(pos);
 }
 
+const MapBlock* block_lookup(MapJob& p, BlockPos bp)
+{
+	return p.view.block(bp);
+}
+
 } // namespace cpp
