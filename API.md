@@ -1,7 +1,6 @@
 # Public API
 
-Except where noted, all APIs return immediately and do their work in
-the background.
+Except where noted, all APIs are non-blocking.
 
 - `cpathfind.find_path`: Find a path from start to goal.
 - `cpathfind.find_nodes_in_area`: Find matching nodes in an area.
@@ -14,7 +13,7 @@ the background.
 - `cpathfind.find_clusters`: Find face-adjacent clusters of named nodes
   in an area.
 - `cpathfind.push_blocks`: Copy a VoxelManip's mapblocks into the process
-  map cache. This function waits until the copy is complete.
+  map cache. This function blocks until the copy is complete.
 - `cpathfind.evict_blocks`: Drop map-cache entries unused longer than
   the configured timeout (default 30 minutes).
 - `cpathfind.drop_blocks`: Immediately remove listed mapblocks from the
@@ -31,12 +30,10 @@ local job_id, err = cpathfind.find_path(args, on_done, userdata)
 
 Every job takes the same three arguments: `args` (table), `on_done`
 (function), and optional `userdata`. `args` is read immediately and not
-changed. Unknown fields are ignored. Omit anything you do not need
-(`nil`).
+mutated. Unknown fields are ignored. Omit anything you do not need.
 
 Positions are tables with numeric `x`, `y`, `z` from `-32768` to
-`32767`. Use whole-node coordinates. Fractional parts are cut toward
-zero (`1.9` becomes `1`, `-1.9` becomes `-1`).
+`32767`. Use integer coordinates. Fractional parts truncate toward.
 
 ## Immediate returns
 
@@ -82,11 +79,8 @@ working-volume limit). Over that, the callback gets `nil` with
 worker with other jobs; a maximum-size scan keeps a worker until it
 finishes (they still pause if mapblocks are missing).
 
-Matches are listed mapblock by mapblock (Z, then Y, then X). Inside a
-mapblock, X changes first, then Y, then Z.
-
-When the job takes `nodenames`, it is a string or a list of strings with
-no gaps (mix `"mod:node"` and `"group:foo"`). Unknown names and groups
+When the job takes `nodenames`, it is a string or a list of strings
+(`"mod:node"` and `"group:foo"`). Unknown names and groups
 are skipped. A missing or non-string value is API misuse. An empty list
 still calls back with an empty result table, not `nil`.
 
@@ -139,9 +133,8 @@ Can also fail immediately with `"cpathfind: unknown algorithm"` or
 
 - `path`: a list of `{x, y, z}` waypoints, __start first, goal last__.
   Whole numbers unless `centerline` is on and `path_xz > 1`, in which
-  case x/z may be `n+0.5`. Later fields (edge flags, metadata) land on
-  this table. Empty paths and other internal failures all result in the
-  callback receiving `nil`.
+  case x/z may be `n+0.5`. Empty paths and other internal failures all result in
+  the callback receiving `nil`.
 
 Same `start` and `goal`: `result.path` is a single waypoint.
 
