@@ -10,7 +10,6 @@ extern "C" {
 #include <chrono>
 
 namespace cpp {
-using namespace lua;
 
 thread_local JobId WorkerManager::current_job_id_ = 0;
 thread_local JobItem* WorkerManager::current_job_ = nullptr;
@@ -227,6 +226,7 @@ extern "C" {
 
 static int l_resume_job(lua_State* L)
 {
+	using namespace lua;
 	CPATHFIND_LIBRARY_CHECK(L);
 
 	const JobId id = static_cast<JobId>(luaL_checknumber(L, 1));
@@ -238,6 +238,7 @@ static int l_resume_job(lua_State* L)
 
 void register_worker(lua_State* L)
 {
+	using namespace lua;
 	set_cfunction(L, "resume_job", l_resume_job);
 }
 

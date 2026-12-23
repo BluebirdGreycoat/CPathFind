@@ -19,7 +19,6 @@ extern "C" {
 #include <utility>
 
 namespace cpp {
-using namespace lua;
 
 CidLibrary& CidLibrary::instance()
 {
@@ -312,6 +311,7 @@ static int l_load_cid_info(lua_State* L)
 
 void register_cid(lua_State* L)
 {
+	using namespace lua;
 	set_cfunction(L, "load_cid_info", l_load_cid_info);
 }
 

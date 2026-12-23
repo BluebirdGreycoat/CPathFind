@@ -26,9 +26,6 @@ extern "C" {
 #include <cstdint>
 #include <limits>
 
-using cpp::lua::set_cfunction;
-using cpp::lua::set_number_field;
-
 extern "C" {
 
 static int l_initialize(lua_State* L)
@@ -65,6 +62,7 @@ static int l_shutdown(lua_State* L)
 
 static int l_poll_results(lua_State* L)
 {
+	using cpp::lua::set_number_field;
 	auto results = cpp::WorkerManager::instance().drain_results();
 	lua_createtable(L, static_cast<int>(results.size()), 0);
 	int i = 1;
@@ -83,6 +81,7 @@ static int l_poll_results(lua_State* L)
 // Library opener.
 int luaopen_cpathfind(lua_State* L)
 {
+	using cpp::lua::set_cfunction;
 	lua_createtable(L, 0, 21);
 	set_cfunction(L, "initialize", l_initialize);
 	set_cfunction(L, "shutdown", l_shutdown);

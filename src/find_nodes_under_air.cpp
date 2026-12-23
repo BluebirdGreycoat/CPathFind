@@ -37,7 +37,6 @@ extern "C" {
 #include <vector>
 
 namespace cpp {
-using namespace lua;
 namespace {
 
 using neighbor_predicates::UnderAir;
@@ -141,6 +140,7 @@ extern "C" {
 
 static int l_begin_find_nodes_under_air(lua_State* L)
 {
+	using namespace lua;
 	CPATHFIND_LIBRARY_CHECK(L);
 
 	luaL_checktype(L, 1, LUA_TTABLE);
@@ -165,6 +165,7 @@ static int l_begin_find_nodes_under_air(lua_State* L)
 
 void register_find_nodes_under_air(lua_State* L)
 {
+	using namespace lua;
 	set_cfunction(L, "begin_find_nodes_under_air",
 		l_begin_find_nodes_under_air);
 }

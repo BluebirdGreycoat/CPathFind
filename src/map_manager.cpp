@@ -19,7 +19,6 @@ extern "C" {
 #include <vector>
 
 namespace cpp {
-using namespace lua;
 namespace {
 
 std::array<MapNode, kMapBlockNodes> copy_mapblock_nodes(
@@ -198,6 +197,7 @@ static int l_evict_blocks(lua_State* L)
 
 static int l_drop_blocks(lua_State* L)
 {
+	using namespace lua;
 	luaL_checktype(L, 1, LUA_TTABLE);
 	const int n = static_cast<int>(lua_objlen(L, 1));
 	std::vector<BlockPos> pos;
@@ -216,6 +216,7 @@ static int l_drop_blocks(lua_State* L)
 
 void register_map_manager(lua_State* L)
 {
+	using namespace lua;
 	set_cfunction(L, "push_blocks", l_push_blocks);
 	set_cfunction(L, "evict_blocks", l_evict_blocks);
 	set_cfunction(L, "drop_blocks", l_drop_blocks);
