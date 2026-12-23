@@ -66,7 +66,7 @@ static int l_poll_results(lua_State* L)
 	lua_createtable(L, static_cast<int>(results.size()), 0);
 	int i = 1;
 	for (auto& r : results) {
-		lua_createtable(L, 0, 0);
+		lua_createtable(L, 0, 0); // TODO: preallocate table size?
 		r->to_lua(L);
 		r->stats.to_lua(L);
 		lua_setfield(L, -2, "stats");
