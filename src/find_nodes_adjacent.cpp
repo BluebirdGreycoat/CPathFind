@@ -40,13 +40,6 @@ namespace cpp {
 namespace {
 
 using neighbor_predicates::Adjacent;
-using detail::CidWanted;
-using detail::FindHit;
-using detail::FindResult;
-using detail::FindStats;
-using detail::GroupQuery;
-using detail::kApiMisuse;
-using detail::kMaxWorkingVolume;
 
 struct FindAdjacentParams : public MapJob {
 	WorldPos minp {};
@@ -103,11 +96,11 @@ void find_adjacent_post(FindAdjacentParams& p)
 		if (!p.counts_only) {
 			out->result.hits = std::move(p.hits);
 		}
-		detail::copy_wanted_counts(p.wanted, out->result.counts);
+		copy_wanted_counts(p.wanted, out->result.counts);
 	}
 	out->stats = snapshot_stats(p);
 	WorkerManager::instance().post_result(std::move(out),
-		detail::find_to_lua<FindAdjacentResult>);
+		find_to_lua<FindAdjacentResult>);
 }
 
 void finish_ok(FindAdjacentParams& p)
@@ -162,11 +155,11 @@ void scan_area(FindAdjacentParams& p)
 	auto get = [&p](BlockPos bp) { return block_lookup(p, bp); };
 
 	if (p.nearby.compact()) {
-		detail::scan_area(get, p.minp, p.maxp, p.wanted, p.metrics,
+		scan_area(get, p.minp, p.maxp, p.wanted, p.metrics,
 			p.counts_only, Adjacent<true> { &p.nearby }, on_hit);
 	}
 	else {
-		detail::scan_area(get, p.minp, p.maxp, p.wanted, p.metrics,
+		scan_area(get, p.minp, p.maxp, p.wanted, p.metrics,
 			p.counts_only, Adjacent<false> { &p.nearby }, on_hit);
 	}
 }
@@ -177,13 +170,13 @@ void find_adjacent_main(FindAdjacentParams& p, MapJobResume*)
 		finish_error(p);
 		return;
 	}
-	if (detail::aabb_volume(p.minp, p.maxp) > kMaxWorkingVolume) {
+	if (aabb_volume(p.minp, p.maxp) > kMaxWorkingVolume) {
 		p.error = kApiMisuse;
 		finish_error(p);
 		return;
 	}
-	detail::translate_queries(p.queries, p.wanted, p.groups);
-	detail::translate_queries(p.nearby_queries, p.nearby, p.nearby_groups);
+	translate_queries(p.queries, p.wanted, p.groups);
+	translate_queries(p.nearby_queries, p.nearby, p.nearby_groups);
 	ensure_coverage(p);
 	if (have_missing_blocks(p)) {
 		yield_for_blocks(p);
@@ -205,10 +198,10 @@ static int l_begin_find_nodes_adjacent(lua_State* L)
 	set_mapjob_worker(*params, find_adjacent_main);
 	params->minp = check_named_pos(L, 1, "minp");
 	params->maxp = check_named_pos(L, 1, "maxp");
-	detail::sort_aabb(params->minp, params->maxp);
+	sort_aabb(params->minp, params->maxp);
 	if (!copy_named_string_list(L, 1, "nodenames", params->queries)
 		|| !copy_named_string_list(L, 1, "nearby", params->nearby_queries)) {
-		params->error = detail::kApiMisuse;
+		params->error = kApiMisuse;
 	}
 	params->all_positions = optional_bool(L, 1, "all_positions", false);
 	params->counts_only = optional_bool(L, 1, "counts_only", false);

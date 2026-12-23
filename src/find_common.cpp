@@ -18,7 +18,6 @@ extern "C" {
 #include <vector>
 
 namespace cpp {
-namespace detail {
 
 void sort_aabb(WorldPos& minp, WorldPos& maxp)
 {
@@ -46,6 +45,8 @@ std::uint64_t aabb_volume(WorldPos minp, WorldPos maxp)
 			+ 1);
 	return dx * dy * dz;
 }
+
+namespace detail {
 
 bool starts_with_group(std::string_view s)
 {
@@ -122,14 +123,16 @@ void add_group_query(CidWanted& w, std::vector<GroupQuery>& groups,
 	groups.push_back(std::move(g));
 }
 
+} // namespace detail
+
 void translate_queries(const std::vector<std::string>& queries, CidWanted& w,
 	std::vector<GroupQuery>& groups)
 {
 	for (const std::string& q : queries) {
-		if (starts_with_group(q)) {
-			add_group_query(w, groups, q);
+		if (detail::starts_with_group(q)) {
+			detail::add_group_query(w, groups, q);
 		} else {
-			add_named_query(w, q);
+			detail::add_named_query(w, q);
 		}
 	}
 }
@@ -157,6 +160,7 @@ void copy_wanted_counts(const CidWanted& w,
 	}
 }
 
+namespace detail {
 namespace {
 
 void push_stats(lua_State* L, const FindStats& s)

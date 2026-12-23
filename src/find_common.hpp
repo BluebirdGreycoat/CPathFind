@@ -1,10 +1,9 @@
 #pragma once
 
 // Find-nodes scan and result payload shared by find_nodes job packages.
-// Scan templates and CidWanted are worker-thread (no lua_*). Result
-// to_lua runs on the server thread from poll_results. Later "find under
-// conditions" jobs pass a NeighborPredicate from
-// neighbor_predicates.hpp rather than rewriting scan_block.
+// Names that job packages call live in cpp. Scan internals, CID expand
+// helpers, and match_cid stay in cpp::detail. Result to_lua runs on the
+// server thread from poll_results.
 
 #include "cid.hpp"
 #include "mapblock.hpp"
@@ -24,28 +23,25 @@
 struct lua_State;
 
 namespace cpp {
-namespace detail {
 
-// Same cap as engine MAX_WORKING_VOLUME (inclusive AABB).
+// Inclusive AABB voxel cap, same as engine MAX_WORKING_VOLUME.
 constexpr std::uint64_t kMaxWorkingVolume = 150000000ULL;
-// Compact wanted-CID array. Raise this to keep larger specialized groups
-// on the list-walk scan; unique CIDs beyond it promote to the 64k tables.
-constexpr std::size_t kCompactWanted = 8;
-constexpr std::string_view kGroupPrefix = "group:";
+// Job abort string for bad nodenames or oversize AABB (stats.error).
 constexpr std::string_view kApiMisuse = "API misuse";
-// Engine CONTENT_AIR (mapnode.h). Reserved CID, not cid_of("air").
-constexpr std::uint16_t kContentAir = 126;
 
+// One group: query as given (including "group:") and its member CIDs.
 struct GroupQuery {
 	std::string key;
 	std::vector<std::uint16_t> members;
 };
 
+// One wanted voxel: CID and world position, in scan order.
 struct FindHit {
 	std::uint16_t cid = 0;
 	WorldPos pos {};
 };
 
+// Timing and scan counters for the client stats table.
 struct FindStats {
 	std::uint32_t mapblocks = 0;
 	std::uint32_t parks = 0;
@@ -69,24 +65,36 @@ struct FindResult {
 	std::vector<FindHit> hits;
 };
 
+namespace detail {
+
+// Compact wanted-CID array. Raise this to keep larger specialized groups
+// on the list-walk scan; unique CIDs beyond it promote to the 64k tables.
+constexpr std::size_t kCompactWanted = 8;
+constexpr std::string_view kGroupPrefix = "group:";
+// Engine CONTENT_AIR (mapnode.h). Reserved CID, not cid_of("air").
+constexpr std::uint16_t kContentAir = 126;
+
 void find_result_to_lua(lua_State* L, FindResult& r, const FindStats& stats);
 
+} // namespace detail
+
+// Unpack job Result { result, stats } into find_result_to_lua.
 template<typename Result>
 void find_to_lua(lua_State* L, Result& r)
 {
-	find_result_to_lua(L, r.result, r.stats);
+	detail::find_result_to_lua(L, r.result, r.stats);
 }
 
-// Dense 64k tables and the compact CID array live together. Translate
-// starts on the array (specialized groups: lava, chest) and promotes to
-// dense if unique CIDs exceed kCompactWanted. Scan instantiates two
-// loops and picks once; the representations are different algorithms,
-// so they cannot share a pointer and do not branch per voxel.
+// Wanted-CID set: compact list (N <= kCompactWanted) or dense 64k flags.
+// Translate starts compact (specialized groups: lava, chest) and promotes
+// if unique CIDs exceed kCompactWanted. Scan instantiates two loops and
+// picks once; the representations are different algorithms, so they
+// cannot share a pointer and do not branch per voxel.
 struct CidWanted {
 	std::vector<std::uint8_t> flags;
 	std::vector<std::uint32_t> counts;
-	std::array<std::uint16_t, kCompactWanted> list {};
-	std::array<std::uint32_t, kCompactWanted> list_counts {};
+	std::array<std::uint16_t, detail::kCompactWanted> list {};
+	std::array<std::uint32_t, detail::kCompactWanted> list_counts {};
 	std::size_t list_n = 0;
 
 	bool compact() const
@@ -95,18 +103,25 @@ struct CidWanted {
 	}
 };
 
+// Order minp/maxp so min <= max on each axis.
 void sort_aabb(WorldPos& minp, WorldPos& maxp);
+// Inclusive AABB voxel count. Used as the kMaxWorkingVolume cap.
 std::uint64_t aabb_volume(WorldPos minp, WorldPos maxp);
+// Expand nodename / group: strings to CidWanted and GroupQuery on the worker.
+void translate_queries(const std::vector<std::string>& queries, CidWanted& w,
+	std::vector<GroupQuery>& groups);
+// Copy non-zero compact list_counts or dense counts into the result map.
+void copy_wanted_counts(const CidWanted& w,
+	std::unordered_map<std::uint16_t, std::uint32_t>& out);
+
+namespace detail {
+
 bool starts_with_group(std::string_view s);
 void promote_dense(CidWanted& w);
 void mark_wanted(CidWanted& w, std::uint16_t cid);
 void add_named_query(CidWanted& w, std::string_view name);
 void add_group_query(CidWanted& w, std::vector<GroupQuery>& groups,
 	std::string_view query);
-void translate_queries(const std::vector<std::string>& queries, CidWanted& w,
-	std::vector<GroupQuery>& groups);
-void copy_wanted_counts(const CidWanted& w,
-	std::unordered_map<std::uint16_t, std::uint32_t>& out);
 
 // Overlap of local [0, 15] with [minp - origin, maxp - origin] on one
 // axis. origin is world of local 0 (block << 4). Interior blocks get
@@ -237,6 +252,10 @@ void scan_area_counts(BlockGetter get, WorldPos minp, WorldPos maxp,
 	}
 }
 
+} // namespace detail
+
+// Covering-block CID scan. Picks compact vs dense and CountsOnly once
+// after translate. Do not test those flags in the voxel loop.
 // TODO: this pick uses only unique CID count (kCompactWanted). AABB
 // volume can flip the tradeoff: a huge box favors flags[cid] even for
 // small N, and a tiny box can make the 64k tables more expensive than
@@ -252,13 +271,12 @@ void scan_area(BlockGetter get, WorldPos minp, WorldPos maxp, CidWanted& wanted,
 	// list-walk with flags[cid]. NeighborPredicate stays a template for
 	// the same reason (later under-air jobs).
 	if (wanted.compact()) {
-		scan_area_counts<true>(get, minp, maxp, wanted, metrics,
+		detail::scan_area_counts<true>(get, minp, maxp, wanted, metrics,
 			counts_only, pred, on_hit);
 	} else {
-		scan_area_counts<false>(get, minp, maxp, wanted, metrics,
+		detail::scan_area_counts<false>(get, minp, maxp, wanted, metrics,
 			counts_only, pred, on_hit);
 	}
 }
 
-} // namespace detail
 } // namespace cpp
