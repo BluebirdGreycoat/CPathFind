@@ -9,7 +9,6 @@
 #include <limits>
 
 namespace cpp {
-namespace detail {
 namespace neighbor_predicates {
 
 struct AlwaysHit {
@@ -41,7 +40,7 @@ struct UnderAir {
 			return false;
 		}
 		return blk->cid(world_local(above.x), world_local(above.y),
-			world_local(above.z)) == kContentAir;
+			world_local(above.z)) == detail::kContentAir;
 	}
 };
 
@@ -52,7 +51,7 @@ struct UnderAir {
 // BlockGetter is get(BlockPos) -> const MapBlock*.
 template<bool Compact>
 struct Adjacent {
-	const CidWanted* nearby = nullptr;
+	const detail::CidWanted* nearby = nullptr;
 
 	template<typename BlockGetter>
 	bool operator()(WorldPos pos, std::uint16_t, BlockGetter&& get) const
@@ -91,10 +90,10 @@ struct Adjacent {
 			// The choice of whether the "nearby" set is a compact list or a 64k cid
 			// array is made once, when this callable is instantiated. NOT per voxel.
 			if constexpr (Compact) {
-				if (match_cid<true>(*nearby, cid, &i)) {
+				if (detail::match_cid<true>(*nearby, cid, &i)) {
 					return true;
 				}
-			} else if (match_cid<false>(*nearby, cid, &i)) {
+			} else if (detail::match_cid<false>(*nearby, cid, &i)) {
 				return true;
 			}
 		}
@@ -103,5 +102,4 @@ struct Adjacent {
 };
 
 } // namespace neighbor_predicates
-} // namespace detail
 } // namespace cpp

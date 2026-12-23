@@ -45,7 +45,7 @@ using detail::FindStats;
 using detail::GroupQuery;
 using detail::kApiMisuse;
 using detail::kMaxWorkingVolume;
-using detail::neighbor_predicates::UnderAir;
+using neighbor_predicates::UnderAir;
 
 struct FindUnderAirParams : public MapJob {
 	WorldPos minp {};
