@@ -12,6 +12,7 @@ extern "C" {
 #include "dijkstra.hpp"
 #include "echo.hpp"
 #include "echo_coro.hpp"
+#include "find_clusters.hpp"
 #include "find_nodes.hpp"
 #include "find_nodes_adjacent.hpp"
 #include "find_nodes_under_air.hpp"
@@ -84,7 +85,7 @@ static int l_poll_results(lua_State* L)
 int luaopen_cpathfind(lua_State* L)
 {
 	using cpp::lua::set_cfunction;
-	lua_createtable(L, 0, 22);
+	lua_createtable(L, 0, 23);
 	set_cfunction(L, "initialize", l_initialize);
 	set_cfunction(L, "shutdown", l_shutdown);
 	set_cfunction(L, "poll_results", l_poll_results);
@@ -101,6 +102,7 @@ int luaopen_cpathfind(lua_State* L)
 	cpp::register_find_nodes_under_air(L);
 	cpp::register_find_nodes_adjacent(L);
 	cpp::register_find_walkable_surfaces(L);
+	cpp::register_find_clusters(L);
 	return 1;
 }
 

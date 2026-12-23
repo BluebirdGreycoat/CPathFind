@@ -10,6 +10,8 @@ Except where noted, all APIs are non-blocking.
   nodes next to a named neighbor.
 - `cpathfind.find_walkable_surfaces`: Find walkable floors with valid
   body space above them.
+- `cpathfind.find_clusters`: Find 6-dir connected clusters of named
+  nodes in an AABB.
 - `cpathfind.push_blocks`: Copy a VoxelManip's mapblocks into the process
   map cache. This function blocks until the copy is complete.
 - `cpathfind.evict_blocks`: Drop map-cache entries unused longer than
@@ -633,6 +635,142 @@ Operator smoke test (`server` privilege):
 After C++ changes, fully exit Luanti so autobuild remaps `cpathfind.so`.
 A cold cache parks once (`stats.parks == 1`); a repeat of the same AABB
 parks 0 (body size may add mapblock layers past `maxp`).
+
+# cpathfind.find_clusters
+
+High-level non-blocking cluster search. Named nodes in an AABB are
+grouped into 6-dir (face-adjacent) connected components, then filtered
+(for example by minimum size). The work runs asynchronously inside the
+binary. The client callback sees a result envelope (or `nil`) plus stats.
+
+This is not `cluster_find.nearby`: that helper returns one nest cell.
+This job returns every match and every surviving cluster. Mixed
+nodenames in one query are one membership set: stone next to dirt is
+one cluster.
+
+## Call
+
+```lua
+local job_id, err = cpathfind.find_clusters(args, on_done, userdata)
+```
+
+`args` is read immediately; the caller table is not mutated. Unknown keys
+on `args` are ignored.
+
+### Immediate returns
+
+- `job_id` (number): queued. The callback runs later from the poll loop.
+- `nil, err` (string):
+  - `"cpathfind: not loaded"` — native library missing.
+  - `"cpathfind: expected argument table"`
+  - `"cpathfind: expected callback"`
+  - `"cpathfind: failed to queue"` — worker would not accept the job.
+  - `"cpathfind: not initialized"` — library closed.
+
+Bad `minp` / `maxp` / `counts_only` / `min_size` types/ranges __raise__
+(`luaL_error`) instead of returning `nil, err`. Bad `nodenames` (missing,
+not a string, or not a dense string array) and oversize AABB still
+queue; the callback receives `nil` with `stats.error`.
+
+There is no cancel API. Dropping the callback is not supported once posted.
+
+### Callback
+
+```lua
+function on_done(result, userdata, stats)
+```
+
+Called __once__, on the final result only.
+
+- `result`: table, or `nil` on API misuse (bad `nodenames`, oversize AABB)
+  - `positions`: 1-based array of every matching node in scan order,
+    including members of clusters dropped by `min_size`. Integers
+    (engine `v3s16`). Omitted when `counts_only` is true.
+  - `clusters`: dense 1-based array. IDs are 1..N in seed (scan) order
+    after filtering. `#result.clusters` is the surviving count. Each
+    entry is a table:
+    - `count`: member count
+    - `centroid`: `{x, y, z}` integer cell nearest the cluster mean
+      (always a member)
+    - Default: array part is the member `{x, y, z}` tables, the same
+      objects as in `result.positions`. `#result.clusters[id]` equals
+      `result.clusters[id].count`. `centroid` aliases that member.
+    - `counts_only`: no array part and no `result.positions`. Only
+      `count` and `centroid`.
+- `userdata`: the third argument to `find_clusters`, or `nil`.
+- `stats`: table of running totals for that job (see below). Present on
+  success and on `nil` result. `stats.error` is set when `result` is `nil`.
+
+An empty `nodenames` list still yields this table (empty `positions` /
+`clusters`), not `nil`.
+
+## Options (`args`)
+
+Required: `minp`, `maxp`, `nodenames`. Everything else may be omitted
+(`nil`).
+
+Positions are tables with numeric `x`, `y`, `z` in __int16__ range
+(`-32768..32767`). Use integer node coordinates; fractions truncate toward
+zero. `minp` and `maxp` may be given in any order; each axis is sorted.
+
+Inclusive AABB volume must be ≤ 150000000 (engine `MAX_WORKING_VOLUME`).
+Over that the callback receives `nil` with `stats.error` `"API misuse"`.
+A max-size scan can occupy a worker until it finishes: this call does
+not time-slice.
+
+`nodenames` is copied as strings and translated to content ids on the
+worker thread. Unknown names/groups are skipped. A missing or non-string
+`nodenames` value is API misuse (callback `nil`, `stats.error`).
+
+| Field | Default | Notes |
+| --- | --- | --- |
+| `minp` | required | `{x, y, z}` |
+| `maxp` | required | `{x, y, z}` |
+| `nodenames` | required | a string, or an array of strings. Mix of `"mod:node"` and `"group:foo"`. Unknown names/groups are skipped. |
+| `counts_only` | `false` | if true, omit `result.positions` and cluster member arrays; each cluster still has `count` and `centroid`. |
+| `min_size` | `1` | drop clusters with fewer members than this. Integer `1..2^32-1`. |
+
+## Stats
+
+Third callback argument. Counters are job lifetime totals.
+
+| Field | Meaning |
+| --- | --- |
+| `mapblocks` | blocks in this job's map view |
+| `parks` | need-data yields (`0` on a warm cache; `1` on a cold cuboid) |
+| `need` | mapblocks requested on the last park (`0` on finish) |
+| `ms` | wall time from post to this result, includes server delays |
+| `work_ms` | time actually running the scan |
+| `scanned` | voxels visited |
+| `matches` | voxels that matched the CID filter (unfiltered hit count) |
+| `clusters` | surviving clusters after `min_size` |
+| `error` | present on abort (`"API misuse"`); omitted on success |
+
+## Example
+
+```lua
+local job_id, err = cpathfind.find_clusters({
+	minp = {x = 0, y = 0, z = 0},
+	maxp = {x = 15, y = 15, z = 15},
+	nodenames = {"default:stone", "group:tree"},
+	min_size = 2,
+}, function(result, user, stats)
+	if not result then
+		-- stats.error
+		return
+	end
+	-- #result.positions
+	-- result.clusters[1].count
+	-- result.clusters[1].centroid
+	-- result.clusters[1][1] == a table in result.positions
+end, userdata)
+```
+
+Operator smoke test (`server` privilege):
+`/cpathfind_find_clusters [radius] [min_size] [nodenames...]`.
+After C++ changes, fully exit Luanti so autobuild remaps `cpathfind.so`.
+A cold cache parks once (`stats.parks == 1`); a repeat of the same AABB
+parks 0.
 
 # Map cache
 
