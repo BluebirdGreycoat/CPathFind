@@ -25,8 +25,6 @@ extern "C" {
 #include <cmath>
 #include <cstdint>
 #include <limits>
-#include <memory>
-#include <vector>
 
 extern "C" {
 
@@ -64,11 +62,10 @@ static int l_shutdown(lua_State* L)
 
 static int l_poll_results(lua_State* L)
 {
-	std::vector<std::unique_ptr<cpp::JobResult>> results =
-		cpp::WorkerManager::instance().drain_results();
+	auto results = cpp::WorkerManager::instance().drain_results();
 	lua_createtable(L, static_cast<int>(results.size()), 0);
 	int i = 1;
-	for (std::unique_ptr<cpp::JobResult>& r : results) {
+	for (auto& r : results) {
 		lua_createtable(L, 0, 0);
 		r->to_lua(L);
 		r->stats.to_lua(L);
