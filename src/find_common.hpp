@@ -63,13 +63,15 @@ inline bool clip_local(std::int32_t origin, int minp, int maxp, int& lo,
 // overlap. Local z, y, x (x-fastest) so loads are sequential in
 // MapBlock::data() (index = lz * 256 + ly * 16 + lx). WorldPos is
 // origin + local, in int32 so a negative block index << 4 does not wrap
-// MapInt early. NeighborPredicate is a later-job hook (under air). CountsOnly
-// skips OnHit; match_cid still counts. BlockGetter is get(BlockPos) ->
-// const MapBlock*; nullptr means the block is not in the view.
-template<bool Compact, bool CountsOnly, typename BlockGetter, typename Metrics,
-	typename NeighborPredicate, typename OnHit>
+// MapInt early. Match is membership plus tally (MatchCid wraps
+// match_cid; the compact index stays in the functor). NeighborPredicate
+// is a later-job hook (under air). CountsOnly skips OnHit; Match.tally
+// still runs. BlockGetter is get(BlockPos) -> const MapBlock*; nullptr
+// means the block is not in the view.
+template<bool CountsOnly, typename BlockGetter, typename Metrics,
+	typename Match, typename NeighborPredicate, typename OnHit>
 void scan_block(BlockGetter get, WorldPos minp, WorldPos maxp, BlockPos bp,
-	ContentIDList& wanted, Metrics& metrics, NeighborPredicate pred, OnHit on_hit)
+	Match match, Metrics& metrics, NeighborPredicate pred, OnHit on_hit)
 {
 	const std::int32_t ox = static_cast<std::int32_t>(bp.x) << kMapBlockSizeBits;
 	const std::int32_t oy = static_cast<std::int32_t>(bp.y) << kMapBlockSizeBits;
@@ -98,8 +100,7 @@ void scan_block(BlockGetter get, WorldPos minp, WorldPos maxp, BlockPos bp,
 			for (int lx = lx0; lx <= lx1; ++lx, ++node) {
 				metrics.add_scanned();
 				const std::uint16_t cid = node->param0;
-				std::size_t wi = 0;
-				if (!match_cid<Compact>(wanted, cid, &wi)) {
+				if (!match(cid)) {
 					continue;
 				}
 				const WorldPos pos {
@@ -110,11 +111,7 @@ void scan_block(BlockGetter get, WorldPos minp, WorldPos maxp, BlockPos bp,
 				if (!pred(pos, cid, get)) {
 					continue;
 				}
-				if constexpr (Compact) {
-					++wanted.list_counts[wi];
-				} else {
-					++wanted.counts[cid];
-				}
+				match.tally(cid);
 				metrics.add_match();
 				if constexpr (!CountsOnly) {
 					on_hit(cid, pos);
@@ -127,36 +124,49 @@ void scan_block(BlockGetter get, WorldPos minp, WorldPos maxp, BlockPos bp,
 // Covering mapblocks in Z, Y, X. Each 16^3 is looked up once and
 // scanned as a unit. This is not a world-linear AABB walk, which would
 // hop between snapshots at every 16-node boundary.
-template<bool Compact, bool CountsOnly, typename BlockGetter, typename Metrics,
-	typename NeighborPredicate, typename OnHit>
+template<bool CountsOnly, typename BlockGetter, typename Metrics,
+	typename Match, typename NeighborPredicate, typename OnHit>
 void scan_area_impl(BlockGetter get, WorldPos minp, WorldPos maxp,
-	ContentIDList& wanted, Metrics& metrics, NeighborPredicate pred, OnHit on_hit)
+	Match match, Metrics& metrics, NeighborPredicate pred, OnHit on_hit)
 {
 	for_each_covering_block(minp, maxp, [&](BlockPos bp) {
-		scan_block<Compact, CountsOnly>(get, minp, maxp, bp, wanted,
-			metrics, pred, on_hit);
+		scan_block<CountsOnly>(get, minp, maxp, bp, match, metrics, pred,
+			on_hit);
 	});
 }
 
-template<bool Compact, typename BlockGetter, typename Metrics,
+template<typename BlockGetter, typename Metrics, typename Match,
 	typename NeighborPredicate, typename OnHit>
 void scan_area_counts(BlockGetter get, WorldPos minp, WorldPos maxp,
-	ContentIDList& wanted, Metrics& metrics, bool counts_only,
+	Match match, Metrics& metrics, bool counts_only,
 	NeighborPredicate pred, OnHit on_hit)
 {
 	if (counts_only) {
-		scan_area_impl<Compact, true>(get, minp, maxp, wanted, metrics,
-			pred, on_hit);
+		scan_area_impl<true>(get, minp, maxp, match, metrics, pred,
+			on_hit);
 	} else {
-		scan_area_impl<Compact, false>(get, minp, maxp, wanted, metrics,
-			pred, on_hit);
+		scan_area_impl<false>(get, minp, maxp, match, metrics, pred,
+			on_hit);
 	}
 }
 
 } // namespace detail
 
-// Covering-block CID scan. Picks compact vs dense and CountsOnly once
-// after translate. Do not test those flags in the voxel loop.
+// Covering-block CID scan with a Match callable. CountsOnly is picked
+// once; do not test that flag in the voxel loop. Match and
+// NeighborPredicate stay templates for the same reason.
+template<typename BlockGetter, typename Metrics, typename Match,
+	typename NeighborPredicate, typename OnHit>
+void scan_area(BlockGetter get, WorldPos minp, WorldPos maxp, Match match,
+	Metrics& metrics, bool counts_only, NeighborPredicate pred, OnHit on_hit)
+{
+	detail::scan_area_counts(get, minp, maxp, match, metrics, counts_only,
+		pred, on_hit);
+}
+
+// Covering-block CID scan of a ContentIDList. Picks compact vs dense
+// MatchCid and CountsOnly once after translate. Do not test those flags
+// in the voxel loop.
 // TODO: this pick uses only unique CID count (kCompactWanted). AABB
 // volume can flip the tradeoff: a huge box favors flags[cid] even for
 // small N, and a tiny box can make the 64k tables more expensive than
@@ -170,14 +180,17 @@ void scan_area(BlockGetter get, WorldPos minp, WorldPos maxp,
 	// One-time pick after translate (compact vs dense, and CountsOnly).
 	// Do not test those flags in the voxel loop: that would still be
 	// two algorithms behind a branch, and a pointer cannot unify
-	// list-walk with flags[cid]. NeighborPredicate stays a template for
-	// the same reason (later under-air jobs).
+	// list-walk with flags[cid]. MatchCid<true> vs MatchCid<false> are
+	// different types, so the scan instantiates two loops. Match and
+	// NeighborPredicate stay templates for the same reason.
 	if (wanted.compact()) {
-		detail::scan_area_counts<true>(get, minp, maxp, wanted, metrics,
-			counts_only, pred, on_hit);
+		detail::scan_area_counts(get, minp, maxp,
+			detail::MatchCid<true> { wanted }, metrics, counts_only,
+			pred, on_hit);
 	} else {
-		detail::scan_area_counts<false>(get, minp, maxp, wanted, metrics,
-			counts_only, pred, on_hit);
+		detail::scan_area_counts(get, minp, maxp,
+			detail::MatchCid<false> { wanted }, metrics, counts_only,
+			pred, on_hit);
 	}
 }
 

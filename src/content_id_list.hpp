@@ -2,7 +2,8 @@
 
 // ContentIDList stores resolved CIDs compiled from a list of nodename /
 // groupname strings. translate_queries expands those strings on the
-// worker. match_cid and copy_wanted_counts read the compiled set.
+// worker. match_cid, MatchCid, and copy_wanted_counts read the compiled
+// set.
 
 #include <array>
 #include <cstddef>
@@ -66,14 +67,15 @@ void add_group_query(ContentIDList& w, std::vector<GroupQuery>& groups,
 	std::string_view query);
 
 // Compact: linear walk of the CID list. Dense: flags[cid]. Compile-time
-// Compact picks one algorithm. Does not increment counts; scan_block
-// counts after NeighborPredicate so a later under-air reject does not
-// tally.
+// Compact picks one algorithm. Does not increment counts; MatchCid
+// tallies after NeighborPredicate so a later under-air reject does not
+// count.
 //
 // i is an out-parameter for the compact path only. On a compact hit it
-// writes the index into w.list so the caller can ++w.list_counts[*i]
+// writes the index into w.list so MatchCid can ++w.list_counts[*i]
 // without walking the list again. Dense membership is flags[cid] and
-// does not write *i. i must not be null.
+// does not write *i. i must not be null. Adjacent still calls this for
+// membership and ignores i.
 template<bool Compact>
 bool match_cid(const ContentIDList& w, std::uint16_t cid, std::size_t* i)
 {
@@ -89,6 +91,29 @@ bool match_cid(const ContentIDList& w, std::uint16_t cid, std::size_t* i)
 		return w.flags[cid] != 0;
 	}
 }
+
+// CID-list Match for scan_block. The compact index stays here so the
+// scan loop does not need it. operator() is membership; tally runs
+// after NeighborPredicate so a later under-air reject does not count.
+template<bool Compact>
+struct MatchCid {
+	ContentIDList& wanted;
+	std::size_t i = 0;
+
+	bool operator()(std::uint16_t cid)
+	{
+		return match_cid<Compact>(wanted, cid, &i);
+	}
+
+	void tally(std::uint16_t cid)
+	{
+		if constexpr (Compact) {
+			++wanted.list_counts[i];
+		} else {
+			++wanted.counts[cid];
+		}
+	}
+};
 
 } // namespace detail
 
