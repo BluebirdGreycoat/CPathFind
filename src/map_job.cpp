@@ -21,18 +21,18 @@ extern "C" {
 namespace cpp {
 namespace {
 
-struct MapJobResult {
+struct MapJobResult : JobResult {
 	bool suspended = false;
 	std::vector<BlockPos> need_blocks;
-};
 
-void result_to_lua(lua_State* L, MapJobResult& r)
-{
-	lua_pushboolean(L, r.suspended);
-	lua_setfield(L, -2, "suspended");
-	push_block_array(L, r.need_blocks);
-	lua_setfield(L, -2, "need_blocks");
-}
+	void to_lua(lua_State* L) override
+	{
+		lua_pushboolean(L, suspended);
+		lua_setfield(L, -2, "suspended");
+		push_block_array(L, need_blocks);
+		lua_setfield(L, -2, "need_blocks");
+	}
+};
 
 } // namespace
 
@@ -76,7 +76,7 @@ void report_need_blocks(MapJob& p)
 	auto out = std::make_unique<MapJobResult>();
 	out->need_blocks = p.need_blocks;
 	out->suspended = true;
-	WorkerManager::instance().post_result(std::move(out), result_to_lua);
+	WorkerManager::instance().post_result(std::move(out));
 }
 
 } // namespace detail

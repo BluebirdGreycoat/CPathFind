@@ -90,7 +90,7 @@ struct BiAStarParams : public MapJob {
 	}
 };
 
-struct BiAStarResult {
+struct BiAStarResult : JobResult {
 	WorldPos start;
 	WorldPos goal;
 	bool suspended = false;
@@ -100,6 +100,24 @@ struct BiAStarResult {
 	HeuristicKind heuristic = HeuristicKind::Default;
 	float heuristic_weight = kDefaultHeuristicWeight;
 	SidePickKind side_pick = SidePickKind::Cardinality;
+
+	void to_lua(lua_State* L) override
+	{
+		push_xyz(L, start.x, start.y, start.z);
+		lua_setfield(L, -2, "start");
+		push_xyz(L, goal.x, goal.y, goal.z);
+		lua_setfield(L, -2, "goal");
+		push_pos_array(L, path);
+		lua_setfield(L, -2, "path");
+		lua_pushlstring(L, fail.data(), fail.size());
+		lua_setfield(L, -2, "fail");
+		lua_pushstring(L, heuristic_name(heuristic));
+		lua_setfield(L, -2, "heuristic");
+		lua_pushnumber(L, heuristic_weight);
+		lua_setfield(L, -2, "heuristic_weight");
+		lua_pushstring(L, side_pick_name(side_pick));
+		lua_setfield(L, -2, "side_pick");
+	}
 };
 
 OpenNode make_open_fwd(float g, WorldPos pos, const BiAStarParams& p)
@@ -243,24 +261,6 @@ void reconstruct_path(BiAStarParams& p)
 	}
 }
 
-void biastar_to_lua(lua_State* L, BiAStarResult& r)
-{
-	push_xyz(L, r.start.x, r.start.y, r.start.z);
-	lua_setfield(L, -2, "start");
-	push_xyz(L, r.goal.x, r.goal.y, r.goal.z);
-	lua_setfield(L, -2, "goal");
-	push_pos_array(L, r.path);
-	lua_setfield(L, -2, "path");
-	lua_pushlstring(L, r.fail.data(), r.fail.size());
-	lua_setfield(L, -2, "fail");
-	lua_pushstring(L, heuristic_name(r.heuristic));
-	lua_setfield(L, -2, "heuristic");
-	lua_pushnumber(L, r.heuristic_weight);
-	lua_setfield(L, -2, "heuristic_weight");
-	lua_pushstring(L, side_pick_name(r.side_pick));
-	lua_setfield(L, -2, "side_pick");
-}
-
 void biastar_post(BiAStarParams& p)
 {
 	auto out = std::make_unique<BiAStarResult>();
@@ -271,7 +271,7 @@ void biastar_post(BiAStarParams& p)
 	out->side_pick = p.opts.side_pick;
 	out->path = p.path;
 	out->fail = p.fail;
-	WorkerManager::instance().post_result(std::move(out), biastar_to_lua);
+	WorkerManager::instance().post_result(std::move(out));
 }
 
 void finish_fail(BiAStarParams& p, std::string reason)

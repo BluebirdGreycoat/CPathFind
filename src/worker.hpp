@@ -51,12 +51,20 @@ struct JobItem {
 	JobId id = 0;
 };
 
-struct JobResult {
-	using PayloadPtr = std::unique_ptr<void, void(*)(void*)>;
-	PayloadPtr payload {nullptr, +[](void*) {}};
-	std::function<void(lua_State* L, void* payload)> to_lua;
+class JobResult {
+public:
+	JobResult() = default;
+	virtual ~JobResult() = default;
+	JobResult(const JobResult&) = delete;
+	JobResult& operator=(const JobResult&) = delete;
+
+	virtual void to_lua(lua_State* L) = 0;
+
 	StatsTable stats;
 	JobId job_id = 0;
+protected:
+	JobResult(JobResult&&) = default;
+	JobResult& operator=(JobResult&&) = default;
 };
 
 // This class is a Meyer Singleton.
@@ -76,10 +84,9 @@ public:
 
 	// A single job may `post_result` multiple times if it's doing long-running
 	// work that can produce intermediate results.
-	template<typename T, typename F>
-	bool post_result(std::unique_ptr<T> payload, F fn);
+	bool post_result(std::unique_ptr<JobResult> payload);
 
-	std::vector<JobResult> drain_results();
+	std::vector<std::unique_ptr<JobResult>> drain_results();
 
 private:
 	WorkerManager() = default;
@@ -107,7 +114,7 @@ private:
 	std::unordered_set<JobId> in_flight_;
 
 	std::mutex results_mu_;
-	std::queue<JobResult> results_;
+	std::queue<std::unique_ptr<JobResult>> results_;
 };
 
 template<typename T>
@@ -134,30 +141,6 @@ PostStatus WorkerManager::post_job(std::unique_ptr<T> params,
 	}
 	jobs_cv_.notify_one();
 	return {true, id};
-}
-
-template<typename T, typename F>
-bool WorkerManager::post_result(std::unique_ptr<T> payload, F fn)
-{
-	if (closed_.load(std::memory_order_acquire) || !payload) {
-		return false;
-	}
-	T* raw = payload.release();
-	JobResult result;
-	result.job_id = current_job_id_;
-	result.payload = JobResult::PayloadPtr(raw, [](void* p) {
-		delete static_cast<T*>(p);
-	});
-	result.to_lua = [fn = std::move(fn)](lua_State* L, void* p) {
-		fn(L, *static_cast<T*>(p));
-	};
-	fill_worker_stats(result.stats);
-	collect_stats(result.stats);
-	{
-		std::lock_guard<std::mutex> lock(results_mu_);
-		results_.push(std::move(result));
-	}
-	return true;
 }
 
 // Module table must be at stack top. Adds this manager's Lua fields.

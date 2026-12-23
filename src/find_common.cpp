@@ -46,14 +46,14 @@ std::uint64_t aabb_volume(WorldPos minp, WorldPos maxp)
 	return dx * dy * dz;
 }
 
-void find_result_to_lua(lua_State* L, FindResult& r)
+void FindResult::to_lua(lua_State* L)
 {
 	CidLibrary& lib = CidLibrary::instance();
 	const int result_i = lua_gettop(L);
 
-	lua_createtable(L, 0, static_cast<int>(r.counts.size()));
-	if (r.counts_only) {
-		for (const auto& kv : r.counts) {
+	lua_createtable(L, 0, static_cast<int>(counts.size()));
+	if (counts_only) {
+		for (const auto& kv : counts) {
 			const std::string_view name = lib.name(kv.first);
 			if (name.empty()) {
 				continue;
@@ -65,8 +65,8 @@ void find_result_to_lua(lua_State* L, FindResult& r)
 	} else {
 		const int nodes_i = lua_gettop(L);
 		int pos_i = 0;
-		if (r.all_positions) {
-			lua_createtable(L, static_cast<int>(r.hits.size()), 0);
+		if (all_positions) {
+			lua_createtable(L, static_cast<int>(hits.size()), 0);
 			pos_i = lua_gettop(L);
 		}
 
@@ -74,9 +74,9 @@ void find_result_to_lua(lua_State* L, FindResult& r)
 		// is stored in result.positions (scan order) and in result.nodes[name]
 		// (lua_pushvalue alias, not a second allocation).
 		std::unordered_map<std::uint16_t, int> name_len;
-		name_len.reserve(r.counts.size());
+		name_len.reserve(counts.size());
 		int flat_i = 0;
-		for (const FindHit& hit : r.hits) {
+		for (const FindHit& hit : hits) {
 			const std::string_view name = lib.name(hit.cid);
 			if (name.empty()) {
 				continue;
@@ -91,7 +91,7 @@ void find_result_to_lua(lua_State* L, FindResult& r)
 			if (lua_type(L, -1) == LUA_TNIL) {
 				lua_pop(L, 1);
 				std::uint32_t hint = 0;
-				if (const auto it = r.counts.find(hit.cid); it != r.counts.end()) {
+				if (const auto it = counts.find(hit.cid); it != counts.end()) {
 					hint = it->second;
 				}
 				lua_createtable(L, static_cast<int>(hint), 0);
@@ -109,11 +109,11 @@ void find_result_to_lua(lua_State* L, FindResult& r)
 	}
 	lua_setfield(L, result_i, "nodes");
 
-	lua_createtable(L, 0, static_cast<int>(r.groups.size()));
-	for (const GroupQuery& g : r.groups) {
+	lua_createtable(L, 0, static_cast<int>(groups.size()));
+	for (const GroupQuery& g : groups) {
 		std::uint32_t n = 0;
 		for (std::uint16_t cid : g.members) {
-			if (const auto it = r.counts.find(cid); it != r.counts.end()) {
+			if (const auto it = counts.find(cid); it != counts.end()) {
 				n += it->second;
 			}
 		}

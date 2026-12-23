@@ -76,8 +76,7 @@ void find_under_air_post(FindUnderAirParams& p)
 		}
 		copy_wanted_counts(p.wanted, out->counts);
 	}
-	WorkerManager::instance().post_result(std::move(out),
-		find_result_to_lua);
+	WorkerManager::instance().post_result(std::move(out));
 }
 
 void finish_ok(FindUnderAirParams& p)

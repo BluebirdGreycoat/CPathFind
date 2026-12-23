@@ -32,24 +32,24 @@ struct EchoParams {
 	int suspends = 0;
 };
 
-struct EchoResult {
+struct EchoResult : JobResult {
 	std::string player;
 	std::string text;
 	int suspends = 0;
 	bool suspended = false;
-};
 
-void echo_to_lua(lua_State* L, EchoResult& r)
-{
-	lua_pushlstring(L, r.player.data(), r.player.size());
-	lua_setfield(L, -2, "player");
-	lua_pushlstring(L, r.text.data(), r.text.size());
-	lua_setfield(L, -2, "text");
-	lua_pushnumber(L, static_cast<lua_Number>(r.suspends));
-	lua_setfield(L, -2, "suspends");
-	lua_pushboolean(L, r.suspended);
-	lua_setfield(L, -2, "suspended");
-}
+	void to_lua(lua_State* L) override
+	{
+		lua_pushlstring(L, player.data(), player.size());
+		lua_setfield(L, -2, "player");
+		lua_pushlstring(L, text.data(), text.size());
+		lua_setfield(L, -2, "text");
+		lua_pushnumber(L, static_cast<lua_Number>(suspends));
+		lua_setfield(L, -2, "suspends");
+		lua_pushboolean(L, suspended);
+		lua_setfield(L, -2, "suspended");
+	}
+};
 
 JobReturn echo_post(EchoParams& p, bool park)
 {
@@ -58,7 +58,7 @@ JobReturn echo_post(EchoParams& p, bool park)
 	out->text = p.text;
 	out->suspends = p.suspends;
 	out->suspended = park;
-	WorkerManager::instance().post_result(std::move(out), echo_to_lua);
+	WorkerManager::instance().post_result(std::move(out));
 	return {.suspend = park};
 }
 

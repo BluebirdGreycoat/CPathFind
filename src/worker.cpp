@@ -190,9 +190,24 @@ void WorkerManager::fill_worker_stats(StatsTable& t)
 	t.set("parks", rt.parks);
 }
 
-std::vector<JobResult> WorkerManager::drain_results()
+bool WorkerManager::post_result(std::unique_ptr<JobResult> payload)
 {
-	std::vector<JobResult> out;
+	if (closed_.load(std::memory_order_acquire) || !payload) {
+		return false;
+	}
+	payload->job_id = current_job_id_;
+	fill_worker_stats(payload->stats);
+	collect_stats(payload->stats);
+	{
+		std::lock_guard<std::mutex> lock(results_mu_);
+		results_.push(std::move(payload));
+	}
+	return true;
+}
+
+std::vector<std::unique_ptr<JobResult>> WorkerManager::drain_results()
+{
+	std::vector<std::unique_ptr<JobResult>> out;
 	std::lock_guard<std::mutex> lock(results_mu_);
 	out.reserve(results_.size());
 	while (!results_.empty()) {
