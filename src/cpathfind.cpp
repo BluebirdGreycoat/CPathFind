@@ -69,9 +69,10 @@ static int l_poll_results(lua_State* L)
 	for (auto& r : results) {
 		lua_createtable(L, 0, 0); // TODO: preallocate table size?
 		r->to_lua(L);
-		r->stats.to_lua(L);
+		cpp::detail::to_lua(L, *r);
 		lua_setfield(L, -2, "stats");
-		set_number_field(L, "id", static_cast<lua_Number>(r->job_id));
+		set_number_field(L, "id",
+			static_cast<lua_Number>(cpp::detail::job_id(*r)));
 		lua_rawseti(L, -2, i);
 		++i;
 	}
