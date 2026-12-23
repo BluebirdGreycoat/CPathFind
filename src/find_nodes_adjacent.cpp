@@ -18,6 +18,7 @@ extern "C" {
 
 #include "find_nodes_adjacent.hpp"
 #include "find_common.hpp"
+#include "metrics_recorder.hpp"
 #include "worker.hpp"
 #include "l_utils.hpp"
 #include "lua_errors.hpp"
@@ -59,8 +60,7 @@ struct FindAdjacentParams : public MapJob {
 	std::vector<FindHit> hits;
 	std::vector<GroupQuery> groups;
 	std::vector<GroupQuery> nearby_groups;
-	std::uint32_t scanned = 0;
-	std::uint32_t matches = 0;
+	MetricsRecorder metrics;
 };
 
 struct FindAdjacentResult {
@@ -84,8 +84,8 @@ FindStats snapshot_stats(const FindAdjacentParams& p)
 
 	s.ms = total_ms;
 	s.work_ms = work_ms;
-	s.scanned = p.scanned;
-	s.matches = p.matches;
+	s.scanned = p.metrics.scanned();
+	s.matches = p.metrics.matches();
 	s.error = p.error;
 
 	return s;
@@ -161,11 +161,11 @@ void scan_area(FindAdjacentParams& p)
 	auto get = [&p](BlockPos bp) { return block_lookup(p, bp); };
 
 	if (p.nearby.compact()) {
-		detail::scan_area(get, p.minp, p.maxp, p.wanted, p.scanned, p.matches,
+		detail::scan_area(get, p.minp, p.maxp, p.wanted, p.metrics,
 			p.counts_only, Adjacent<true> { &p.nearby }, on_hit);
 	}
 	else {
-		detail::scan_area(get, p.minp, p.maxp, p.wanted, p.scanned, p.matches,
+		detail::scan_area(get, p.minp, p.maxp, p.wanted, p.metrics,
 			p.counts_only, Adjacent<false> { &p.nearby }, on_hit);
 	}
 }

@@ -235,11 +235,10 @@ struct Adjacent {
 // int16 early. NeighborPredicate is a later-job hook (under air). CountsOnly skips
 // OnHit; match_cid still counts. BlockGetter is get(BlockPos) ->
 // const MapBlock*; nullptr means the block is not in the view.
-template<bool Compact, bool CountsOnly, typename BlockGetter,
+template<bool Compact, bool CountsOnly, typename BlockGetter, typename Metrics,
 	typename NeighborPredicate, typename OnHit>
 void scan_block(BlockGetter get, WorldPos minp, WorldPos maxp, BlockPos bp,
-	CidWanted& wanted, std::uint32_t& scanned, std::uint32_t& matches,
-	NeighborPredicate pred, OnHit on_hit)
+	CidWanted& wanted, Metrics& metrics, NeighborPredicate pred, OnHit on_hit)
 {
 	const std::int32_t ox = static_cast<std::int32_t>(bp.x) << kMapBlockSizeBits;
 	const std::int32_t oy = static_cast<std::int32_t>(bp.y) << kMapBlockSizeBits;
@@ -266,7 +265,7 @@ void scan_block(BlockGetter get, WorldPos minp, WorldPos maxp, BlockPos bp,
 				(lz * kMapBlockSize + ly) * kMapBlockSize + lx0);
 			const MapNode* node = data.data() + row;
 			for (int lx = lx0; lx <= lx1; ++lx, ++node) {
-				++scanned;
+				metrics.add_scanned();
 				const std::uint16_t cid = node->param0;
 				std::size_t wi = 0;
 				if (!match_cid<Compact>(wanted, cid, wi)) {
@@ -285,7 +284,7 @@ void scan_block(BlockGetter get, WorldPos minp, WorldPos maxp, BlockPos bp,
 				} else {
 					++wanted.counts[cid];
 				}
-				++matches;
+				metrics.add_match();
 				if constexpr (!CountsOnly) {
 					on_hit(cid, pos);
 				}
@@ -297,30 +296,29 @@ void scan_block(BlockGetter get, WorldPos minp, WorldPos maxp, BlockPos bp,
 // Covering mapblocks in Z, Y, X. Each 16^3 is looked up once and
 // scanned as a unit. This is not a world-linear AABB walk, which would
 // hop between snapshots at every 16-node boundary.
-template<bool Compact, bool CountsOnly, typename BlockGetter,
+template<bool Compact, bool CountsOnly, typename BlockGetter, typename Metrics,
 	typename NeighborPredicate, typename OnHit>
 void scan_area_impl(BlockGetter get, WorldPos minp, WorldPos maxp,
-	CidWanted& wanted, std::uint32_t& scanned, std::uint32_t& matches,
-	NeighborPredicate pred, OnHit on_hit)
+	CidWanted& wanted, Metrics& metrics, NeighborPredicate pred, OnHit on_hit)
 {
 	for_each_covering_block(minp, maxp, [&](BlockPos bp) {
 		scan_block<Compact, CountsOnly>(get, minp, maxp, bp, wanted,
-			scanned, matches, pred, on_hit);
+			metrics, pred, on_hit);
 	});
 }
 
-template<bool Compact, typename BlockGetter, typename NeighborPredicate,
-	typename OnHit>
+template<bool Compact, typename BlockGetter, typename Metrics,
+	typename NeighborPredicate, typename OnHit>
 void scan_area_counts(BlockGetter get, WorldPos minp, WorldPos maxp,
-	CidWanted& wanted, std::uint32_t& scanned, std::uint32_t& matches,
-	bool counts_only, NeighborPredicate pred, OnHit on_hit)
+	CidWanted& wanted, Metrics& metrics, bool counts_only,
+	NeighborPredicate pred, OnHit on_hit)
 {
 	if (counts_only) {
-		scan_area_impl<Compact, true>(get, minp, maxp, wanted, scanned,
-			matches, pred, on_hit);
+		scan_area_impl<Compact, true>(get, minp, maxp, wanted, metrics,
+			pred, on_hit);
 	} else {
-		scan_area_impl<Compact, false>(get, minp, maxp, wanted, scanned,
-			matches, pred, on_hit);
+		scan_area_impl<Compact, false>(get, minp, maxp, wanted, metrics,
+			pred, on_hit);
 	}
 }
 
@@ -328,10 +326,10 @@ void scan_area_counts(BlockGetter get, WorldPos minp, WorldPos maxp,
 // volume can flip the tradeoff: a huge box favors flags[cid] even for
 // small N, and a tiny box can make the 64k tables more expensive than
 // the scan. Worth measuring if this job is ever a bottleneck.
-template<typename BlockGetter, typename NeighborPredicate, typename OnHit>
+template<typename BlockGetter, typename Metrics, typename NeighborPredicate,
+	typename OnHit>
 void scan_area(BlockGetter get, WorldPos minp, WorldPos maxp, CidWanted& wanted,
-	std::uint32_t& scanned, std::uint32_t& matches, bool counts_only,
-	NeighborPredicate pred, OnHit on_hit)
+	Metrics& metrics, bool counts_only, NeighborPredicate pred, OnHit on_hit)
 {
 	// One-time pick after translate (compact vs dense, and CountsOnly).
 	// Do not test those flags in the voxel loop: that would still be
@@ -339,10 +337,10 @@ void scan_area(BlockGetter get, WorldPos minp, WorldPos maxp, CidWanted& wanted,
 	// list-walk with flags[cid]. NeighborPredicate stays a template for
 	// the same reason (later under-air jobs).
 	if (wanted.compact()) {
-		scan_area_counts<true>(get, minp, maxp, wanted, scanned, matches,
+		scan_area_counts<true>(get, minp, maxp, wanted, metrics,
 			counts_only, pred, on_hit);
 	} else {
-		scan_area_counts<false>(get, minp, maxp, wanted, scanned, matches,
+		scan_area_counts<false>(get, minp, maxp, wanted, metrics,
 			counts_only, pred, on_hit);
 	}
 }

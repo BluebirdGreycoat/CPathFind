@@ -17,6 +17,7 @@ extern "C" {
 
 #include "find_nodes.hpp"
 #include "find_common.hpp"
+#include "metrics_recorder.hpp"
 #include "worker.hpp"
 #include "l_utils.hpp"
 #include "lua_errors.hpp"
@@ -54,8 +55,7 @@ struct FindNodesParams : public MapJob {
 	CidWanted wanted;
 	std::vector<FindHit> hits;
 	std::vector<GroupQuery> groups;
-	std::uint32_t scanned = 0;
-	std::uint32_t matches = 0;
+	MetricsRecorder metrics;
 };
 
 struct FindNodesResult {
@@ -79,8 +79,8 @@ FindStats snapshot_stats(const FindNodesParams& p)
 
 	s.ms = total_ms;
 	s.work_ms = work_ms;
-	s.scanned = p.scanned;
-	s.matches = p.matches;
+	s.scanned = p.metrics.scanned();
+	s.matches = p.metrics.matches();
 	s.error = p.error;
 
 	return s;
@@ -123,7 +123,7 @@ void scan_area(FindNodesParams& p)
 		p.hits.push_back(FindHit { cid, pos });
 	};
 	auto get = [&p](BlockPos bp) { return block_lookup(p, bp); };
-	detail::scan_area(get, p.minp, p.maxp, p.wanted, p.scanned, p.matches,
+	detail::scan_area(get, p.minp, p.maxp, p.wanted, p.metrics,
 		p.counts_only, AlwaysHit {}, on_hit);
 }
 
