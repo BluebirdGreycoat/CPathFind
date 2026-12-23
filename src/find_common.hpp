@@ -26,8 +26,6 @@ namespace cpp {
 
 // Inclusive AABB voxel cap, same as engine MAX_WORKING_VOLUME.
 constexpr std::uint64_t kMaxWorkingVolume = 150000000ULL;
-// Job abort string for bad nodenames or oversize AABB (stats.error).
-constexpr std::string_view kApiMisuse = "API misuse";
 
 // One group: query as given (including "group:") and its member CIDs.
 struct GroupQuery {

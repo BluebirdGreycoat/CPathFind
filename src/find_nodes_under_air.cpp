@@ -15,6 +15,7 @@ extern "C" {
 #include <lauxlib.h>
 }
 
+#include "common.hpp"
 #include "find_nodes_under_air.hpp"
 #include "find_common.hpp"
 #include "neighbor_predicates.hpp"
