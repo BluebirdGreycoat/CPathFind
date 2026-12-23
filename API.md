@@ -1,19 +1,20 @@
 # Public API
 
-Except where noted, all APIs are non-blocking.
+Except where noted, all APIs return immediately and do their work in
+the background.
 
 - `cpathfind.find_path`: Find a path from start to goal.
-- `cpathfind.find_nodes_in_area`: Find matching nodes in an AABB.
+- `cpathfind.find_nodes_in_area`: Find matching nodes in an area.
 - `cpathfind.find_nodes_in_area_under_air`: Same as `find_nodes_in_area`,
   but only nodes with air above them.
 - `cpathfind.find_nodes_adjacent`: Same as `find_nodes_in_area`, but only
   nodes next to a named neighbor.
 - `cpathfind.find_walkable_surfaces`: Find walkable floors with valid
   body space above them.
-- `cpathfind.find_clusters`: Find 6-dir connected clusters of named
-  nodes in an AABB.
+- `cpathfind.find_clusters`: Find face-adjacent clusters of named nodes
+  in an area.
 - `cpathfind.push_blocks`: Copy a VoxelManip's mapblocks into the process
-  map cache. This function blocks until the copy is complete.
+  map cache. This function waits until the copy is complete.
 - `cpathfind.evict_blocks`: Drop map-cache entries unused longer than
   the configured timeout (default 30 minutes).
 - `cpathfind.drop_blocks`: Immediately remove listed mapblocks from the
@@ -30,33 +31,33 @@ local job_id, err = cpathfind.find_path(args, on_done, userdata)
 
 Every job takes the same three arguments: `args` (table), `on_done`
 (function), and optional `userdata`. `args` is read immediately and not
-mutated. Unknown keys are ignored. Omit anything you do not need
+changed. Unknown fields are ignored. Omit anything you do not need
 (`nil`).
 
-Positions are tables with numeric `x`, `y`, `z` in __int16__ range
-(`-32768..32767`). Use integer node coordinates; fractions truncate
-toward zero.
+Positions are tables with numeric `x`, `y`, `z` from `-32768` to
+`32767`. Use whole-node coordinates. Fractional parts are cut toward
+zero (`1.9` becomes `1`, `-1.9` becomes `-1`).
 
 ## Immediate returns
 
-- `job_id` (number): queued. The callback runs later from the poll loop.
+- `job_id` (number): accepted. The callback runs later.
 - `nil, err` (string):
-  - `"cpathfind: not loaded"` — native library missing.
+  - `"cpathfind: not loaded"` — compiled library missing.
   - `"cpathfind: expected argument table"`
   - `"cpathfind: expected callback"`
-  - `"cpathfind: failed to queue"` — worker would not accept the job.
+  - `"cpathfind: failed to queue"` — the worker would not accept the job.
   - `"cpathfind: not initialized"` — library closed.
 
 A job may list extra immediate errors.
 
-Bad field types/ranges on `args` __raise__ a Lua error instead of
-returning `nil, err`. Do not pass malformed arguments.
+Bad field types or out-of-range values on `args` __throw a Lua error__
+instead of returning `nil, err`. Do not pass malformed arguments.
 
-Some mistakes still queue. The callback then gets `result = nil` and
-`stats.error` `"API misuse"` (bad `nodenames`, oversize AABB).
+Some mistakes still get accepted. The callback then gets `result = nil`
+and `stats.error` `"API misuse"` (bad `nodenames`, area too large).
 
-There is no cancel API. Dropping the callback is not supported once
-posted.
+There is no way to cancel a job. Dropping the callback is not supported
+once the job is posted.
 
 ## Callback
 
@@ -64,7 +65,7 @@ posted.
 function on_done(result, userdata, stats)
 ```
 
-Called __once__, on the final result only.
+Called __once__, when the job is finished.
 
 - `result`: a table, or `nil` (no path, or API misuse). Shape is per job.
 - `userdata`: the third argument, or `nil`.
@@ -74,79 +75,82 @@ Called __once__, on the final result only.
 
 `find_nodes_in_area`, `find_nodes_in_area_under_air`,
 `find_nodes_adjacent`, `find_walkable_surfaces`, and `find_clusters`
-share an AABB (`minp`, `maxp`, any order). Inclusive volume must be
-≤ 150000000 (engine `MAX_WORKING_VOLUME`). Over that, the callback gets
-`nil` with `stats.error` `"API misuse"`. These scans do not time-slice;
-a max-size scan occupies a worker until it finishes.
+share a box (`minp`, `maxp`, either corner first). Both corners are
+included. The box may contain at most 150000000 nodes (the engine
+working-volume limit). Over that, the callback gets `nil` with
+`stats.error` `"API misuse"`. These scans do not pause to share the
+worker with other jobs; a maximum-size scan keeps a worker until it
+finishes (they still pause if mapblocks are missing).
 
-Hits are listed in mapblock Z, Y, X then local z, y, x (x-fastest).
+Matches are listed mapblock by mapblock (Z, then Y, then X). Inside a
+mapblock, X changes first, then Y, then Z.
 
-When the job takes `nodenames`, it is a string or a dense string array
-(mix `"mod:node"` and `"group:foo"`). Unknown names/groups are skipped.
-A missing or non-string value is API misuse. An empty list still
-callbacks an empty result table, not `nil`.
+When the job takes `nodenames`, it is a string or a list of strings with
+no gaps (mix `"mod:node"` and `"group:foo"`). Unknown names and groups
+are skipped. A missing or non-string value is API misuse. An empty list
+still calls back with an empty result table, not `nil`.
 
 # Stats
 
-Every job callback receives a `stats` table of job-lifetime totals. It is
+Every job callback receives a `stats` table of totals for that job. It is
 present on success and on `nil` result.
 
 | Field | Meaning |
 | --- | --- |
-| `mapblocks` | blocks in this job's map view |
-| `parks` | need-data or time-slice yields (`0` on a warm cache) |
-| `need` | mapblocks requested on the last park (`0` on finish) |
-| `ms` | wall time from post to this result, includes server delays |
-| `work_ms` | time actually running the job |
-| `hits` / `misses` | map-view index found vs missing |
-| `cache_hits` / `cache_misses` | pull from the process map cache vs miss |
-| `last_hits` | last-block shortcut |
+| `mapblocks` | mapblocks this job has loaded |
+| `parks` | times the job paused for missing map data or to share the worker (`0` if the cache already had the blocks) |
+| `need` | mapblocks requested on the last pause (`0` when finished) |
+| `ms` | wall-clock milliseconds from queue to this result, including server delays |
+| `work_ms` | milliseconds actually running the job |
+| `hits` / `misses` | lookups that found vs did not find a block among those this job has loaded |
+| `cache_hits` / `cache_misses` | found in the process map cache vs not |
+| `last_hits` | lookups that reused the last mapblock |
 
-Jobs add extra keys, listed in each function.
+Jobs add extra fields, listed in each function.
 
 __Path Jobs__:
 
 | Field | Meaning |
 | --- | --- |
-| `open` | discovered nodes not yet expanded (`Bidirectional A*` sums both sides; a join node counts twice) |
+| `open` | nodes found but not yet expanded (`Bidirectional A*` adds both searches; a meeting point counts twice) |
 | `closed` | same as `expansions` |
-| `heap` | lazy open-set size (`Bidirectional A*` sums both heaps) |
-| `expansions` | fully resolved closes (`Bidirectional A*`: sum of both searches) |
+| `heap` | pending-queue size (`Bidirectional A*` adds both queues) |
+| `expansions` | nodes the search has finished (`Bidirectional A*`: both searches added together) |
 | `path_len` | waypoint count (`0` if `result` is `nil`) |
 
 __Scan Jobs__:
 
 | Field | Meaning |
 | --- | --- |
-| `scanned` | voxels visited |
-| `matches` | voxels that matched the job's filter (`find_walkable_surfaces`: floors that passed walkable + bodyspace; `find_clusters`: unfiltered CID hits) |
-| `clusters` | `find_clusters` only: surviving clusters after `min_size` |
-| `error` | present on abort (`"API misuse"`); omitted on success |
+| `scanned` | nodes visited |
+| `matches` | nodes that matched (`find_walkable_surfaces`: floors that passed walkable plus body space; `find_clusters`: matches before dropping small clusters) |
+| `clusters` | `find_clusters` only: clusters left after `min_size` |
+| `error` | set when the job failed (`"API misuse"`); omitted on success |
 
 # cpathfind.find_path
 
-Find a path from start to goal. Not `core.find_path`: it does not block,
-and it has no `"A*_noprefetch"` algorithm.
+Find a path from start to goal. This is not `core.find_path`: it does
+not block the server, and it has no `"A*_noprefetch"` algorithm.
 
-Extra immediate `nil, err`: `"cpathfind: unknown algorithm"`,
+Can also fail immediately with `"cpathfind: unknown algorithm"` or
 `"cpathfind: expected centerline"`.
 
 `result` is `nil` if no path, otherwise a table:
 
-- `path`: 1-based array of `{x, y, z}` node waypoints, __start first,
-  goal last__. Integers (engine `v3s16`) unless `centerline` is on and
-  `path_xz > 1`, in which case x/z may be `n+0.5`.
-  Later keys (edge flags, metadata) land on this table. Empty paths and
-  other internal failures all result in the callback receiving `nil`.
+- `path`: a list of `{x, y, z}` waypoints, __start first, goal last__.
+  Whole numbers unless `centerline` is on and `path_xz > 1`, in which
+  case x/z may be `n+0.5`. Later fields (edge flags, metadata) land on
+  this table. Empty paths and other internal failures all result in the
+  callback receiving `nil`.
 
 Same `start` and `goal`: `result.path` is a single waypoint.
 
-If `start` or `goal` is not itself a standable/climbable origin but lies
-inside the body prism of a nearby one (`path_xz` × `path_height` AABB),
-it is replaced by the nearest such origin. The callback `result.path` is
-still __start first, goal last__ after that snap.
+If `start` or `goal` is not itself a node you can stand or climb at, but
+sits inside the body of a nearby one (`path_xz` × `path_height` box), it
+is moved to the nearest such node. The callback `result.path` is still
+__start first, goal last__ after that move.
 
-Extra `stats` keys: `open`, `closed`, `heap`, `expansions`, `path_len`.
+Extra `stats` fields: `open`, `closed`, `heap`, `expansions`, `path_len`.
 
 ## Options (`args`)
 
@@ -162,49 +166,51 @@ Required: `start`, `goal`, `algorithm`. Everything else may be omitted
 | `max_drop` | `1` | integer `0..32` |
 | `path_height` | `1` | body cells above the waypoint, integer `1..16` |
 | `path_xz` | `1` | footprint width/depth, integer `1..16` |
-| `centerline` | `false` | shift finished waypoints to the XZ body center. No-op when `path_xz` is 1 |
+| `centerline` | `false` | shift finished waypoints to the XZ body center. Does nothing when `path_xz` is 1 |
 | `dangerous_paths` | `false` | allow liquid / hurt as floor or body |
-| `diagonal_paths` | `false` | same-Y 8-dir (ground) or 26-dir (flying) |
-| `closed_diagonals` | `true` | skip closed-corner squeezes; no-op if `diagonal_paths` is off |
-| `closed_verticals` | `true` | skip vertical L-squeezes on jump/drop |
-| `enable_climbing` | `false` | ground only: emit `±Y` climb neighbors |
-| `jump_climb` | `true` | jump from a climbable non-standable pose |
-| `jump_drop` | `true` | drop from a climbable non-standable pose |
-| `flying_paths` | `false` | air lattice instead of ground jump/drop/climb |
-| `heuristic` | auto | `A*` and `Bidirectional A*`; Dijkstra parses and ignores |
+| `diagonal_paths` | `false` | same-height diagonals on ground, or 26-direction steps when flying |
+| `closed_diagonals` | `true` | skip blocked-corner squeezes; does nothing if `diagonal_paths` is off |
+| `closed_verticals` | `true` | skip L-shaped vertical squeezes on jump/drop |
+| `enable_climbing` | `false` | ground only: also consider straight up/down climb steps |
+| `jump_climb` | `true` | jump from a climbable node you cannot stand on |
+| `jump_drop` | `true` | drop from a climbable node you cannot stand on |
+| `flying_paths` | `false` | fly through air instead of walking on floors (no jump/drop/climb) |
+| `heuristic` | auto | `A*` and `Bidirectional A*`; Dijkstra reads this and ignores it |
 | `step_cost` | `"Fixed"` | `A*`, `Bidirectional A*`, and Dijkstra |
-| `heuristic_weight` | `1` | `A*` and `Bidirectional A*`; Dijkstra parses and ignores |
-| `side_pick` | `"Cardinality"` | `Bidirectional A*` only; `A*` and Dijkstra parse and ignore |
+| `heuristic_weight` | `1` | `A*` and `Bidirectional A*`; Dijkstra reads this and ignores it |
+| `side_pick` | `"Cardinality"` | `Bidirectional A*` only; `A*` and Dijkstra read this and ignore it |
 | `max_expansions` | `50000` | integer `0..2^32-1` |
-| `expansions_per_slice` | `4096` | integer `1..2^32-1`; yield the worker after this many closes |
+| `expansions_per_slice` | `4096` | integer `1..2^32-1`; pause after this many finished nodes so other jobs can run |
 | `search_distance` | `0` | integer `0..65535`; `0` = unlimited |
-| `avoid_positions` | none | dense array of `{x, y, z}`; those nodes are do-not-enter |
+| `avoid_positions` | none | list of `{x, y, z}`; those nodes are blocked |
 
 ### Neighborhood
 
-__Ground__ (`flying_paths` false): standable cells (walkable floor under a
-`path_height` × `path_xz` body). Same-Y steps are 4-dir, or 8-dir when
-`diagonal_paths` is on. Jump/drop are 4-dir cardinal XZ per Y offset in
-`[-max_drop, -1] ∪ [1, max_jump]`. Climb is pure `±Y` when `enable_climbing`
-is on. Typical walk: stand at a ladder base, then climb.
+__Ground__ (`flying_paths` false): nodes you can stand on (walkable floor
+under a `path_height` × `path_xz` body). Same-height steps are the four
+cardinals, or eight directions when `diagonal_paths` is on. Jump and drop
+are the four cardinals for each height offset in
+`[-max_drop, -1] ∪ [1, max_jump]`. Climb is straight up/down when
+`enable_climbing` is on. Typical walk: stand at a ladder base, then climb.
 
-__Flying__ (`flying_paths` true): exclusive of that ground lattice. 6-dir unit
-steps, or 26-dir when `diagonal_paths` is on. Jump/drop/climb offsets are not
-mixed in. Destinations use body space only (no floor).
+__Flying__ (`flying_paths` true): instead of that ground movement. Six
+directions (the four cardinals plus up/down), or 26 directions when
+`diagonal_paths` is on. Jump, drop, and climb are not mixed in.
+Destinations need body space only (no floor).
 
-`closed_diagonals` on ground skips a same-Y diagonal whose two adjacent body
-columns both fail standable. On flying 26-dir it skips a multi-axis step that
-clips the unit box.
+`closed_diagonals` on ground skips a same-height diagonal whose two
+adjacent body columns both fail as standing spots. On flying 26-direction
+movement it skips a multi-axis step that clips the one-node box.
 
-Ground hDiag4 and flying 26-dir also require the destination and every
-clipped body cell to allow cid `corner_entry` (on for every node except
-doors). Cardinal neighbors (card4, air6, jump/drop, climb) do not consult
-that flag.
+Ground diagonals and flying 26-direction steps also require that the
+destination and every body cell the step clips through allow corner
+entry (on for every node except doors). Straight steps (cardinals, flying
+up/down, jump/drop, climb) do not check that.
 
 ### `step_cost`
 
 - omit / `"Fixed"`: every neighbor costs `1`.
-- `"Euclidean"`: 3D length of the `WorldPos` delta (cardinal `1`, face diagonal
+- `"Euclidean"`: 3D length of the step (cardinal `1`, face diagonal
   `√2`, a jump like `(1,3,0)` ~`3.16`).
 - Unknown names error.
 
@@ -212,92 +218,100 @@ that flag.
 
 Valid strings are "Manhattan", "Chebyshev", "Distance".
 
-Omitting this lets the algorithm choose a default. The string `"Default"` is not
-accepted. Unknown names raise an error. Inadmissible names for the current
-neighborhood settings reverts to auto.
+Omitting this lets the algorithm choose a default. The string `"Default"`
+is not accepted. Unknown names throw an error. Names that can overestimate
+for the current movement settings fall back to auto.
 
-__Fixed auto:__ flying 6-dir Manhattan; flying 26-dir Chebyshev; ground
-jump/drop. Flying 26-dir bans Manhattan and Distance. Ground bans Distance;
-Manhattan unless 4-dir and `max_jump=max_drop=1`; Chebyshev unless
-`max_jump=max_drop=1`.
+__Fixed auto:__ flying 6-direction Manhattan; flying 26-direction
+Chebyshev; ground jump/drop. Flying 26-direction bans Manhattan and
+Distance. Ground bans Distance; Manhattan unless cardinal-only and
+`max_jump=max_drop=1`; Chebyshev unless `max_jump=max_drop=1`.
 
-__Euclidean auto:__ flying 6-dir Manhattan, otherwise Distance. Chebyshev and
-Distance always allowed. Manhattan only if 6-connected (flying 4/6-dir, or
-ground 4-dir with `max_jump=max_drop=1`).
+__Euclidean auto:__ flying 6-direction Manhattan, otherwise Distance.
+Chebyshev and Distance always allowed. Manhattan only if every step is
+along a single axis (flying without diagonals, or ground cardinal-only
+with `max_jump=max_drop=1`).
 
-Dijkstra errors on an unknown `heuristic` string, otherwise ignores the field.
+Dijkstra errors on an unknown `heuristic` string, otherwise ignores the
+field.
 
 `Bidirectional A*` uses the same resolved heuristic in both directions.
-The backward search estimates start→n in G (`heuristic(start, n)`), which
-matters for Default ground auto when `max_jump ≠ max_drop`.
+The backward search estimates start→n as `heuristic(start, n)`, which
+matters when the heuristic is chosen automatically on the ground and
+`max_jump ≠ max_drop`.
 
 ### `heuristic_weight` (`A*` and `Bidirectional A*`)
 
-omit / `1`: classic `A*` (`f = g + h`). `>1`: weighted `A*` (`f = g + w*h`); fewer
-expansions, not guaranteed shortest. Must be finite and `> 0`. Typical game
-weights `1.5`–`3`. Dijkstra ignores this. Weighted `Bidirectional A*` uses the
-same inflated f on both sides and does not claim `C*`.
+omit / `1`: classic `A*` (`f = g + h`). `>1`: weighted `A*`
+(`f = g + w*h`); fewer expansions, not guaranteed shortest. Must be
+finite and `> 0`. Typical game weights `1.5`–`3`. Dijkstra ignores this.
+Weighted `Bidirectional A*` uses the same inflated estimate on both
+sides and is not guaranteed to find a shortest path.
 
 ### `side_pick` (`Bidirectional A*`)
 
-Which search to expand next. Each pick still expands that side's min-`f`
-node. Omit / `"Cardinality"`: Pohl's smaller OPEN (unexpanded discovered
-nodes, not lazy heap size). Ties go forward.
+Which search to expand next. Each pick still expands that side's lowest
+estimated-cost node. Omit / `"Cardinality"`: the side with fewer nodes
+still waiting to be expanded (not the raw queue length). Ties go
+forward.
 
 Valid strings are `"Cardinality"`, `"Alternating"`, `"Min-f"`, `"Min-g"`.
-The string `"Default"` is not accepted. Unknown names raise an error. `A*` and
-Dijkstra error on an unknown `side_pick` string, otherwise ignore the field.
+The string `"Default"` is not accepted. Unknown names throw an error.
+`A*` and Dijkstra error on an unknown `side_pick` string, otherwise
+ignore the field.
 
 | String | Policy |
 | --- | --- |
-| `"Cardinality"` | smaller unexpanded frontier (Pohl 1971 BHPA) |
+| `"Cardinality"` | smaller number of waiting nodes |
 | `"Alternating"` | round-robin; one expansion each side |
-| `"Min-f"` | side whose current top `f` is smaller |
-| `"Min-g"` | side whose current top `g` is smaller |
+| `"Min-f"` | side whose current best estimated cost is smaller |
+| `"Min-g"` | side whose current best distance-so-far is smaller |
 
-`"Min-f"` treats both fringes as one best-first queue and can starve a small
-disconnected start while a vast goal plain keeps producing lower `f`.
-`"Cardinality"` and `"Alternating"` do not. `"Min-g"` compares the `g` of each
-side's current min-`f` node (the heap top), not a second min-`g` heap.
+`"Min-f"` treats both sides as one best-first queue and can starve a
+small disconnected start while a vast goal plain keeps producing lower
+estimates. `"Cardinality"` and `"Alternating"` do not. `"Min-g"` compares
+the distance-so-far of each side's current best estimated-cost node (the
+front of that queue), not a second queue ordered by distance-so-far.
 
 ### `max_expansions`
 
-Hard cap on fully resolved closes. Hitting the cap finishes as no path (`nil`
-in the callback): that means you flooded the zone, not that the map failed to
-load. Ground searches sit on a 2D sheet so `50000` is usually plenty; flying
-26-dir fills a 3D volume and can burn it on a modest path length. Raise the
-cap or use `heuristic_weight > 1` for long flying queries.
+Hard cap on nodes the search is allowed to finish. Hitting the cap
+finishes as no path (`nil` in the callback): that means you searched too
+many nodes, not that the map failed to load. Ground searches stay on
+floors so `50000` is usually plenty; flying 26-direction fills volume and
+can burn it on a modest path length. Raise the cap or use
+`heuristic_weight > 1` for long flying queries.
 
 ### `expansions_per_slice`
 
-Max expansions on one worker slice before the job yields the pool thread.
-Defaults to `4096` if not set. Smaller values cause a pathfind job to yield more
-frequently during a search (so other jobs can run); larger values finish
-a long search faster (if the cache is warm) at the expense of temporarily
-hogging a worker thread.
+Max nodes finished on one worker turn before the job pauses so other
+jobs can run. Defaults to `4096` if not set. Smaller values pause more
+often; larger values finish a long search faster (if the cache already
+has the blocks) at the expense of keeping a worker busy.
 
 ### `search_distance`
 
-Similar to Luanti `searchdistance`: the path must stay inside a cuboid,
-AABB(`start`, `goal`) grown by this padding on all six sides. `1` confines
-search between start and goal. omit / `0`: no cuboid prune.
+Similar to Luanti `searchdistance`: the path must stay inside a box
+around `start` and `goal`, grown by this padding on all six sides. `1`
+confines search between start and goal. omit / `0`: no box limit.
 
 Unlike `core.find_path`, this argument is optional.
 
 ### `avoid_positions`
 
-omit / `nil` / `{}`: no extra blocked nodes. Otherwise a dense 1-based array of
-`{x, y, z}` int16 node coordinates (same as `start` / `goal`). Duplicate
-positions are ignored.
+omit / `nil` / `{}`: no extra blocked nodes. Otherwise a list of
+`{x, y, z}` node coordinates (same as `start` / `goal`) with no gaps.
+Duplicate positions are ignored.
 
-Each listed node is __do-not-enter__: not floor, not body, not climb, even when
-`dangerous_paths` is on. The path will route around them, or fail if they close
-every corridor. Coordinates must be exact. Rasterize entity collision (and any
-other positions you want the path to route around) into the list.
+Each listed node is blocked: not floor, not body, not climb, even when
+`dangerous_paths` is on. The path will route around them, or fail if they
+close every corridor. Coordinates must be exact. Turn entity collision
+(and any other positions you want the path to avoid) into this list of
+nodes.
 
-Do not put `start` or `goal` in the set: seed then fails and the callback gets
-`nil`. When pathing _to_ an entity, omit that entity’s cells or use an adjacent
-goal.
+Do not put `start` or `goal` in the set: the search then fails and the
+callback gets `nil`. When pathing _to_ an entity, omit that entity's
+cells or use an adjacent goal.
 
 ## Example
 
@@ -320,27 +334,27 @@ end, userdata)
 
 # cpathfind.find_nodes_in_area
 
-Find matching nodes in an AABB. Not `core.find_nodes_in_area`: it always
-returns positions grouped by nodename (no `grouped` flag), it includes
-group totals, and missing mapblocks are loaded through the map cache
-instead of treated as `ignore`.
+Find matching nodes in an area. This is not `core.find_nodes_in_area`:
+it always returns positions grouped by nodename (no `grouped` flag), it
+includes group totals, and missing mapblocks are loaded through the map
+cache instead of treated as `ignore`.
 
-`result` is `nil` on API misuse (bad `nodenames`, oversize AABB),
+`result` is `nil` on API misuse (bad `nodenames`, area too large),
 otherwise:
 
-- `nodes`: only for names with hits (missing key means 0).
-  - Default: `{ ["mod:stone"] = { {x, y, z}, ... }, ... }`. Integers
-    (engine `v3s16`). Count of a name is `#result.nodes[name]`.
+- `nodes`: only for names with hits (missing field means 0).
+  - Default: `{ ["mod:stone"] = { {x, y, z}, ... }, ... }`. Whole-node
+    coordinates. Count of a name is `#result.nodes[name]`.
   - `counts_only`: `{ ["mod:stone"] = 12, ... }` (a number, not a
     position list). Count of a name is `result.nodes[name] or 0`.
 - `groups`: `{ ["group:tree"] = 4, ... }` keyed by the query string as
   given. Requested groups appear even at 0.
 - `positions`: present only if `all_positions` is true and
-  `counts_only` is not. A 1-based array of every hit in scan order.
-  Each `{x, y, z}` is the **same table** as in `result.nodes[name]`,
-  not a copy.
+  `counts_only` is not. A list of every hit in scan order. Each
+  `{x, y, z}` is the **same table** as in `result.nodes[name]`, not a
+  copy.
 
-Extra `stats` keys: `scanned`, `matches`, and `error` when `result` is
+Extra `stats` fields: `scanned`, `matches`, and `error` when `result` is
 `nil`.
 
 ## Options (`args`)
@@ -352,8 +366,8 @@ Required: `minp`, `maxp`, `nodenames`. Everything else may be omitted
 | --- | --- | --- |
 | `minp` | required | `{x, y, z}` |
 | `maxp` | required | `{x, y, z}` |
-| `nodenames` | required | a string, or an array of strings. Mix of `"mod:node"` and `"group:foo"`. Unknown names/groups are skipped. |
-| `all_positions` | `false` | if true, `result.positions` is a flat array of every hit. Each entry aliases the table already stored under `result.nodes`. Ignored when `counts_only` is true. |
+| `nodenames` | required | a string, or a list of strings. Mix of `"mod:node"` and `"group:foo"`. Unknown names/groups are skipped. |
+| `all_positions` | `false` | if true, `result.positions` is a flat list of every hit. Each entry is the same table already stored under `result.nodes`. Ignored when `counts_only` is true. |
 | `counts_only` | `false` | if true, the callback gets counts only: `result.nodes[name]` is a number, `groups` is unchanged, and no position tables are stored or returned. |
 
 ## Example
@@ -378,17 +392,17 @@ end, userdata)
 # cpathfind.find_nodes_in_area_under_air
 
 Same as `find_nodes_in_area`, except a wanted node counts only when the
-node at `(x, y+1, z)` is air (`CONTENT_AIR`). `y+1` is read even when it
-sits above `maxp`; the volume cap is still the node AABB, not the extra
+node at `(x, y+1, z)` is air. That node one above is read even when it
+sits above `maxp`; the size limit is still the node box, not the extra
 row.
 
-Not `core.find_nodes_in_area_under_air`: it returns grouped `nodes` /
-`groups` / optional `positions` (not a flat position list), it supports
-`counts_only`, and missing mapblocks are loaded through the map cache.
-The engine also skips nodes that **are** air; this API does not — if
-`"air"` is in `nodenames`, stacked air matches.
+This is not `core.find_nodes_in_area_under_air`: it returns grouped
+`nodes` / `groups` / optional `positions` (not a flat position list), it
+supports `counts_only`, and missing mapblocks are loaded through the map
+cache. The engine also skips nodes that **are** air; this API does not —
+if `"air"` is in `nodenames`, stacked air matches.
 
-Same options and extra `stats` keys as `find_nodes_in_area`.
+Same options and extra `stats` fields as `find_nodes_in_area`.
 
 ## Example
 
@@ -411,20 +425,20 @@ end, userdata)
 # cpathfind.find_nodes_adjacent
 
 Same as `find_nodes_in_area`, except a wanted node counts only when
-**any** of its six cardinal neighbors (`±X`, `±Y`, `±Z`, no diagonals)
-matches `nearby`. One matching neighbor is enough. Neighbors are read
-even when they sit outside `minp`/`maxp`; the volume cap is still the
-node AABB, not the one-node shell.
+**any** of its six face neighbors (east/west, up/down, north/south, no
+diagonals) matches `nearby`. One matching neighbor is enough. Neighbors
+are read even when they sit outside `minp`/`maxp`; the size limit is
+still the node box, not the extra layer around it.
 
 `result.groups` is keyed from `nodenames` only. Nearby `group:` queries
-are a predicate, not counted groups.
+are a yes/no test, not counted groups.
 
-`nearby` is required (same type as `nodenames`: a string or dense string
-array, including `group:`). Missing or bad-type `nearby` is API misuse.
-An empty `nearby` list (or all unknown names) still yields the result
-table with no hits, not `nil`.
+`nearby` is required (same type as `nodenames`: a string or list of
+strings with no gaps, including `group:`). Missing or wrong-type
+`nearby` is API misuse. An empty `nearby` list (or all unknown names)
+still yields the result table with no hits, not `nil`.
 
-Same extra `stats` keys as `find_nodes_in_area`.
+Same extra `stats` fields as `find_nodes_in_area`.
 
 ## Example
 
@@ -449,25 +463,25 @@ end, userdata)
 
 Find walkable floors that have valid body space above them. This is not
 a find-nodes job: there is no `nodenames` filter and the callback is not
-`nodes` / `groups`. A hit is a walkable node **P** in the AABB whose
-standing origin `(P.x, P.y+1, P.z)` passes the pathfinder's
-`valid_bodyspace` for the given body size. The returned positions are
-the floors, not the standing origins.
+`nodes` / `groups`. A hit is a walkable floor **P** in the area whose
+standing node `(P.x, P.y+1, P.z)` has enough empty space for a body of
+the given size. The returned positions are the floors, not the standing
+nodes.
 
-`result` is `nil` on API misuse (oversize AABB), otherwise:
+`result` is `nil` on API misuse (area too large), otherwise:
 
-- `positions`: 1-based array of `{x, y, z}` floor nodes in scan order.
-  Integers (engine `v3s16`). Empty if nothing matched. Later keys land
+- `positions`: a list of `{x, y, z}` floor nodes in scan order.
+  Whole-node coordinates. Empty if nothing matched. Later fields land
   on this table.
 
-Body size may extend the mapblocks loaded outside the AABB (`+X`/`+Z` by
-`path_xz - 1`, `+Y` by `path_height`) so the bodyspace check never misses
-a required block. The volume cap is still the node AABB.
+Body size may load mapblocks outside the area (`+X`/`+Z` by
+`path_xz - 1`, `+Y` by `path_height`) so the body-space check never
+misses a required block. The size limit is still the node box.
 
 Jump, drop, climb, flying, diagonals, `avoid_positions`, and `pass_doors`
 are ignored.
 
-Extra `stats` keys: `scanned`, `matches`, and `error` when `result` is
+Extra `stats` fields: `scanned`, `matches`, and `error` when `result` is
 `nil`.
 
 ## Options (`args`)
@@ -501,31 +515,33 @@ end, userdata)
 
 # cpathfind.find_clusters
 
-Group named nodes in an AABB into 6-dir (face-adjacent) connected
-components, then filter (for example by minimum size). Not
-`cluster_find.nearby`: that helper returns one nest cell. This job
-returns every match and every surviving cluster. Mixed nodenames in one
-query are one membership set: stone next to dirt is one cluster.
+Group named nodes in an area into clusters of nodes that touch on a face
+(not only a corner or edge), then filter (for example by minimum size).
+This is not `cluster_find.nearby`: that helper returns one nest cell.
+This job returns every match and every cluster that survives the filter.
+Mixed nodenames in one query are one group: stone next to dirt is one
+cluster.
 
-`result` is `nil` on API misuse (bad `nodenames`, oversize AABB),
+`result` is `nil` on API misuse (bad `nodenames`, area too large),
 otherwise:
 
-- `positions`: 1-based array of every matching node in scan order,
-  including members of clusters dropped by `min_size`. Integers
-  (engine `v3s16`). Omitted when `counts_only` is true.
-- `clusters`: dense 1-based array. IDs are 1..N in seed (scan) order
-  after filtering. `#result.clusters` is the surviving count. Each
-  entry is a table:
+- `positions`: a list of every matching node in scan order, including
+  members of clusters dropped by `min_size`. Whole-node coordinates.
+  Omitted when `counts_only` is true.
+- `clusters`: a list with no gaps. IDs are 1..N in the order clusters
+  were first found, after filtering. `#result.clusters` is the surviving
+  count. Each entry is a table:
   - `count`: member count
-  - `centroid`: `{x, y, z}` integer cell nearest the cluster mean
+  - `centroid`: `{x, y, z}` integer cell nearest the cluster average
     (always a member)
-  - Default: array part is the member `{x, y, z}` tables, the same
+  - Default: numbered members are the `{x, y, z}` tables, the same
     objects as in `result.positions`. `#result.clusters[id]` equals
-    `result.clusters[id].count`. `centroid` aliases that member.
-  - `counts_only`: no array part and no `result.positions`. Only
+    `result.clusters[id].count`. `centroid` is the same table as that
+    member.
+  - `counts_only`: no numbered members and no `result.positions`. Only
     `count` and `centroid`.
 
-Extra `stats` keys: `scanned`, `matches`, `clusters`, and `error` when
+Extra `stats` fields: `scanned`, `matches`, `clusters`, and `error` when
 `result` is `nil`.
 
 ## Options (`args`)
@@ -537,8 +553,8 @@ Required: `minp`, `maxp`, `nodenames`. Everything else may be omitted
 | --- | --- | --- |
 | `minp` | required | `{x, y, z}` |
 | `maxp` | required | `{x, y, z}` |
-| `nodenames` | required | a string, or an array of strings. Mix of `"mod:node"` and `"group:foo"`. Unknown names/groups are skipped. |
-| `counts_only` | `false` | if true, omit `result.positions` and cluster member arrays; each cluster still has `count` and `centroid`. |
+| `nodenames` | required | a string, or a list of strings. Mix of `"mod:node"` and `"group:foo"`. Unknown names/groups are skipped. |
+| `counts_only` | `false` | if true, omit `result.positions` and cluster member lists; each cluster still has `count` and `centroid`. |
 | `min_size` | `1` | drop clusters with fewer members than this. Integer `1..2^32-1`. |
 
 ## Example
@@ -563,10 +579,11 @@ end, userdata)
 
 # Map cache
 
-Process-lifetime 16³ MapBlock snapshots. Jobs read this cache and yield
-whenever a block they need is missing. (The cache and supporting Lua-side
-mod code is responsible for fetching blocks from the server.) These APIs
-pre-warm or invalidate the cache.
+A cache of 16×16×16 mapblock snapshots that lasts until the server
+stops. Jobs read this cache and pause whenever a block they need is
+missing. (The cache and supporting Lua-side mod code is responsible for
+fetching blocks from the server.) These APIs fill the cache ahead of
+time or drop entries.
 
 If the map cache is modified while a job holds a snapshot of its blocks,
 that job continues to use its existing snapshot until completion.
@@ -578,20 +595,22 @@ that job continues to use its existing snapshot until completion.
 local ok, err = cpathfind.push_blocks(vm)
 ```
 
-Copies __every__ aligned 16³ tile in `vm` into the cache. There is no
-BlockPos argument; extra VoxelManip coverage is ingested, not ignored. A
-same BlockPos replaces the previous snapshot.
+Copies __every__ complete 16×16×16 mapblock in `vm` into the cache.
+There is no mapblock-position argument; extra VoxelManip coverage is
+copied, not ignored. A later copy of the same mapblock replaces the
+previous snapshot.
 
-`vm` is engine `VoxelManip` userdata. `VoxelManip:read_from_map` always
-covers complete mapblocks (one node still yields volume 4096). Unaligned
-extents __raise__. An empty vm is a no-op.
+`vm` is an engine VoxelManip. `VoxelManip:read_from_map` always covers
+complete mapblocks (one node still yields volume 4096). If the extents
+are not aligned to mapblocks, this __throws a Lua error__. An empty
+VoxelManip does nothing.
 
 ### Returns
 
 - `true`: inserted (or nothing to insert).
-- `nil, "cpathfind: not loaded"` — native library missing.
+- `nil, "cpathfind: not loaded"` — compiled library missing.
 
-A malformed `vm` __raises__ a Lua error.
+A malformed `vm` __throws a Lua error__.
 
 ## `cpathfind.evict_blocks`
 
@@ -601,8 +620,8 @@ local ok, err = cpathfind.evict_blocks()
 
 Drops cache entries whose last access time is older than
 `cpathfind.MAPCACHE_TIMEOUT` seconds (default **1800**, 30 minutes;
-minimum 60). In-flight pathfind jobs keep their block snapshots until
-they're done with them.
+minimum 60). Jobs that are still running keep their block snapshots
+until they are done with them.
 
 The mod already runs this every 60s (via `minetest.after`). Changing
 the timeout requires a restart.
@@ -610,7 +629,7 @@ the timeout requires a restart.
 ### Returns
 
 - `true`
-- `nil, "cpathfind: not loaded"` — native library missing.
+- `nil, "cpathfind: not loaded"` — compiled library missing.
 
 ## `cpathfind.drop_blocks`
 
@@ -618,13 +637,15 @@ the timeout requires a restart.
 local ok, err = cpathfind.drop_blocks(positions)
 ```
 
-Erases the listed keys immediately. `positions` is a dense 1-based array of
-`{x, y, z}` __mapblock__ coordinates (floor-div by 16; node `-1` is block
-`-1`), int16 range (`-32768..32767`). Fractions truncate toward zero. These
-are not node coordinates; `core.get_position_from_hash` on
-`register_on_mapblocks_changed` hashes is already BlockPos.
+Erases those mapblocks immediately. `positions` is a list of `{x, y, z}`
+__mapblock__ coordinates (node coordinates divided by 16, rounding
+down; node `-1` is block `-1`) from `-32768` to `32767`. Fractional
+parts are cut toward zero. These are not node coordinates;
+`core.get_position_from_hash` on `register_on_mapblocks_changed` hashes
+is already a mapblock position.
 
-Empty array is a no-op. Sparse tables truncate at the first hole.
+An empty list does nothing. A list with a missing index stops at the
+first gap.
 
 The mod already drops dirty blocks from the engine's
 `register_on_mapblocks_changed`. It is unlikely you will ever need to use this.
@@ -632,9 +653,9 @@ The mod already drops dirty blocks from the engine's
 ### Returns
 
 - `true`
-- `nil, "cpathfind: not loaded"` — native library missing.
+- `nil, "cpathfind: not loaded"` — compiled library missing.
 
-Bad types/ranges __raise__ a Lua error.
+Bad types or out-of-range values __throw a Lua error__.
 
 ## Example
 
