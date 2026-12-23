@@ -5,8 +5,8 @@
 // poll, register_* for Lua fields, one call from luaopen_cpathfind, and
 // the why/what/how on the Lua `suspended` vs JobReturn.suspend split.
 //
-// Scan and result to_lua live in find_common. This package replaces
-// NeighborPredicate with UnderAir and extends the ensure cuboid by one
+// Scan and result to_lua live in find_common. This package passes
+// UnderAir and extends the ensure cuboid by one
 // node in +Y. Lua
 // copies nodenames as-is; name/group -> CID runs on the worker.
 

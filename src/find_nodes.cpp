@@ -7,7 +7,8 @@
 //
 // Scan, CID membership, covering-block ensure, and result to_lua live in
 // find_common. This package keeps job/Lua wiring. Later "find under
-// conditions" jobs reuse find_common and replace NeighborPredicate. Lua copies
+// conditions" jobs reuse find_common and pass a NeighborPredicate from
+// neighbor_predicates.hpp. Lua copies
 // nodenames as-is; name/group -> CID runs on the worker.
 
 extern "C" {
@@ -17,6 +18,7 @@ extern "C" {
 
 #include "find_nodes.hpp"
 #include "find_common.hpp"
+#include "neighbor_predicates.hpp"
 #include "metrics_recorder.hpp"
 #include "worker.hpp"
 #include "l_utils.hpp"
@@ -36,7 +38,7 @@ extern "C" {
 namespace cpp {
 namespace {
 
-using detail::AlwaysHit;
+using neighbor_predicates::AlwaysHit;
 using detail::CidWanted;
 using detail::FindHit;
 using detail::FindResult;

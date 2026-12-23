@@ -17,6 +17,7 @@ extern "C" {
 
 #include "find_nodes_under_air.hpp"
 #include "find_common.hpp"
+#include "neighbor_predicates.hpp"
 #include "metrics_recorder.hpp"
 #include "worker.hpp"
 #include "l_utils.hpp"
@@ -44,7 +45,7 @@ using detail::FindStats;
 using detail::GroupQuery;
 using detail::kApiMisuse;
 using detail::kMaxWorkingVolume;
-using detail::UnderAir;
+using neighbor_predicates::UnderAir;
 
 struct FindUnderAirParams : public MapJob {
 	WorldPos minp {};

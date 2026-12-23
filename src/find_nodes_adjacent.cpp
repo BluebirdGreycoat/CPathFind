@@ -18,6 +18,7 @@ extern "C" {
 
 #include "find_nodes_adjacent.hpp"
 #include "find_common.hpp"
+#include "neighbor_predicates.hpp"
 #include "metrics_recorder.hpp"
 #include "worker.hpp"
 #include "l_utils.hpp"
@@ -38,7 +39,7 @@ extern "C" {
 namespace cpp {
 namespace {
 
-using detail::Adjacent;
+using neighbor_predicates::Adjacent;
 using detail::CidWanted;
 using detail::FindHit;
 using detail::FindResult;
