@@ -17,6 +17,7 @@ extern "C" {
 
 #include "find_nodes_under_air.hpp"
 #include "find_common.hpp"
+#include "neighbor_predicates.hpp"
 #include "metrics_recorder.hpp"
 #include "worker.hpp"
 #include "l_utils.hpp"
