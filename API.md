@@ -1,17 +1,17 @@
 # Public API
 
-- `cpathfind.find_path`: Find a path from start to goal without blocking
-  the server.
-- `cpathfind.find_nodes_in_area`: Find matching nodes in an AABB without
-  blocking the server.
+Except where noted, all APIs are non-blocking.
+
+- `cpathfind.find_path`: Find a path from start to goal.
+- `cpathfind.find_nodes_in_area`: Find matching nodes in an AABB.
 - `cpathfind.find_nodes_in_area_under_air`: Same as `find_nodes_in_area`,
   but only nodes with air above them.
 - `cpathfind.find_nodes_adjacent`: Same as `find_nodes_in_area`, but only
   nodes next to a named neighbor.
 - `cpathfind.find_walkable_surfaces`: Find walkable floors with valid
-  body space above them, without blocking the server.
+  body space above them.
 - `cpathfind.push_blocks`: Copy a VoxelManip's mapblocks into the process
-  map cache.
+  map cache. This function blocks until the copy is complete.
 - `cpathfind.evict_blocks`: Drop map-cache entries unused longer than
   the configured timeout (default 30 minutes).
 - `cpathfind.drop_blocks`: Immediately remove listed mapblocks from the
