@@ -34,19 +34,9 @@ void result_to_lua(lua_State* L, MapJobResult& r)
 	lua_setfield(L, -2, "need_blocks");
 }
 
-void report_need_blocks(MapJob& p)
-{
-	auto out = std::make_unique<MapJobResult>();
-	out->need_blocks = p.need_blocks;
-	out->suspended = true;
-	WorkerManager::instance().post_result(std::move(out), result_to_lua);
-	// TODO: Question. What happens if Lua picks up the result we just posted,
-	// and then calls the resume-job function **before** we have actually told
-	// the worker manager that we need to be suspended? Race condition!? If this
-	// is indeed the case, the only solution would be to find a way to tell the
-	// worker manager to suspend the job **before** it posts the message to Lua!
-	// Maybe we need a `post_result_and_suspend` function? `suspend_with_result`?
-}
+} // namespace
+
+namespace detail {
 
 void ensure_need_blocks(MapJob& p)
 {
@@ -63,14 +53,28 @@ void ensure_need_blocks(MapJob& p)
 	}
 }
 
-} // namespace
+void report_need_blocks(MapJob& p)
+{
+	auto out = std::make_unique<MapJobResult>();
+	out->need_blocks = p.need_blocks;
+	out->suspended = true;
+	WorkerManager::instance().post_result(std::move(out), result_to_lua);
+	// TODO: Question. What happens if Lua picks up the result we just posted,
+	// and then calls the resume-job function **before** we have actually told
+	// the worker manager that we need to be suspended? Race condition!? If this
+	// is indeed the case, the only solution would be to find a way to tell the
+	// worker manager to suspend the job **before** it posts the message to Lua!
+	// Maybe we need a `post_result_and_suspend` function? `suspend_with_result`?
+}
+
+} // namespace detail
 
 void yield_for_blocks(MapJob& p)
 {
 	for (;;) {
-		report_need_blocks(p);
+		detail::report_need_blocks(p);
 		(*p.yield)(); // Job should suspend.
-		ensure_need_blocks(p);
+		detail::ensure_need_blocks(p);
 		if (p.need_blocks.empty()) {
 			return;
 		}

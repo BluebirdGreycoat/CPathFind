@@ -180,7 +180,6 @@ AStarStats snapshot_stats(const AStarParams& p)
 	s.open = discovered > s.closed ? discovered - s.closed : 0;
 	s.heap = p.open.size();
 	s.mapblocks = p.view.block_count();
-	s.need = p.need_blocks.size();
 	s.path_len = p.path.size();
 	s.ms = total_ms;
 	s.work_ms = work_ms;

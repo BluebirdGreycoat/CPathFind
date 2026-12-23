@@ -262,7 +262,6 @@ BiAStarStats snapshot_stats(const BiAStarParams& p)
 	s.open = open_f + open_b;
 	s.heap = p.open_f.size() + p.open_b.size();
 	s.mapblocks = p.view.block_count();
-	s.need = p.need_blocks.size();
 	s.path_len = p.path.size();
 	s.ms = total_ms;
 	s.work_ms = work_ms;
