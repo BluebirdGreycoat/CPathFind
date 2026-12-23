@@ -49,25 +49,21 @@ std::uint64_t aabb_volume(WorldPos minp, WorldPos maxp)
 void FindResult::to_lua(lua_State* L)
 {
 	CidLibrary& lib = CidLibrary::instance();
-	const int result_i = lua_gettop(L);
+	const int result_i = absindex(L, -1);
 
-	lua_createtable(L, 0, static_cast<int>(counts.size()));
+	const int nodes_i = push_table(L, 0, static_cast<int>(counts.size()));
 	if (counts_only) {
 		for (const auto& kv : counts) {
 			const std::string_view name = lib.name(kv.first);
 			if (name.empty()) {
 				continue;
 			}
-			lua_pushlstring(L, name.data(), name.size());
-			lua_pushnumber(L, static_cast<lua_Number>(kv.second));
-			lua_settable(L, -3);
+			set_number_field(L, name, static_cast<lua_Number>(kv.second));
 		}
 	} else {
-		const int nodes_i = lua_gettop(L);
 		int pos_i = 0;
 		if (all_positions) {
-			lua_createtable(L, static_cast<int>(hits.size()), 0);
-			pos_i = lua_gettop(L);
+			pos_i = push_table(L, static_cast<int>(hits.size()), 0);
 		}
 
 		// One {x,y,z} table per hit. If all_positions is on, the same table
@@ -83,33 +79,22 @@ void FindResult::to_lua(lua_State* L)
 			}
 			push_xyz(L, hit.pos.x, hit.pos.y, hit.pos.z);
 			if (pos_i != 0) {
-				lua_pushvalue(L, -1);
-				lua_rawseti(L, pos_i, ++flat_i);
+				dup_rawseti(L, pos_i, ++flat_i);
 			}
-			lua_pushlstring(L, name.data(), name.size());
-			lua_rawget(L, nodes_i);
-			if (lua_type(L, -1) == LUA_TNIL) {
-				lua_pop(L, 1);
-				std::uint32_t hint = 0;
-				if (const auto it = counts.find(hit.cid); it != counts.end()) {
-					hint = it->second;
-				}
-				lua_createtable(L, static_cast<int>(hint), 0);
-				lua_pushlstring(L, name.data(), name.size());
-				lua_pushvalue(L, -2);
-				lua_rawset(L, nodes_i);
+			std::uint32_t hint = 0;
+			if (const auto it = counts.find(hit.cid); it != counts.end()) {
+				hint = it->second;
 			}
-			lua_insert(L, -2);
-			lua_rawseti(L, -2, ++name_len[hit.cid]);
-			lua_pop(L, 1);
+			append_named_array(L, nodes_i, name, static_cast<int>(hint),
+				++name_len[hit.cid]);
 		}
 		if (pos_i != 0) {
-			lua_setfield(L, result_i, "positions");
+			set_field(L, result_i, "positions");
 		}
 	}
-	lua_setfield(L, result_i, "nodes");
+	set_field(L, result_i, "nodes");
 
-	lua_createtable(L, 0, static_cast<int>(groups.size()));
+	push_table(L, 0, static_cast<int>(groups.size()));
 	for (const GroupQuery& g : groups) {
 		std::uint32_t n = 0;
 		for (std::uint16_t cid : g.members) {
@@ -117,11 +102,9 @@ void FindResult::to_lua(lua_State* L)
 				n += it->second;
 			}
 		}
-		lua_pushlstring(L, g.key.data(), g.key.size());
-		lua_pushnumber(L, static_cast<lua_Number>(n));
-		lua_settable(L, -3);
+		set_number_field(L, g.key, static_cast<lua_Number>(n));
 	}
-	lua_setfield(L, result_i, "groups");
+	set_field(L, result_i, "groups");
 }
 
 } // namespace cpp

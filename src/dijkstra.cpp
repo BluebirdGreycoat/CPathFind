@@ -75,14 +75,10 @@ struct DijkstraResult : JobResult {
 
 	void to_lua(lua_State* L) override
 	{
-		push_xyz(L, start.x, start.y, start.z);
-		lua_setfield(L, -2, "start");
-		push_xyz(L, goal.x, goal.y, goal.z);
-		lua_setfield(L, -2, "goal");
-		push_pos_array(L, path);
-		lua_setfield(L, -2, "path");
-		lua_pushlstring(L, fail.data(), fail.size());
-		lua_setfield(L, -2, "fail");
+		set_pos_field(L, "start", start);
+		set_pos_field(L, "goal", goal);
+		set_pos_array_field(L, "path", path);
+		set_string_field(L, "fail", fail);
 	}
 };
 

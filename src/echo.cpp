@@ -40,14 +40,10 @@ struct EchoResult : JobResult {
 
 	void to_lua(lua_State* L) override
 	{
-		lua_pushlstring(L, player.data(), player.size());
-		lua_setfield(L, -2, "player");
-		lua_pushlstring(L, text.data(), text.size());
-		lua_setfield(L, -2, "text");
-		lua_pushnumber(L, static_cast<lua_Number>(suspends));
-		lua_setfield(L, -2, "suspends");
-		lua_pushboolean(L, suspended);
-		lua_setfield(L, -2, "suspended");
+		set_string_field(L, "player", player);
+		set_string_field(L, "text", text);
+		set_number_field(L, "suspends", static_cast<lua_Number>(suspends));
+		set_bool_field(L, "suspended", suspended);
 	}
 };
 

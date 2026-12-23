@@ -103,20 +103,13 @@ struct BiAStarResult : JobResult {
 
 	void to_lua(lua_State* L) override
 	{
-		push_xyz(L, start.x, start.y, start.z);
-		lua_setfield(L, -2, "start");
-		push_xyz(L, goal.x, goal.y, goal.z);
-		lua_setfield(L, -2, "goal");
-		push_pos_array(L, path);
-		lua_setfield(L, -2, "path");
-		lua_pushlstring(L, fail.data(), fail.size());
-		lua_setfield(L, -2, "fail");
-		lua_pushstring(L, heuristic_name(heuristic));
-		lua_setfield(L, -2, "heuristic");
-		lua_pushnumber(L, heuristic_weight);
-		lua_setfield(L, -2, "heuristic_weight");
-		lua_pushstring(L, side_pick_name(side_pick));
-		lua_setfield(L, -2, "side_pick");
+		set_pos_field(L, "start", start);
+		set_pos_field(L, "goal", goal);
+		set_pos_array_field(L, "path", path);
+		set_string_field(L, "fail", fail);
+		set_string_field(L, "heuristic", heuristic_name(heuristic));
+		set_number_field(L, "heuristic_weight", heuristic_weight);
+		set_string_field(L, "side_pick", side_pick_name(side_pick));
 	}
 };
 

@@ -27,10 +27,8 @@ struct MapJobResult : JobResult {
 
 	void to_lua(lua_State* L) override
 	{
-		lua_pushboolean(L, suspended);
-		lua_setfield(L, -2, "suspended");
-		push_block_array(L, need_blocks);
-		lua_setfield(L, -2, "need_blocks");
+		set_bool_field(L, "suspended", suspended);
+		set_block_array_field(L, "need_blocks", need_blocks);
 	}
 };
 
