@@ -17,8 +17,11 @@ LDFLAGS += -L$(BOOST_LIBDIR)
 endif
 LUAJIT_CFLAGS := $(shell pkg-config --cflags luajit 2>/dev/null || pkg-config --cflags luajit-2.1 2>/dev/null || echo -I/usr/include/luajit-2.1)
 
-SRCS := $(wildcard *.cpp)
-OBJS := $(patsubst %.cpp,$(CPATHFIND_BUILDDIR)/%.o,$(SRCS))
+# raycast_avx.cpp is a -mavx2 TU; keep it off the baseline ISA flags.
+AVX_SRC := raycast_avx.cpp
+SRCS := $(filter-out $(AVX_SRC),$(wildcard *.cpp))
+AVX_OBJ := $(CPATHFIND_BUILDDIR)/raycast_avx.o
+OBJS := $(patsubst %.cpp,$(CPATHFIND_BUILDDIR)/%.o,$(SRCS)) $(AVX_OBJ)
 DEPS := $(OBJS:.o=.d)
 
 .PHONY: all clean
@@ -32,6 +35,10 @@ $(SO): $(OBJS)
 $(CPATHFIND_BUILDDIR)/%.o: %.cpp
 	mkdir -p $(CPATHFIND_BUILDDIR)
 	$(CXX) $(CXXFLAGS) $(CPPFLAGS) $(LUAJIT_CFLAGS) -c -o $@ $<
+
+$(AVX_OBJ): $(AVX_SRC)
+	mkdir -p $(CPATHFIND_BUILDDIR)
+	$(CXX) $(CXXFLAGS) -mavx2 $(CPPFLAGS) $(LUAJIT_CFLAGS) -c -o $@ $<
 
 clean:
 	rm -f $(SO) $(OBJS) $(DEPS)

@@ -16,12 +16,14 @@ using cpp::CidBoxShape;
 using cpp::MapNode;
 using cpp::NodeBoxKind;
 using cpp::ParamType2;
+using cpp::RaycastSimd;
 using cpp::Vec3f;
 using cpp::WorldPos;
 using cpp::for_each_block_on_segment;
 using cpp::node_center;
 using cpp::ray_clear;
 using cpp::ray_clear_many;
+using cpp::raycast_avx2_supported;
 using cpp::rotate_collision_boxes;
 using test::FakeBlocks;
 using test::P;
@@ -92,6 +94,28 @@ bool clear_from(FakeBlocks& b, WorldPos src, Vec3f dest)
 	auto get = [&](cpp::BlockPos bp) { return b.get(bp); };
 	return ray_clear(node_center(src.x, src.y, src.z), dest, src, get,
 		TestOcc {});
+}
+
+std::vector<char> vis_many(FakeBlocks& b, const std::vector<WorldPos>& sources,
+	Vec3f dest, RaycastSimd simd)
+{
+	std::vector<char> vis;
+	auto get = [&](cpp::BlockPos bp) { return b.get(bp); };
+	ray_clear_many(sources, dest, get, TestOcc {}, &vis, simd);
+	return vis;
+}
+
+void check_simd_matches_scalar(FakeBlocks& b,
+	const std::vector<WorldPos>& sources, Vec3f dest)
+{
+	const auto scalar = vis_many(b, sources, dest, RaycastSimd::Scalar);
+	const auto auto_v = vis_many(b, sources, dest, RaycastSimd::Auto);
+	BOOST_TEST(auto_v == scalar);
+	if (!raycast_avx2_supported()) {
+		return;
+	}
+	const auto avx = vis_many(b, sources, dest, RaycastSimd::Avx2);
+	BOOST_TEST(avx == scalar);
 }
 
 } // namespace
@@ -206,4 +230,99 @@ BOOST_AUTO_TEST_CASE(wavefront_two_sources_one_blocked)
 	BOOST_REQUIRE_EQUAL(vis.size(), 2);
 	BOOST_TEST(vis[0] != 0);
 	BOOST_TEST(vis[1] == 0);
+	check_simd_matches_scalar(b, sources, Vec3f { 8.f, 0.f, 0.f });
+}
+
+BOOST_AUTO_TEST_CASE(wavefront_packet8_mixed_occlusion)
+{
+	FakeBlocks b;
+	fill_air(b, P(0, 0, 0), P(8, 0, 0));
+	b.set(P(4, 0, 0), kSolid);
+	std::vector<WorldPos> sources;
+	sources.reserve(8);
+	for (int x = 0; x < 8; ++x) {
+		sources.push_back(P(x, 0, 0));
+	}
+	const Vec3f dest { 8.f, 0.f, 0.f };
+	const auto vis = vis_many(b, sources, dest, RaycastSimd::Scalar);
+	BOOST_REQUIRE_EQUAL(vis.size(), 8);
+	BOOST_TEST(vis[0] == 0);
+	BOOST_TEST(vis[1] == 0);
+	BOOST_TEST(vis[2] == 0);
+	BOOST_TEST(vis[3] == 0);
+	BOOST_TEST(vis[4] != 0);
+	BOOST_TEST(vis[5] != 0);
+	BOOST_TEST(vis[6] != 0);
+	BOOST_TEST(vis[7] != 0);
+	check_simd_matches_scalar(b, sources, dest);
+}
+
+BOOST_AUTO_TEST_CASE(wavefront_packet9_remainder_matches_scalar)
+{
+	FakeBlocks b;
+	fill_air(b, P(0, 0, 0), P(8, 0, 0));
+	b.set(P(4, 0, 0), kSolid);
+	std::vector<WorldPos> sources;
+	for (int x = 0; x < 9; ++x) {
+		sources.push_back(P(x, 0, 0));
+	}
+	check_simd_matches_scalar(b, sources, Vec3f { 8.f, 0.f, 0.f });
+}
+
+BOOST_AUTO_TEST_CASE(wavefront_packet_custom_boxes_match_scalar)
+{
+	FakeBlocks b;
+	fill_air(b, P(0, -1, -1), P(4, 1, 1));
+	b.set(P(2, 0, 0), kSlab);
+	std::vector<WorldPos> sources;
+	for (int z = -1; z <= 1; ++z) {
+		for (int y : { -1, 0, 1 }) {
+			sources.push_back(P(0, y, z));
+		}
+	}
+	check_simd_matches_scalar(b, sources, Vec3f { 4.f, 0.25f, 0.f });
+	check_simd_matches_scalar(b, sources, Vec3f { 4.f, -0.25f, 0.f });
+}
+
+BOOST_AUTO_TEST_CASE(wavefront_packet_cross_block_matches_scalar)
+{
+	FakeBlocks b;
+	fill_air(b, P(0, 0, 0), P(20, 1, 3));
+	b.set(P(12, 0, 0), kSolid);
+	std::vector<WorldPos> sources;
+	for (int y = 0; y < 2; ++y) {
+		for (int z = 0; z < 4; ++z) {
+			sources.push_back(P(0, y, z));
+		}
+	}
+	check_simd_matches_scalar(b, sources, Vec3f { 20.f, 0.f, 0.f });
+}
+
+BOOST_AUTO_TEST_CASE(wavefront_opposite_directions_in_one_packet)
+{
+	FakeBlocks b;
+	fill_air(b, P(0, 0, 0), P(16, 0, 0));
+	b.set(P(6, 0, 0), kSolid);
+	const std::vector<WorldPos> sources {
+		P(0, 0, 0), P(1, 0, 0), P(2, 0, 0), P(3, 0, 0),
+		P(16, 0, 0), P(15, 0, 0), P(14, 0, 0), P(13, 0, 0),
+	};
+	check_simd_matches_scalar(b, sources, Vec3f { 8.f, 0.f, 0.f });
+}
+
+BOOST_AUTO_TEST_CASE(wavefront_avx2_forced_when_supported)
+{
+	if (!raycast_avx2_supported()) {
+		BOOST_TEST_MESSAGE("AVX2 not supported; scalar fallback only");
+		return;
+	}
+	FakeBlocks b;
+	fill_air(b, P(0, 0, 0), P(5, 0, 0));
+	b.set(P(2, 0, 0), kSolid);
+	const std::vector<WorldPos> sources { P(0, 0, 0), P(5, 0, 0) };
+	const auto vis = vis_many(b, sources, Vec3f { 3.f, 0.f, 0.f },
+		RaycastSimd::Avx2);
+	BOOST_REQUIRE_EQUAL(vis.size(), 2);
+	BOOST_TEST(vis[0] == 0);
+	BOOST_TEST(vis[1] != 0);
 }

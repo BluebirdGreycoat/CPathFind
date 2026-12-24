@@ -1,8 +1,10 @@
 #pragma once
 
-// Scalar mapblock wavefront over many origins → one dest. Ray state is
-// SoA so an AVX2 packet tracer can overlay later. One MapBlock* is
-// pinned while every live ray in that block is stepped.
+// Mapblock wavefront over many origins → one dest. Ray state is SoA.
+// One MapBlock* is pinned while live rays in that block are stepped.
+// AVX2 8-wide packets (wavefront, not direction) overlay that layout
+// when raycast_avx2_supported(); scalar is the fallback. The AVX
+// kernel lives in a -mavx2 TU and is CPUID-gated.
 
 #include "mapblock.hpp"
 #include "raycast.hpp"
@@ -131,11 +133,50 @@ inline BlockPos soa_block(const RaySoA& soa, std::size_t i)
 	return world_to_block(p);
 }
 
+enum class RaycastSimd : unsigned char {
+	Auto,
+	Scalar,
+	Avx2,
+};
+
+inline bool raycast_avx2_supported() noexcept
+{
+#if defined(__GNUC__)
+	static const bool ok = __builtin_cpu_supports("avx2") != 0;
+	return ok;
+#else
+	return false;
+#endif
+}
+
+namespace detail {
+
+struct RayOccupancyFn {
+	int (*call)(void* ctx, WorldPos pos, const MapNode& node, Aabb* out,
+		int cap);
+	void* ctx;
+
+	int operator()(WorldPos pos, const MapNode& node, Aabb* out, int cap) const
+	{
+		return call(ctx, pos, node, out, cap);
+	}
+};
+
+// Advance soa rays ids[0,n) while they remain in bp. Updates alive/vis
+// and DDA fields. Appends still-alive leavers onto out_ids.
+void ray_packet_advance_avx2(RaySoA& soa, const std::size_t* ids, std::size_t n,
+	BlockPos bp, const MapBlock* blk, RayOccupancyFn occ,
+	std::vector<std::size_t>* out_ids);
+
+} // namespace detail
+
 // visible->size() == sources.size(); visible[i] != 0 iff sources[i] can
-// see dest. Missing mapblocks occlude.
+// see dest. Missing mapblocks occlude. simd=Auto uses AVX2 packets when
+// the CPU supports them.
 template<typename BlockGetter, typename Occupancy>
 void ray_clear_many(const std::vector<WorldPos>& sources, Vec3f dest,
-	BlockGetter get, Occupancy occ, std::vector<char>* visible)
+	BlockGetter get, Occupancy occ, std::vector<char>* visible,
+	RaycastSimd simd = RaycastSimd::Auto)
 {
 	RaySoA soa;
 	soa.resize(sources.size());
@@ -159,6 +200,16 @@ void ray_clear_many(const std::vector<WorldPos>& sources, Vec3f dest,
 		buckets[bp].push_back(i);
 	}
 
+	const bool use_avx = simd != RaycastSimd::Scalar
+		&& raycast_avx2_supported();
+	Occupancy occ_local = occ;
+	const detail::RayOccupancyFn occ_fn {
+		[](void* ctx, WorldPos pos, const MapNode& node, Aabb* out, int cap) {
+			return (*static_cast<Occupancy*>(ctx))(pos, node, out, cap);
+		},
+		&occ_local,
+	};
+
 	while (!work.empty()) {
 		const BlockPos bp = work.back();
 		work.pop_back();
@@ -169,6 +220,23 @@ void ray_clear_many(const std::vector<WorldPos>& sources, Vec3f dest,
 		std::vector<std::size_t> ids = std::move(it->second);
 		buckets.erase(it);
 		const MapBlock* blk = get(bp);
+		if (use_avx) {
+			std::vector<std::size_t> leavers;
+			leavers.reserve(ids.size());
+			detail::ray_packet_advance_avx2(soa, ids.data(), ids.size(),
+				bp, blk, occ_fn, &leavers);
+			for (const std::size_t i : leavers) {
+				if (!soa.alive[i]) {
+					continue;
+				}
+				const BlockPos nbp = soa_block(soa, i);
+				if (buckets[nbp].empty()) {
+					work.push_back(nbp);
+				}
+				buckets[nbp].push_back(i);
+			}
+			continue;
+		}
 		for (const std::size_t i : ids) {
 			if (!soa.alive[i]) {
 				continue;
