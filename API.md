@@ -123,6 +123,8 @@ __Scan Jobs__:
 
 # cpathfind.find_path
 
+Signature: `job_id, err = cpathfind.find_path(args, on_done, userdata)`
+
 ```lua
 local job_id, err = cpathfind.find_path({
 	start = startpos,
@@ -325,6 +327,8 @@ cells or use an adjacent goal.
 
 # cpathfind.find_nodes_in_area
 
+Signature: `job_id, err = cpathfind.find_nodes_in_area(args, on_done, userdata)`
+
 ```lua
 local job_id, err = cpathfind.find_nodes_in_area({
 	minp = {x = 0, y = 0, z = 0},
@@ -380,6 +384,8 @@ Required: `minp`, `maxp`, `nodenames`. Everything else may be omitted
 
 # cpathfind.find_nodes_in_area_under_air
 
+Signature: `job_id, err = cpathfind.find_nodes_in_area_under_air(args, on_done, userdata)`
+
 ```lua
 local job_id, err = cpathfind.find_nodes_in_area_under_air({
 	minp = {x = 0, y = 0, z = 0},
@@ -410,6 +416,8 @@ if `"air"` is in `nodenames`, stacked air matches.
 Same options and extra `stats` fields as `find_nodes_in_area`.
 
 # cpathfind.find_nodes_adjacent
+
+Signature: `job_id, err = cpathfind.find_nodes_adjacent(args, on_done, userdata)`
 
 ```lua
 local job_id, err = cpathfind.find_nodes_adjacent({
@@ -445,6 +453,8 @@ still yields the result table with no hits, not `nil`.
 Same extra `stats` fields as `find_nodes_in_area`.
 
 # cpathfind.find_walkable_surfaces
+
+Signature: `job_id, err = cpathfind.find_walkable_surfaces(args, on_done, userdata)`
 
 ```lua
 local job_id, err = cpathfind.find_walkable_surfaces({
@@ -497,6 +507,8 @@ Required: `minp`, `maxp`. Everything else may be omitted (`nil`).
 | `dangerous_paths` | `false` | allow liquid / hurt as floor or body |
 
 # cpathfind.find_clusters
+
+Signature: `job_id, err = cpathfind.find_clusters(args, on_done, userdata)`
 
 ```lua
 local job_id, err = cpathfind.find_clusters({
@@ -581,6 +593,8 @@ that job continues to use its existing snapshot until completion.
 
 ## `cpathfind.push_blocks`
 
+Signature: `ok, err = cpathfind.push_blocks(vm)`
+
 ```lua
 -- Requires vm:read_from_map() first!
 local ok, err = cpathfind.push_blocks(vm)
@@ -605,6 +619,8 @@ A malformed `vm` __throws a Lua error__.
 
 ## `cpathfind.evict_blocks`
 
+Signature: `ok, err = cpathfind.evict_blocks()`
+
 ```lua
 local ok, err = cpathfind.evict_blocks()
 ```
@@ -623,6 +639,8 @@ the timeout requires a restart.
 - `nil, "cpathfind: not loaded"` — compiled library missing.
 
 ## `cpathfind.drop_blocks`
+
+Signature: `ok, err = cpathfind.drop_blocks(positions)`
 
 ```lua
 local ok, err = cpathfind.drop_blocks(positions)
