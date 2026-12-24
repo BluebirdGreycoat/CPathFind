@@ -1,4 +1,4 @@
-// Microbench for ray_clear_many scalar vs grid lockstep (RaycastSimd::Avx2).
+// Microbench for ray_clear_many scalar vs grid lockstep (raycast::Simd::Avx2).
 // Builds a FakeBlocks-style
 // world from whole MapBlocks (not per-voxel copy-on-write) and times
 // both backends on the same sources/dest.
@@ -24,13 +24,14 @@ using cpp::BlockPosHash;
 using cpp::MapBlock;
 using cpp::MapInt;
 using cpp::MapNode;
-using cpp::RaycastSimd;
 using cpp::Vec3f;
 using cpp::WorldPos;
 using cpp::kMapBlockNodes;
 using cpp::kMapBlockSize;
-using cpp::ray_clear_many;
-using cpp::raycast_avx2_supported;
+using cpp::raycast::Simd;
+using cpp::raycast::VoxelClass;
+using cpp::raycast::avx2_supported;
+using cpp::raycast::ray_clear_many;
 using cpp::world_to_block;
 
 namespace {
@@ -49,18 +50,18 @@ WorldPos P(int x, int y, int z)
 }
 
 struct Occ {
-	cpp::VoxelClass classify(const MapNode& node) const
+	VoxelClass classify(const MapNode& node) const
 	{
 		if (node.param0 == kAir) {
-			return cpp::VoxelClass::Skip;
+			return VoxelClass::Skip;
 		}
 		if (node.param0 == kSolid) {
-			return cpp::VoxelClass::Solid;
+			return VoxelClass::Solid;
 		}
 		if (node.param0 == kSlab) {
-			return cpp::VoxelClass::Custom;
+			return VoxelClass::Custom;
 		}
-		return cpp::VoxelClass::Skip;
+		return VoxelClass::Skip;
 	}
 
 	int operator()(WorldPos, const MapNode& node, Aabb* out, int cap) const
@@ -366,7 +367,7 @@ struct Timed {
 };
 
 Timed bench(World& world, const std::vector<WorldPos>& sources, Vec3f dest,
-	RaycastSimd simd, int warmup, int repeats)
+	Simd simd, int warmup, int repeats)
 {
 	auto get = [&world](BlockPos bp) { return world.get(bp); };
 	std::vector<char> vis;
@@ -395,19 +396,19 @@ Timed bench(World& world, const std::vector<WorldPos>& sources, Vec3f dest,
 	return out;
 }
 
-const char* backend_name(RaycastSimd simd)
+const char* backend_name(Simd simd)
 {
 	switch (simd) {
-	case RaycastSimd::Scalar:
+	case Simd::Scalar:
 		return "scalar";
-	case RaycastSimd::Avx2:
+	case Simd::Avx2:
 		return "avx2";
 	default:
 		return "auto";
 	}
 }
 
-void print_row(const char* scenario, RaycastSimd simd, std::size_t rays,
+void print_row(const char* scenario, Simd simd, std::size_t rays,
 	const Timed& t)
 {
 	const double rps = t.med_ms > 0.0
@@ -712,7 +713,7 @@ int main(int argc, char** argv)
 		return 2;
 	}
 
-	const bool have_avx = raycast_avx2_supported();
+	const bool have_avx = avx2_supported();
 	std::printf("cpu: %s\n", cpu_model().c_str());
 	std::printf("avx2: %s\n", have_avx ? "yes" : "no");
 	std::printf("repeats: %d  warmup: %d  scale: %d\n\n", repeats, warmup,
@@ -727,11 +728,11 @@ int main(int argc, char** argv)
 		const char* name = sc.name.c_str();
 		const std::size_t rays = sc.sources.size();
 		const Timed scalar = bench(sc.world, sc.sources, sc.dest,
-			RaycastSimd::Scalar, warmup, repeats);
-		print_row(name, RaycastSimd::Scalar, rays, scalar);
+			Simd::Scalar, warmup, repeats);
+		print_row(name, Simd::Scalar, rays, scalar);
 		const Timed avx = bench(sc.world, sc.sources, sc.dest,
-			RaycastSimd::Avx2, warmup, repeats);
-		print_row(name, RaycastSimd::Avx2, rays, avx);
+			Simd::Avx2, warmup, repeats);
+		print_row(name, Simd::Avx2, rays, avx);
 		if (avx.vis != scalar.vis) {
 			std::fprintf(stderr,
 				"error: %s vis mismatch scalar=%zu avx2=%zu\n",
@@ -744,8 +745,8 @@ int main(int argc, char** argv)
 			return;
 		}
 		const Timed autov = bench(sc.world, sc.sources, sc.dest,
-			RaycastSimd::Auto, warmup, repeats);
-		print_row(name, RaycastSimd::Auto, rays, autov);
+			Simd::Auto, warmup, repeats);
+		print_row(name, Simd::Auto, rays, autov);
 		if (autov.vis != scalar.vis) {
 			std::fprintf(stderr,
 				"error: %s vis mismatch scalar=%zu auto=%zu\n",

@@ -9,6 +9,7 @@
 #include <cstdint>
 
 namespace cpp {
+namespace raycast {
 
 inline int occupancy_index(std::int32_t x, std::int32_t y, std::int32_t z)
 {
@@ -31,4 +32,5 @@ std::uint8_t fill_occupancy_grid(const MapBlock& blk, Occupancy occ,
 	return bits;
 }
 
+} // namespace raycast
 } // namespace cpp

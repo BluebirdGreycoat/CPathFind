@@ -10,6 +10,7 @@
 #include <vector>
 
 namespace cpp {
+namespace raycast {
 
 // Slightly outside the node so voxel_axis of a -X/-Y/-Z face is the
 // neighbor, not the source: floor(p+0.5) ties inward on negative faces.
@@ -88,4 +89,5 @@ inline void fold_ray_vis(const std::vector<char>& vis,
 	}
 }
 
+} // namespace raycast
 } // namespace cpp

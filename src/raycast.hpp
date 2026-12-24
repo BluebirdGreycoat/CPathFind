@@ -16,6 +16,7 @@
 #include <limits>
 
 namespace cpp {
+namespace raycast {
 
 constexpr int kMaxRayBoxes = 32;
 
@@ -252,4 +253,5 @@ void for_each_block_on_segment(Vec3f orig, Vec3f dest, Fn fn)
 	}
 }
 
+} // namespace raycast
 } // namespace cpp

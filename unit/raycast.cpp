@@ -18,17 +18,18 @@ using cpp::CidBoxShape;
 using cpp::MapNode;
 using cpp::NodeBoxKind;
 using cpp::ParamType2;
-using cpp::RaycastSimd;
 using cpp::Vec3f;
 using cpp::WorldPos;
-using cpp::emit_face_rays;
-using cpp::fold_ray_vis;
-using cpp::for_each_block_on_segment;
-using cpp::kFaceRayOutset;
 using cpp::node_center;
-using cpp::ray_clear;
-using cpp::ray_clear_many;
-using cpp::raycast_avx2_supported;
+using cpp::raycast::Simd;
+using cpp::raycast::VoxelClass;
+using cpp::raycast::avx2_supported;
+using cpp::raycast::emit_face_rays;
+using cpp::raycast::fold_ray_vis;
+using cpp::raycast::for_each_block_on_segment;
+using cpp::raycast::kFaceRayOutset;
+using cpp::raycast::ray_clear;
+using cpp::raycast::ray_clear_many;
 using cpp::rotate_collision_boxes;
 using test::FakeBlocks;
 using test::P;
@@ -57,18 +58,18 @@ CidBoxShape stair_shape()
 }
 
 struct TestOcc {
-	cpp::VoxelClass classify(const MapNode& node) const
+	VoxelClass classify(const MapNode& node) const
 	{
 		if (node.param0 == kAir || node.param0 == kGhost) {
-			return cpp::VoxelClass::Skip;
+			return VoxelClass::Skip;
 		}
 		if (node.param0 == kSolid) {
-			return cpp::VoxelClass::Solid;
+			return VoxelClass::Solid;
 		}
 		if (node.param0 == kSlab || node.param0 == kStair) {
-			return cpp::VoxelClass::Custom;
+			return VoxelClass::Custom;
 		}
-		return cpp::VoxelClass::Skip;
+		return VoxelClass::Skip;
 	}
 
 	int operator()(WorldPos, const MapNode& node, Aabb* out, int cap) const
@@ -116,7 +117,7 @@ bool clear_from(FakeBlocks& b, WorldPos src, Vec3f dest)
 }
 
 std::vector<char> vis_many(FakeBlocks& b, const std::vector<WorldPos>& sources,
-	Vec3f dest, RaycastSimd simd)
+	Vec3f dest, Simd simd)
 {
 	std::vector<char> vis;
 	auto get = [&](cpp::BlockPos bp) { return b.get(bp); };
@@ -127,18 +128,18 @@ std::vector<char> vis_many(FakeBlocks& b, const std::vector<WorldPos>& sources,
 void check_simd_matches_scalar(FakeBlocks& b,
 	const std::vector<WorldPos>& sources, Vec3f dest)
 {
-	const auto scalar = vis_many(b, sources, dest, RaycastSimd::Scalar);
-	const auto auto_v = vis_many(b, sources, dest, RaycastSimd::Auto);
+	const auto scalar = vis_many(b, sources, dest, Simd::Scalar);
+	const auto auto_v = vis_many(b, sources, dest, Simd::Auto);
 	BOOST_TEST(auto_v == scalar);
-	if (!raycast_avx2_supported()) {
+	if (!avx2_supported()) {
 		return;
 	}
-	const auto avx = vis_many(b, sources, dest, RaycastSimd::Avx2);
+	const auto avx = vis_many(b, sources, dest, Simd::Avx2);
 	BOOST_TEST(avx == scalar);
 }
 
 std::vector<char> vis_many_orig(FakeBlocks& b,
-	const std::vector<Vec3f>& origins, Vec3f dest, RaycastSimd simd,
+	const std::vector<Vec3f>& origins, Vec3f dest, Simd simd,
 	const std::vector<WorldPos>* skip = nullptr)
 {
 	std::vector<char> vis;
@@ -151,15 +152,15 @@ void check_simd_matches_scalar_orig(FakeBlocks& b,
 	const std::vector<Vec3f>& origins, Vec3f dest,
 	const std::vector<WorldPos>* skip = nullptr)
 {
-	const auto scalar = vis_many_orig(b, origins, dest, RaycastSimd::Scalar,
+	const auto scalar = vis_many_orig(b, origins, dest, Simd::Scalar,
 		skip);
-	const auto auto_v = vis_many_orig(b, origins, dest, RaycastSimd::Auto,
+	const auto auto_v = vis_many_orig(b, origins, dest, Simd::Auto,
 		skip);
 	BOOST_TEST(auto_v == scalar);
-	if (!raycast_avx2_supported()) {
+	if (!avx2_supported()) {
 		return;
 	}
-	const auto avx = vis_many_orig(b, origins, dest, RaycastSimd::Avx2, skip);
+	const auto avx = vis_many_orig(b, origins, dest, Simd::Avx2, skip);
 	BOOST_TEST(avx == scalar);
 }
 
@@ -289,7 +290,7 @@ BOOST_AUTO_TEST_CASE(wavefront_packet8_mixed_occlusion)
 		sources.push_back(P(x, 0, 0));
 	}
 	const Vec3f dest { 8.f, 0.f, 0.f };
-	const auto vis = vis_many(b, sources, dest, RaycastSimd::Scalar);
+	const auto vis = vis_many(b, sources, dest, Simd::Scalar);
 	BOOST_REQUIRE_EQUAL(vis.size(), 8);
 	BOOST_TEST(vis[0] == 0);
 	BOOST_TEST(vis[1] == 0);
@@ -357,7 +358,7 @@ BOOST_AUTO_TEST_CASE(wavefront_opposite_directions_in_one_packet)
 
 BOOST_AUTO_TEST_CASE(wavefront_avx2_forced_when_supported)
 {
-	if (!raycast_avx2_supported()) {
+	if (!avx2_supported()) {
 		BOOST_TEST_MESSAGE("AVX2 not supported; scalar fallback only");
 		return;
 	}
@@ -366,7 +367,7 @@ BOOST_AUTO_TEST_CASE(wavefront_avx2_forced_when_supported)
 	b.set(P(2, 0, 0), kSolid);
 	const std::vector<WorldPos> sources { P(0, 0, 0), P(5, 0, 0) };
 	const auto vis = vis_many(b, sources, Vec3f { 3.f, 0.f, 0.f },
-		RaycastSimd::Avx2);
+		Simd::Avx2);
 	BOOST_REQUIRE_EQUAL(vis.size(), 2);
 	BOOST_TEST(vis[0] == 0);
 	BOOST_TEST(vis[1] != 0);
@@ -425,7 +426,7 @@ BOOST_AUTO_TEST_CASE(vec3f_start_skip_on_clears_solid_origin)
 	const std::vector<Vec3f> origins { node_center(0, 0, 0) };
 	const std::vector<WorldPos> skip { P(0, 0, 0) };
 	const auto vis = vis_many_orig(b, origins, Vec3f { 3.f, 0.f, 0.f },
-		RaycastSimd::Scalar, &skip);
+		Simd::Scalar, &skip);
 	BOOST_REQUIRE_EQUAL(vis.size(), 1);
 	BOOST_TEST(vis[0] != 0);
 	check_simd_matches_scalar_orig(b, origins, Vec3f { 3.f, 0.f, 0.f },
@@ -439,7 +440,7 @@ BOOST_AUTO_TEST_CASE(vec3f_start_skip_off_tests_solid_origin)
 	b.set(P(0, 0, 0), kSolid);
 	const std::vector<Vec3f> origins { node_center(0, 0, 0) };
 	const auto vis = vis_many_orig(b, origins, Vec3f { 3.f, 0.f, 0.f },
-		RaycastSimd::Scalar, nullptr);
+		Simd::Scalar, nullptr);
 	BOOST_REQUIRE_EQUAL(vis.size(), 1);
 	BOOST_TEST(vis[0] == 0);
 	check_simd_matches_scalar_orig(b, origins, Vec3f { 3.f, 0.f, 0.f });
@@ -451,7 +452,7 @@ BOOST_AUTO_TEST_CASE(vec3f_fractional_start_is_not_node_center)
 	fill_air(b, P(0, 0, 0), P(4, 0, 0));
 	const std::vector<Vec3f> origins { Vec3f { 0.2f, 0.f, 0.f } };
 	const auto vis = vis_many_orig(b, origins, Vec3f { 4.f, 0.f, 0.f },
-		RaycastSimd::Scalar);
+		Simd::Scalar);
 	BOOST_REQUIRE_EQUAL(vis.size(), 1);
 	BOOST_TEST(vis[0] != 0);
 	check_simd_matches_scalar_orig(b, origins, Vec3f { 4.f, 0.f, 0.f });
@@ -466,7 +467,7 @@ BOOST_AUTO_TEST_CASE(skip_off_front_face_through_source_dies)
 		Vec3f { 0.5f + kFaceRayOutset, 0.f, 0.f },
 	};
 	const auto vis = vis_many_orig(b, origins, Vec3f { -3.f, 0.f, 0.f },
-		RaycastSimd::Scalar, nullptr);
+		Simd::Scalar, nullptr);
 	BOOST_REQUIRE_EQUAL(vis.size(), 1);
 	BOOST_TEST(vis[0] == 0);
 	check_simd_matches_scalar_orig(b, origins, Vec3f { -3.f, 0.f, 0.f });
@@ -502,7 +503,7 @@ BOOST_AUTO_TEST_CASE(shallow_sea_center_blocked_top_face_clear)
 	BOOST_TEST(has_minus_x);
 	BOOST_TEST(has_plus_y);
 
-	const auto vis = vis_many_orig(b, origins, dest, RaycastSimd::Scalar);
+	const auto vis = vis_many_orig(b, origins, dest, Simd::Scalar);
 	BOOST_REQUIRE_EQUAL(vis.size(), 2);
 	char any = 0;
 	char minus_x_vis = 0;
