@@ -70,6 +70,13 @@ void ensure_need_blocks(MapJob& p)
 //
 // Result: if Lua resumes before the job was actually parked, we do not
 // have a problem: the resume will be noticed and handled.
+//
+// TODO: need_seen only dedups inside this job. Two workers that miss
+// the same mapblock in one poll each post it. A shared "already
+// requested" set so the second parks without listing it would break
+// resume: empty need_blocks means time-slice, Lua resumes immediately,
+// and the job spins. Union the lists in Lua globalstep_poll instead,
+// if duplicate ingest is ever a bottleneck.
 void report_need_blocks(MapJob& p)
 {
 	auto out = std::make_unique<MapJobResult>();

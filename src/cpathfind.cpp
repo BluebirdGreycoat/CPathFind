@@ -63,6 +63,11 @@ static int l_shutdown(lua_State* L)
 	return 1;
 }
 
+// TODO: drain_results sees every park from this poll, but this cannot
+// coalesce fetches. WorkerManager must not parse need_blocks, and the
+// library cannot call VoxelManip:read_from_map. A union of requests
+// belongs in Lua globalstep_poll, which already has the result array
+// and can talk to the engine, if duplicate ingest is ever a bottleneck.
 static int l_poll_results(lua_State* L)
 {
 	using cpp::lua::set_number_field;

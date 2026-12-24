@@ -113,6 +113,10 @@ MapManager& MapManager::instance()
 // How: unique_ptr in is converted to shared_ptr<const MapBlock> under the
 // lock, stored in MapBlockEntry beside last_pull. Callers of pull_block
 // drop the lock before reading.
+//
+// TODO: skip-if-present would not save VoxelManip I/O; Lua already
+// called read_from_map. Duplicate same-poll requests should be unioned
+// in Lua globalstep_poll, if duplicate ingest is ever a bottleneck.
 void MapManager::push_blocks(std::vector<MapBlockPush> blocks)
 {
 	if (blocks.empty()) {
