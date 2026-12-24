@@ -10,27 +10,20 @@ extern "C" {
 #include <chrono>
 
 namespace cpp {
+namespace {
 
-thread_local JobId WorkerManager::current_job_id_ = 0;
-thread_local JobItem* WorkerManager::current_job_ = nullptr;
+thread_local JobId current_job_id_ = 0;
+thread_local JobItem* current_job_ = nullptr;
 
-WorkerManager& WorkerManager::instance()
-{
-	static WorkerManager manager;
-	return manager;
-}
+} // namespace
 
 bool WorkerManager::closed() const
 {
 	return closed_.load(std::memory_order_acquire);
 }
 
-void WorkerManager::start(std::size_t thread_count)
+WorkerManager::WorkerManager(std::size_t thread_count)
 {
-	bool expected = false;
-	if (!started_.compare_exchange_strong(expected, true)) {
-		return;
-	}
 	if (thread_count == 0) {
 		thread_count = kWorkerThreadCount;
 	}
@@ -42,7 +35,18 @@ void WorkerManager::start(std::size_t thread_count)
 	}
 }
 
-void WorkerManager::stop()
+// Session teardown.
+//
+// Why: Host Game leave and dirty reinit reset the unique_ptr. Join
+// before CID/map die. Parked coroutines unwind from ~JobItem.
+//
+// What: closed_ is true for the rest of this destructor so in-flight
+// post_result / post_job fail. After join, drop leftover queues.
+//
+// How: Lua init/shutdown run on the server thread and block in join.
+// Workers drain jobs_ until empty then exit; parked jobs are dropped
+// with no result.
+WorkerManager::~WorkerManager()
 {
 	closed_.store(true, std::memory_order_release);
 	jobs_cv_.notify_all();
@@ -52,10 +56,17 @@ void WorkerManager::stop()
 		}
 	}
 	threads_.clear();
-	std::lock_guard<std::mutex> lock(jobs_mu_);
-	parked_.clear();
-	pending_resume_.clear();
-	in_flight_.clear();
+	{
+		std::lock_guard<std::mutex> lock(jobs_mu_);
+		parked_.clear();
+		pending_resume_.clear();
+		in_flight_.clear();
+		jobs_ = {};
+	}
+	{
+		std::lock_guard<std::mutex> lock(results_mu_);
+		results_ = {};
+	}
 }
 
 void WorkerManager::loop()

@@ -1,7 +1,8 @@
 #pragma once
 
-// Process-lifetime node tables, indexed by engine content id.
-// Built once from Lua after mods load; workers only read.
+// Node tables indexed by engine content id. Built from Lua at
+// initialize; workers only read. Destroying the session unique_ptr
+// drops the tables so a later initialize can construct a new one.
 // flags_ is the pathfinder hot path. Names and groups live in
 // parallel arrays with the same CID index.
 
@@ -9,9 +10,9 @@
 #include "small_string.hpp"
 
 #include <array>
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -68,6 +69,11 @@ public:
 		ids_.push_back(id);
 	}
 
+	void clear()
+	{
+		ids_.clear();
+	}
+
 private:
 	friend class CidLibrary;
 	boost::container::small_vector<std::uint16_t, 8> ids_{};
@@ -90,39 +96,40 @@ struct CidLoadData {
 	std::vector<CidBoxShape> shapes;
 };
 
-// This class is a Meyer Singleton.
+// Heap session object. unique_ptr lives in library.cpp.
 class CidLibrary {
 public:
 	static CidLibrary& instance();
 
 	// Server thread. Moves src, rebuilds reverse maps, then publishes.
-	// Returns false if already loaded.
-	bool load(CidLoadData&& src);
+	explicit CidLibrary(CidLoadData&& src);
+	CidLibrary(const CidLibrary&) = delete;
+	CidLibrary& operator=(const CidLibrary&) = delete;
 
-	// Worker threads. Raw flag byte from flags_[cid]. Zero until load()
-	// and for unused CIDs. cid is MapNode.param0 (u16).
+	// Worker threads. Raw flag byte from flags_[cid]. Zero for unused
+	// CIDs. cid is MapNode.param0 (u16).
 	std::uint8_t get(std::uint16_t cid) const;
 
-	// Registered node name for cid ("mod:node"). Empty until load()
-	// and for unused CIDs. View is valid for process lifetime after load.
+	// Registered node name for cid ("mod:node"). Empty for unused CIDs.
+	// View is valid until the session unique_ptr is reset.
 	std::string_view name(std::uint16_t cid) const;
 
 	// Reverse of name(): engine cid for a registered nodename, or
-	// nullopt if unknown / empty / not loaded.
+	// nullopt if unknown / empty.
 	std::optional<std::uint16_t> cid_of(std::string_view name) const;
 
-	// Group list for cid. Empty object until load() and for unused CIDs.
+	// Group list for cid. Empty object for unused CIDs.
 	const CidGroups& groups(std::uint16_t cid) const;
 
 	// True if cid's def.groups had `group` with rating > 0.
 	bool in_group(std::uint16_t cid, std::string_view group) const;
 
-	// Collision intern id and paramtype2. shape_id 0 until load() and
-	// for unused / regular CIDs.
+	// Collision intern id and paramtype2. shape_id 0 for unused /
+	// regular CIDs.
 	CidCollision collision(std::uint16_t cid) const;
 
-	// Interned unrotated shape. Empty regular shape until load() and
-	// for id 0 / out of range.
+	// Interned unrotated shape. Empty regular shape for id 0 /
+	// out of range.
 	const CidBoxShape& shape(std::uint16_t shape_id) const;
 
 	// Dense tables for occupancy classify. Indexed by MapNode.param0.
@@ -138,9 +145,6 @@ public:
 
 private:
 	friend class CidGroups;
-	CidLibrary() = default;
-	CidLibrary(const CidLibrary&) = delete;
-	CidLibrary& operator=(const CidLibrary&) = delete;
 
 	std::array<std::uint8_t, kCidCount> flags_ {};
 	std::array<CidName, kCidCount> names_ {};
@@ -151,10 +155,10 @@ private:
 	CidBoxIntern boxes_;
 	boost::unordered_flat_map<std::string_view, std::uint16_t> by_name_;
 	boost::unordered_flat_map<std::string_view, std::uint16_t> group_by_name_;
-	std::atomic<bool> loaded_ {false};
 };
 
-// Module table must be at stack top. Adds this package's Lua fields.
-void register_cid(lua_State* L);
+// Parse Lua cid-info table at index into heap CidLoadData. Raises on
+// bad types.
+std::unique_ptr<CidLoadData> parse_cid_info(lua_State* L, int index);
 
 } // namespace cpp

@@ -85,13 +85,16 @@ protected:
 	JobResult& operator=(JobResult&&) = default;
 };
 
-// This class is a Meyer Singleton.
+// Heap session object. unique_ptr lives in library.cpp.
 class WorkerManager {
 public:
 	static WorkerManager& instance();
 
-	void start(std::size_t thread_count = kWorkerThreadCount);
-	void stop();
+	explicit WorkerManager(std::size_t thread_count);
+	~WorkerManager();
+	WorkerManager(const WorkerManager&) = delete;
+	WorkerManager& operator=(const WorkerManager&) = delete;
+
 	bool closed() const;
 
 	template<typename T>
@@ -103,10 +106,6 @@ public:
 	std::vector<std::unique_ptr<JobResult>> drain_results();
 
 private:
-	WorkerManager() = default;
-	WorkerManager(const WorkerManager&) = delete;
-	WorkerManager& operator=(const WorkerManager&) = delete;
-
 	void loop();
 	void settle_after_work(JobItem job, JobReturn jr);
 	static void fill_worker_stats(StatsTable& t);
@@ -115,13 +114,9 @@ private:
 	friend bool post_job_result(std::unique_ptr<JobResult> payload);
 
 	std::atomic<bool> closed_ {false};
-	std::atomic<bool> started_ {false};
 	std::atomic<JobId> next_id_ {1};
 	std::size_t thread_count_ = kWorkerThreadCount;
 	std::vector<std::thread> threads_;
-
-	static thread_local JobId current_job_id_;
-	static thread_local JobItem* current_job_;
 
 	std::mutex jobs_mu_;
 	std::condition_variable jobs_cv_;

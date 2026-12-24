@@ -103,7 +103,7 @@ function cpathfind.initialize()
 	local timeout = mapcache_timeout()
 	minetest.log("action", "[cpathfind] worker thread count: " .. n)
 	minetest.log("action", "[cpathfind] map cache timeout: " .. timeout .. "s")
-	return native.initialize(n, timeout)
+	return native.initialize(n, timeout, cpathfind.build_cid_info())
 end
 
 function cpathfind.shutdown()

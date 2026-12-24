@@ -18,6 +18,7 @@ extern "C" {
 #include "find_nodes_under_air.hpp"
 #include "find_walkable_surfaces.hpp"
 #include "find_visible_from.hpp"
+#include "library.hpp"
 #include "map_manager.hpp"
 #include "vmanip.hpp"
 #include "worker.hpp"
@@ -28,11 +29,14 @@ extern "C" {
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <utility>
 
 extern "C" {
 
 static int l_initialize(lua_State* L)
 {
+	auto src = cpp::parse_cid_info(L, 3);
+
 	std::size_t n = cpp::kWorkerThreadCount;
 	if (lua_gettop(L) >= 1 && lua_isnumber(L, 1)) {
 		const lua_Number v = lua_tonumber(L, 1);
@@ -42,23 +46,24 @@ static int l_initialize(lua_State* L)
 			n = static_cast<std::size_t>(v);
 		}
 	}
-	cpp::WorkerManager::instance().start(n);
+	std::chrono::seconds timeout = cpp::kDefaultEvictAge;
 	if (lua_gettop(L) >= 2 && lua_isnumber(L, 2)) {
 		const lua_Number v = lua_tonumber(L, 2);
 		if (v >= 0.0 && v == std::floor(v)
 				&& v <= static_cast<lua_Number>(
 					std::numeric_limits<std::int64_t>::max())) {
-			cpp::MapManager::instance().set_evict_age(
-				std::chrono::seconds(static_cast<std::int64_t>(v)));
+			timeout = std::chrono::seconds(
+				static_cast<std::int64_t>(v));
 		}
 	}
+	cpp::init_library(n, timeout, std::move(*src));
 	lua_pushboolean(L, 1);
 	return 1;
 }
 
 static int l_shutdown(lua_State* L)
 {
-	cpp::WorkerManager::instance().stop();
+	cpp::shutdown_library();
 	lua_pushboolean(L, 1);
 	return 1;
 }
@@ -71,6 +76,10 @@ static int l_shutdown(lua_State* L)
 static int l_poll_results(lua_State* L)
 {
 	using cpp::lua::set_number_field;
+	if (!cpp::library_ready()) {
+		lua_createtable(L, 0, 0);
+		return 1;
+	}
 	auto results = cpp::WorkerManager::instance().drain_results();
 	lua_createtable(L, static_cast<int>(results.size()), 0);
 	int i = 1;
@@ -91,7 +100,7 @@ static int l_poll_results(lua_State* L)
 int luaopen_cpathfind(lua_State* L)
 {
 	using cpp::lua::set_cfunction;
-	lua_createtable(L, 0, 24);
+	lua_createtable(L, 0, 23);
 	set_cfunction(L, "initialize", l_initialize);
 	set_cfunction(L, "shutdown", l_shutdown);
 	set_cfunction(L, "poll_results", l_poll_results);
@@ -100,7 +109,6 @@ int luaopen_cpathfind(lua_State* L)
 	cpp::register_echo_coro(L);
 	cpp::register_vmanip(L);
 	cpp::register_map_manager(L);
-	cpp::register_cid(L);
 	cpp::register_dijkstra(L);
 	cpp::register_astar(L);
 	cpp::register_biastar(L);

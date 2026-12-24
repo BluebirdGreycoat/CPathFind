@@ -7,7 +7,6 @@
 #define LERR_NOT_INITIALIZED         "cpathfind: not initialized"
 #define LERR_FAILED_TO_QUEUE         "cpathfind: failed to queue"
 #define LERR_FAILED_TO_RESUME        "cpathfind: failed to resume"
-#define LERR_CID_INFO_ALREADY_LOADED "cpathfind: cid info already loaded"
 
 // luaL_error
 #define LERR_CID_INFO_MUST_BE_TABLE          "cpathfind: cid info[%d] must be a table"

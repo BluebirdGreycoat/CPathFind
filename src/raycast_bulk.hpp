@@ -150,8 +150,7 @@ enum class Simd : unsigned char {
 inline bool avx2_supported() noexcept
 {
 #if defined(__GNUC__)
-	static const bool ok = __builtin_cpu_supports("avx2") != 0;
-	return ok;
+	return __builtin_cpu_supports("avx2") != 0;
 #else
 	return false;
 #endif
