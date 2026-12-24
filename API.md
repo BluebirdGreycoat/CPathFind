@@ -528,10 +528,10 @@ end, userdata)
 Group named nodes in an area into clusters of nodes that touch on a face
 (not only a corner or edge), then filter (for example by minimum or
 maximum size).
-This is not `cluster_find.nearby`: that helper returns one nest cell.
 This job returns every match and every cluster that survives the filter.
-Mixed nodenames in one query are one group: stone next to dirt is one
-cluster.
+Mixed nodenames in one query are treated as one group: for example, if you
+search both `default:dirt_with_grass` and `default:dirt`, clusters will contain
+both. `group:leaves` will find clusters of any leaf type.
 
 `result` is `nil` on API misuse (bad `nodenames`, area too large),
 otherwise:
