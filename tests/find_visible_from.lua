@@ -25,7 +25,7 @@ if not cpathfind.find_visible_from_test then
 	cpathfind.find_visible_from_test = true
 
 	minetest.register_chatcommand("cpathfind_find_visible_from", {
-		params = "[radius] [nodenames...]",
+		params = "[radius] [faces] [nodenames...]",
 		description = "Find named nodes in a cube that can see you (native worker).",
 		privs = {server = true},
 		func = function(name, param)
@@ -36,13 +36,18 @@ if not cpathfind.find_visible_from_test then
 			local radius = 8
 			local names = {}
 			local got_radius = false
+			local face_rays = false
 			for token in (param or ""):gmatch("%S+") do
-				local n = tonumber(token)
-				if n and not got_radius then
-					radius = math.floor(n)
-					got_radius = true
+				if token == "faces" then
+					face_rays = true
 				else
-					names[#names + 1] = token
+					local n = tonumber(token)
+					if n and not got_radius then
+						radius = math.floor(n)
+						got_radius = true
+					else
+						names[#names + 1] = token
+					end
 				end
 			end
 			if radius < 0 then
@@ -72,6 +77,7 @@ if not cpathfind.find_visible_from_test then
 				nodenames = names,
 				target = eye,
 				want_names = true,
+				face_rays = face_rays,
 			}, callback, name)
 			if not job_id then
 				return false, err or "cpathfind: worker unavailable."

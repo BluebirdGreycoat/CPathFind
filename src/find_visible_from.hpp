@@ -5,10 +5,11 @@
 // register_* for Lua fields, one call from luaopen_cpathfind, and the
 // why/what/how on the Lua `suspended` vs JobReturn.suspend split.
 //
-// Stage 1 is find_common scan_area. Stage 2 is raycast_bulk LOS to a
-// float target. Lua copies nodenames as-is; name/group -> CID runs on
-// the worker. Optional want_names fills result.names from
-// CidLibrary::name (registered nodenames, not group query strings).
+// Stage 1 is find_common scan_area. Stage 2 emits center or culled
+// face origins. Stage 3 is raycast_bulk LOS to a float target. Lua
+// copies nodenames as-is; name/group -> CID runs on the worker.
+// Optional want_names fills result.names from CidLibrary::name
+// (registered nodenames, not group query strings).
 
 struct lua_State;
 
