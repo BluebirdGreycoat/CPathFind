@@ -571,14 +571,15 @@ Signature: `job_id, err = cpathfind.find_visible_from(args, on_done, userdata)`
 local job_id, err = cpathfind.find_visible_from({
 	minp = {x = 0, y = 0, z = 0},
 	maxp = {x = 15, y = 15, z = 15},
-	nodenames = {"mod:radioactive"},
+	nodenames = {"mod:radioactive", "group:stone"},
 	target = player:get_pos(),
+	want_names = true,
 }, function(result, user, stats)
 	if not result then
 		-- stats.error
 		return
 	end
-	-- result.positions[1] .. result.positions[#result.positions]
+	-- result.positions[i] and result.names[i] ("mod:node", not "group:stone")
 end, userdata)
 ```
 
@@ -597,6 +598,10 @@ otherwise:
 
 - `positions`: matching nodes that can see `target`, in scan order.
   Integer coordinates. Empty if nothing matched.
+- `names`: present only if `want_names` is true. `result.names[i]` is
+  the registered nodename (`mod:node`) of `result.positions[i]`. Group
+  queries still yield the node's own name, not the group string. Same
+  length as `positions`.
 
 Extra `stats` fields: `scanned`, `matches`, `candidates`, and `error`
 when `result` is `nil`.
@@ -609,6 +614,7 @@ when `result` is `nil`.
 | `maxp` | required | `{x, y, z}` |
 | `nodenames` | required | a node/group name, or a list of such. |
 | `target` | required | `{x, y, z}` float world position |
+| `want_names` | `false` | if true, `result.names[i]` is the registered nodename of `result.positions[i]`. |
 
 # Map cache
 

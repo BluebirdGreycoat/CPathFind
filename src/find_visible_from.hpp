@@ -7,7 +7,8 @@
 //
 // Stage 1 is find_common scan_area. Stage 2 is raycast_bulk LOS to a
 // float target. Lua copies nodenames as-is; name/group -> CID runs on
-// the worker.
+// the worker. Optional want_names fills result.names from
+// CidLibrary::name (registered nodenames, not group query strings).
 
 struct lua_State;
 

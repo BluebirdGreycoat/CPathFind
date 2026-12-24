@@ -45,6 +45,7 @@ std::uint32_t optional_u32(lua_State* L, int table, const char* name,
 
 void push_xyz(lua_State* L, int x, int y, int z);
 void push_pos_array(lua_State* L, const std::vector<WorldPos>& v);
+void push_string_array(lua_State* L, const std::vector<std::string_view>& v);
 void push_block_array(lua_State* L, const std::vector<BlockPos>& v);
 int push_table(lua_State* L, int narr, int nrec);
 
@@ -55,6 +56,8 @@ void set_string_field(lua_State* L, const char* name, std::string_view v);
 void set_pos_field(lua_State* L, const char* name, WorldPos p);
 void set_pos_array_field(lua_State* L, const char* name,
 	const std::vector<WorldPos>& v);
+void set_string_array_field(lua_State* L, const char* name,
+	const std::vector<std::string_view>& v);
 void set_block_array_field(lua_State* L, const char* name,
 	const std::vector<BlockPos>& v);
 void set_field(lua_State* L, int table, const char* name);
