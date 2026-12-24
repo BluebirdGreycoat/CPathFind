@@ -289,9 +289,9 @@ front of that queue), not a second queue ordered by distance-so-far.
 
 ### `max_expansions`
 
-Hard cap on nodes the search is allowed to finish. Hitting the cap
-finishes as no path (`nil` in the callback): that means you searched too
-many nodes, not that the map failed to load. Ground searches stay on
+Hard cap on nodes the search is allowed to scan. Hitting the cap
+finishes as no path (`nil` in the callback): that means you flooded the zone,
+not that the map failed to load. Ground searches stay on
 floors so `50000` is usually plenty; flying 26-direction fills volume and
 can burn it on a modest path length. Raise the cap or use
 `heuristic_weight > 1` for long flying queries.
