@@ -1,6 +1,5 @@
-// CID tables. Lua bindings run on the server thread; getters are for
-// worker threads. register_* owns lua_pushcfunction / lua_setfield;
-// luaopen_cpathfind only calls that register function.
+// CID tables. Lua parse_cid_info runs on the server thread; getters
+// are for worker threads. initialize constructs the session object.
 
 extern "C" {
 #include <lua.h>
@@ -20,15 +19,9 @@ extern "C" {
 
 namespace cpp {
 
-CidLibrary& CidLibrary::instance()
-{
-	static CidLibrary lib;
-	return lib;
-}
-
 // CID publication.
 //
-// Why: the server thread snapshots node defs once after mods load, then
+// Why: the server thread snapshots node defs at initialize, then
 // several workers read walkability on every A* hop, and names/groups
 // when a job needs them. A mutex or hashmap on the flag path would
 // dominate the search.
@@ -36,19 +29,15 @@ CidLibrary& CidLibrary::instance()
 // What: flags_ is a dense 65536-byte table indexed by content id
 // (MapNode.param0). names_, groups_, shape_id_, and paramtype2_ use the
 // same index. Interned collision shapes sit beside that, not on flags_.
-// loaded_ is the publication flag. get() returns 0 until load()
-// succeeds; a second load() is rejected until reset().
+// The session unique_ptr is the publication: if the object exists, the
+// tables are immutable.
 //
-// How: load() writes the arrays and rebuilds reverse maps from those
-// arrays (string_views into names_ / group_intern_), then store(true,
-// release). Getters acquire-load loaded_ before reading. After
-// publication the tables are immutable, so workers never take a lock.
-// Lua is the only writer and is single-threaded.
-bool CidLibrary::load(CidLoadData&& src)
+// How: the constructor writes the arrays and rebuilds reverse maps from
+// those arrays (string_views into names_ / group_intern_). Getters
+// read the members. Workers never take a lock. Lua is the only writer
+// and is single-threaded.
+CidLibrary::CidLibrary(CidLoadData&& src)
 {
-	if (loaded_.load(std::memory_order_acquire)) {
-		return false;
-	}
 	by_name_.clear();
 	group_by_name_.clear();
 	flags_ = src.flags;
@@ -59,7 +48,6 @@ bool CidLibrary::load(CidLoadData&& src)
 	paramtype2_ = src.paramtype2;
 	boxes_.assign(std::move(src.shapes));
 
-	by_name_.clear();
 	for (std::size_t cid = 0; cid < kCidCount; ++cid) {
 		if (!names_[cid].empty()) {
 			by_name_.emplace(
@@ -68,67 +56,26 @@ bool CidLibrary::load(CidLoadData&& src)
 		}
 	}
 
-	group_by_name_.clear();
 	for (std::size_t i = 0; i < group_intern_.size(); ++i) {
 		group_by_name_.emplace(
 			std::string_view(group_intern_[i]),
 			static_cast<std::uint16_t>(i));
 	}
-
-	loaded_.store(true, std::memory_order_release);
-	return true;
-}
-
-// Session CID teardown.
-//
-// Why: Host Game can load a different game. Node defs must be rebuilt
-// after worker join. Reloading while workers run would race the
-// lock-free getters.
-//
-// What: Drop reverse-map views first, then zero tables, then
-// loaded_=false so the next load() publishes again.
-//
-// How: by_name_ / group_by_name_ keys are string_views into names_ and
-// group_intern_. Clear those maps before replacing storage.
-// boxes_.assign restores the slot-0 regular sentinel. Getters
-// acquire-load loaded_.
-void CidLibrary::reset()
-{
-	by_name_.clear();
-	group_by_name_.clear();
-	flags_.fill(0);
-	for (auto& name : names_) {
-		name.clear();
-	}
-	for (auto& groups : groups_) {
-		groups.clear();
-	}
-	group_intern_.clear();
-	shape_id_.fill(0);
-	paramtype2_.fill(0);
-	boxes_.assign({});
-	loaded_.store(false, std::memory_order_release);
 }
 
 std::uint8_t CidLibrary::get(std::uint16_t cid) const
 {
-	if (!loaded_.load(std::memory_order_acquire)) {
-		return 0;
-	}
 	return flags_[cid];
 }
 
 std::string_view CidLibrary::name(std::uint16_t cid) const
 {
-	if (!loaded_.load(std::memory_order_acquire)) {
-		return {};
-	}
 	return {names_[cid].data(), names_[cid].size()};
 }
 
 std::optional<std::uint16_t> CidLibrary::cid_of(std::string_view name) const
 {
-	if (!loaded_.load(std::memory_order_acquire) || name.empty()) {
+	if (name.empty()) {
 		return std::nullopt;
 	}
 	const auto it = by_name_.find(name);
@@ -140,26 +87,16 @@ std::optional<std::uint16_t> CidLibrary::cid_of(std::string_view name) const
 
 const CidGroups& CidLibrary::groups(std::uint16_t cid) const
 {
-	static const CidGroups empty {};
-	if (!loaded_.load(std::memory_order_acquire)) {
-		return empty;
-	}
 	return groups_[cid];
 }
 
 bool CidLibrary::in_group(std::uint16_t cid, std::string_view group) const
 {
-	if (!loaded_.load(std::memory_order_acquire)) {
-		return false;
-	}
 	return groups_[cid].contains(group);
 }
 
 CidCollision CidLibrary::collision(std::uint16_t cid) const
 {
-	if (!loaded_.load(std::memory_order_acquire)) {
-		return {};
-	}
 	return CidCollision {
 		shape_id_[cid],
 		static_cast<ParamType2>(paramtype2_[cid]),
@@ -168,10 +105,6 @@ CidCollision CidLibrary::collision(std::uint16_t cid) const
 
 const CidBoxShape& CidLibrary::shape(std::uint16_t shape_id) const
 {
-	static const CidBoxShape empty {};
-	if (!loaded_.load(std::memory_order_acquire)) {
-		return empty;
-	}
 	return boxes_.get(shape_id);
 }
 
@@ -514,23 +447,22 @@ void collision_from_subtable(lua_State* L, int index, int k, CidLoadData& src,
 
 } // namespace
 
-extern "C" {
-
-static int l_load_cid_info(lua_State* L)
+std::unique_ptr<CidLoadData> parse_cid_info(lua_State* L, int index)
 {
-	luaL_checktype(L, 1, LUA_TTABLE);
+	using lua::absindex;
+	index = absindex(L, index);
+	luaL_checktype(L, index, LUA_TTABLE);
 
 	auto src = std::make_unique<CidLoadData>();
 	InternIndex intern_index;
 	CidBoxIntern box_intern;
 	boost::unordered_flat_map<std::string_view, std::uint16_t> seen_names;
-	int applied = 0;
 
 	// Lua keys are content_id + 1 (arrays are 1-based; CID 0 is key 1).
 	// Tables are indexed by the engine cid, so store at k - 1. Iterate
 	// with lua_next: #/lua_objlen would truncate on holes in 0..124.
 	lua_pushnil(L);
-	while (lua_next(L, 1) != 0) {
+	while (lua_next(L, index) != 0) {
 		if (lua_type(L, -2) == LUA_TNUMBER) {
 			const lua_Number n = lua_tonumber(L, -2);
 			if (n >= 1 && n <= static_cast<lua_Number>(kCidCount)
@@ -538,7 +470,7 @@ static int l_load_cid_info(lua_State* L)
 						static_cast<lua_Integer>(n))) {
 				const lua_Integer k = lua_tointeger(L, -2);
 				if (!lua_istable(L, -1)) {
-					return luaL_error(L, LERR_CID_INFO_MUST_BE_TABLE,
+					luaL_error(L, LERR_CID_INFO_MUST_BE_TABLE,
 						static_cast<int>(k));
 				}
 				const auto cid = static_cast<std::size_t>(k - 1);
@@ -547,28 +479,13 @@ static int l_load_cid_info(lua_State* L)
 					intern_index, seen_names);
 				collision_from_subtable(L, -1, static_cast<int>(k), *src, cid,
 					box_intern);
-				++applied;
 			}
 		}
 		lua_pop(L, 1);
 	}
 
 	src->shapes = box_intern.release();
-	if (!CidLibrary::instance().load(std::move(*src))) {
-		lua_pushnil(L);
-		lua_pushliteral(L, LERR_CID_INFO_ALREADY_LOADED);
-		return 2;
-	}
-	lua_pushnumber(L, static_cast<lua_Number>(applied));
-	return 1;
-}
-
-} // extern "C"
-
-void register_cid(lua_State* L)
-{
-	using namespace lua;
-	set_cfunction(L, "load_cid_info", l_load_cid_info);
+	return src;
 }
 
 } // namespace cpp

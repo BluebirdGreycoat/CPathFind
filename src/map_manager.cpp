@@ -9,6 +9,7 @@ extern "C" {
 
 #include "map_manager.hpp"
 #include "l_utils.hpp"
+#include "macro_common.hpp"
 #include "vmanip.hpp"
 
 #include <array>
@@ -89,10 +90,12 @@ std::vector<MapBlockPush> mapblock_from_snapshot(const VmSnapshot& snap)
 
 } // namespace
 
-MapManager& MapManager::instance()
+MapManager::MapManager(std::chrono::seconds evict_age)
 {
-	static MapManager manager;
-	return manager;
+	if (evict_age < kMinEvictAge) {
+		evict_age = kMinEvictAge;
+	}
+	evict_age_ = evict_age;
 }
 
 // Cache map lock.
@@ -155,14 +158,6 @@ void MapManager::evict_blocks()
 	});
 }
 
-void MapManager::set_evict_age(std::chrono::seconds age)
-{
-	if (age < kMinEvictAge) {
-		age = kMinEvictAge;
-	}
-	evict_age_ = age;
-}
-
 void MapManager::drop_blocks(std::vector<BlockPos> pos)
 {
 	if (pos.empty()) {
@@ -174,26 +169,11 @@ void MapManager::drop_blocks(std::vector<BlockPos> pos)
 	}
 }
 
-// Drop every cached MapBlock.
-//
-// Why: Host Game leave does not unmap the .so. Age-based evict keeps
-// the same BlockPos from the previous world.
-//
-// What: erase all cache entries under mu_. Call after workers join so
-// no in-flight pull_block holds the lock.
-//
-// How: unique_ptr-to-shared_ptr entries die with the map; leftover
-// shared_ptr copies from a joined worker are already gone.
-void MapManager::clear()
-{
-	std::lock_guard<std::mutex> lock(mu_);
-	blocks_.clear();
-}
-
 extern "C" {
 
 static int l_push_blocks(lua_State* L)
 {
+	CPATHFIND_LIBRARY_CHECK(L);
 	// TODO: this copies the bulk data twice. Once to read the VM out of the host
 	// into the snapshot, and again when splitting out the mapblocks. We could
 	// combine these into a single copy step, if copying is ever a bottleneck.
@@ -210,6 +190,7 @@ static int l_push_blocks(lua_State* L)
 
 static int l_evict_blocks(lua_State* L)
 {
+	CPATHFIND_LIBRARY_CHECK(L);
 	MapManager::instance().evict_blocks();
 	lua_pushboolean(L, 1);
 	return 1;
@@ -218,6 +199,7 @@ static int l_evict_blocks(lua_State* L)
 static int l_drop_blocks(lua_State* L)
 {
 	using namespace lua;
+	CPATHFIND_LIBRARY_CHECK(L);
 	luaL_checktype(L, 1, LUA_TTABLE);
 	const int n = static_cast<int>(lua_objlen(L, 1));
 	std::vector<BlockPos> pos;

@@ -1,5 +1,4 @@
--- This file loads all content IDs after all mods are loaded, and passes
--- a definition table for each one to the C++ binary for internal use.
+-- Snapshot registered node defs for native initialize.
 
 local function in_group(def, group)
 	local g = (def.groups or {})[group]
@@ -112,7 +111,7 @@ local function build_cid_info()
 	end
 	for name, def in pairs(registered) do
 		local cid = minetest.get_content_id(name)
-		-- See load_cid_info: Lua 1-based key, engine cid is key - 1.
+		-- See initialize: Lua 1-based key, engine cid is key - 1.
 		info[cid + 1] = info_from_def(def, name)
 	end
 	local unknown = minetest.CONTENT_UNKNOWN
@@ -130,24 +129,8 @@ local function build_cid_info()
 end
 
 -- `info` is keyed by content_id + 1: engine CIDs are 0-based, Lua array
--- slots start at 1, so CID 0 is info[1]. Native load_cid_info subtracts 1.
--- Do not key by raw cid (0 is not a Lua array index). cid_info(cid) still
--- takes the engine content id.
-local function load_cid_info(info)
-	local native = cpathfind.native
-	if not native then
-		return nil, "cpathfind: not loaded"
-	end
-	return native.load_cid_info(info)
-end
-
-if not cpathfind.cid_info_hook then
-	cpathfind.cid_info_hook = true
-	minetest.register_on_mods_loaded(function()
-		local n, err = load_cid_info(build_cid_info())
-		if not n then
-			minetest.log("error", "[cpathfind] load_cid_info failed: " ..
-				tostring(err))
-		end
-	end)
+-- slots start at 1, so CID 0 is info[1]. Native initialize subtracts 1.
+-- Do not key by raw cid (0 is not a Lua array index).
+function cpathfind.build_cid_info()
+	return build_cid_info()
 end

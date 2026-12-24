@@ -10,27 +10,20 @@ extern "C" {
 #include <chrono>
 
 namespace cpp {
+namespace {
 
-thread_local JobId WorkerManager::current_job_id_ = 0;
-thread_local JobItem* WorkerManager::current_job_ = nullptr;
+thread_local JobId current_job_id_ = 0;
+thread_local JobItem* current_job_ = nullptr;
 
-WorkerManager& WorkerManager::instance()
-{
-	static WorkerManager manager;
-	return manager;
-}
+} // namespace
 
 bool WorkerManager::closed() const
 {
 	return closed_.load(std::memory_order_acquire);
 }
 
-void WorkerManager::start(std::size_t thread_count)
+WorkerManager::WorkerManager(std::size_t thread_count)
 {
-	bool expected = false;
-	if (!started_.compare_exchange_strong(expected, true)) {
-		return;
-	}
 	if (thread_count == 0) {
 		thread_count = kWorkerThreadCount;
 	}
@@ -44,18 +37,16 @@ void WorkerManager::start(std::size_t thread_count)
 
 // Session teardown.
 //
-// Why: Host Game leave calls shutdown without unmapping the .so. The
-// Meyer singleton stays; started_ must go false so a later initialize
-// can spawn threads. Leftover results_ would be drained into a new Lua
-// JOBS table.
+// Why: Host Game leave and dirty reinit reset the unique_ptr. Join
+// before CID/map die. Parked coroutines unwind from ~JobItem.
 //
-// What: closed_ stays true until start(). After join, drop queues,
-// reset next_id_, then store started_ false.
+// What: closed_ is true for the rest of this destructor so in-flight
+// post_result / post_job fail. After join, drop leftover queues.
 //
-// How: Lua start/stop run on the server thread; stop() is blocked in
-// join so they cannot overlap. Workers drain jobs_ until empty then
-// exit; parked jobs are dropped with no result.
-void WorkerManager::stop()
+// How: Lua init/shutdown run on the server thread and block in join.
+// Workers drain jobs_ until empty then exit; parked jobs are dropped
+// with no result.
+WorkerManager::~WorkerManager()
 {
 	closed_.store(true, std::memory_order_release);
 	jobs_cv_.notify_all();
@@ -76,8 +67,6 @@ void WorkerManager::stop()
 		std::lock_guard<std::mutex> lock(results_mu_);
 		results_ = {};
 	}
-	next_id_.store(1, std::memory_order_relaxed);
-	started_.store(false, std::memory_order_release);
 }
 
 void WorkerManager::loop()
