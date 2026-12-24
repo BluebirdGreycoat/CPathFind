@@ -481,8 +481,7 @@ nodes.
 `result` is `nil` on API misuse (area too large), otherwise:
 
 - `positions`: a list of `{x, y, z}` floor nodes in scan order.
-  Whole-node coordinates. Empty if nothing matched. Later fields land
-  on this table.
+  Whole-node coordinates. Empty if nothing matched.
 
 Body size may load mapblocks outside the area (`+X`/`+Z` by
 `path_xz - 1`, `+Y` by `path_height`) so the body-space check never
