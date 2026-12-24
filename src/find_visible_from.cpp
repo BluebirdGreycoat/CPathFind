@@ -45,6 +45,12 @@ namespace cpp {
 namespace {
 
 using neighbor_predicates::AlwaysHit;
+using raycast::WalkableBoxes;
+using raycast::emit_center_rays;
+using raycast::emit_face_rays;
+using raycast::fold_ray_vis;
+using raycast::for_each_block_on_segment;
+using raycast::ray_clear_many;
 
 struct FindVisibleFromParams : public MapJob {
 	WorldPos minp {};

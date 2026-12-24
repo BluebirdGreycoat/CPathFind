@@ -19,6 +19,7 @@
 #include <vector>
 
 namespace cpp {
+namespace raycast {
 
 struct RaySoA {
 	std::size_t n = 0;
@@ -140,13 +141,13 @@ inline BlockPos soa_block(const RaySoA& soa, std::size_t i)
 	return world_to_block(p);
 }
 
-enum class RaycastSimd : unsigned char {
+enum class Simd : unsigned char {
 	Auto,
 	Scalar,
 	Avx2,
 };
 
-inline bool raycast_avx2_supported() noexcept
+inline bool avx2_supported() noexcept
 {
 #if defined(__GNUC__)
 	static const bool ok = __builtin_cpu_supports("avx2") != 0;
@@ -333,7 +334,7 @@ template<typename BlockGetter, typename Occupancy>
 void ray_clear_many(const std::vector<Vec3f>& origins, Vec3f dest,
 	BlockGetter get, Occupancy occ, std::vector<char>* visible,
 	const std::vector<WorldPos>* skip = nullptr,
-	RaycastSimd simd = RaycastSimd::Auto)
+	Simd simd = Simd::Auto)
 {
 	RaySoA soa;
 	soa.resize(origins.size());
@@ -372,8 +373,8 @@ void ray_clear_many(const std::vector<Vec3f>& origins, Vec3f dest,
 		buckets.erase(it);
 		const MapBlock* blk = get(bp);
 		const bool use_grid = blk != nullptr
-			&& (simd == RaycastSimd::Avx2
-				|| (simd != RaycastSimd::Scalar
+			&& (simd == Simd::Avx2
+				|| (simd != Simd::Scalar
 					&& ids.size() >= kGridMinRays));
 		if (use_grid) {
 			const std::uint8_t class_bits =
@@ -459,7 +460,7 @@ void ray_clear_many(const std::vector<Vec3f>& origins, Vec3f dest,
 template<typename BlockGetter, typename Occupancy>
 void ray_clear_many(const std::vector<WorldPos>& sources, Vec3f dest,
 	BlockGetter get, Occupancy occ, std::vector<char>* visible,
-	RaycastSimd simd = RaycastSimd::Auto)
+	Simd simd = Simd::Auto)
 {
 	std::vector<Vec3f> origins;
 	origins.reserve(sources.size());
@@ -469,4 +470,5 @@ void ray_clear_many(const std::vector<WorldPos>& sources, Vec3f dest,
 	ray_clear_many(origins, dest, get, occ, visible, &sources, simd);
 }
 
+} // namespace raycast
 } // namespace cpp

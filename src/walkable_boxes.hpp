@@ -11,6 +11,7 @@
 #include "raycast.hpp"
 
 namespace cpp {
+namespace raycast {
 
 struct WalkableBoxes {
 	VoxelClass classify(const MapNode& node) const
@@ -63,4 +64,5 @@ inline std::uint8_t fill_occupancy_grid(const MapBlock& blk, WalkableBoxes,
 	return bits;
 }
 
+} // namespace raycast
 } // namespace cpp
