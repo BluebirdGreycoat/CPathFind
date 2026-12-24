@@ -518,8 +518,8 @@ local job_id, err = cpathfind.find_clusters({
 		return
 	end
 	-- #result.positions
-	-- result.clusters[1].count
-	-- result.clusters[1].centroid
+	-- result.clusters[1].count and result.clusters[1].centroid
+	-- result.clusters[1][1] .. [count] are the members
 	-- result.clusters[1][1] == a table in result.positions
 end, userdata)
 ```
@@ -539,16 +539,18 @@ otherwise:
   Omitted when `counts_only` is true.
 - `clusters`: a list with no gaps. IDs are 1..N in the order clusters
   were first found, after filtering. `#result.clusters` is the surviving
-  count. Each entry is a table:
-  - `count`: member count
-  - `centroid`: `{x, y, z}` integer cell nearest the cluster average
-    (always a member)
-  - Default: numbered members are the `{x, y, z}` tables, the same
-    objects as in `result.positions`. `#result.clusters[id]` equals
-    `result.clusters[id].count`. `centroid` is the same table as that
-    member.
-  - `counts_only`: no numbered members and no `result.positions`. Only
-    `count` and `centroid`.
+  count. Each entry is one table used two ways: a dense 1-based array
+  of members, and named fields on that same table.
+  - Array: `result.clusters[id][1]` through `[count]` are the `{x, y, z}`
+    member tables, the same objects as in `result.positions`.
+    `#result.clusters[id]` equals `result.clusters[id].count`. Walk
+    members with integer keys `1` .. `count`. A loop over every field
+    also sees `count` and `centroid`.
+  - Named fields: `count` (member count) and `centroid` (`{x, y, z}`
+    integer cell nearest the cluster average; always a member).
+    `centroid` is the same table as that member in the array.
+  - `counts_only`: no numbered members and no `result.positions`. The
+    cluster table has only `count` and `centroid`.
 
 Extra `stats` fields: `scanned`, `matches`, `clusters`, and `error` when
 `result` is `nil`.
