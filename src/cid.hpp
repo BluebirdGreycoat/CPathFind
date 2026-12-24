@@ -1,9 +1,9 @@
 #pragma once
 
-// Process-lifetime node tables, indexed by engine content id.
-// Built once from Lua after mods load; workers only read.
-// flags_ is the pathfinder hot path. Names and groups live in
-// parallel arrays with the same CID index.
+// Node tables indexed by engine content id. Built from Lua after mods
+// load; workers only read. reset() after worker join allows a later
+// session to load() again. flags_ is the pathfinder hot path. Names
+// and groups live in parallel arrays with the same CID index.
 
 #include "cid_boxes.hpp"
 #include "small_string.hpp"
@@ -68,6 +68,11 @@ public:
 		ids_.push_back(id);
 	}
 
+	void clear()
+	{
+		ids_.clear();
+	}
+
 private:
 	friend class CidLibrary;
 	boost::container::small_vector<std::uint16_t, 8> ids_{};
@@ -99,12 +104,15 @@ public:
 	// Returns false if already loaded.
 	bool load(CidLoadData&& src);
 
+	// Server thread. Only legal after workers have joined.
+	void reset();
+
 	// Worker threads. Raw flag byte from flags_[cid]. Zero until load()
 	// and for unused CIDs. cid is MapNode.param0 (u16).
 	std::uint8_t get(std::uint16_t cid) const;
 
 	// Registered node name for cid ("mod:node"). Empty until load()
-	// and for unused CIDs. View is valid for process lifetime after load.
+	// and for unused CIDs. View is valid until reset().
 	std::string_view name(std::uint16_t cid) const;
 
 	// Reverse of name(): engine cid for a registered nodename, or

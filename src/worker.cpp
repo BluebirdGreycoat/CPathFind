@@ -42,6 +42,19 @@ void WorkerManager::start(std::size_t thread_count)
 	}
 }
 
+// Session teardown.
+//
+// Why: Host Game leave calls shutdown without unmapping the .so. The
+// Meyer singleton stays; started_ must go false so a later initialize
+// can spawn threads. Leftover results_ would be drained into a new Lua
+// JOBS table.
+//
+// What: closed_ stays true until start(). After join, drop queues,
+// reset next_id_, then store started_ false.
+//
+// How: Lua start/stop run on the server thread; stop() is blocked in
+// join so they cannot overlap. Workers drain jobs_ until empty then
+// exit; parked jobs are dropped with no result.
 void WorkerManager::stop()
 {
 	closed_.store(true, std::memory_order_release);
@@ -52,10 +65,19 @@ void WorkerManager::stop()
 		}
 	}
 	threads_.clear();
-	std::lock_guard<std::mutex> lock(jobs_mu_);
-	parked_.clear();
-	pending_resume_.clear();
-	in_flight_.clear();
+	{
+		std::lock_guard<std::mutex> lock(jobs_mu_);
+		parked_.clear();
+		pending_resume_.clear();
+		in_flight_.clear();
+		jobs_ = {};
+	}
+	{
+		std::lock_guard<std::mutex> lock(results_mu_);
+		results_ = {};
+	}
+	next_id_.store(1, std::memory_order_relaxed);
+	started_.store(false, std::memory_order_release);
 }
 
 void WorkerManager::loop()

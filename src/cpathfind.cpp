@@ -59,6 +59,8 @@ static int l_initialize(lua_State* L)
 static int l_shutdown(lua_State* L)
 {
 	cpp::WorkerManager::instance().stop();
+	cpp::CidLibrary::instance().reset();
+	cpp::MapManager::instance().clear();
 	lua_pushboolean(L, 1);
 	return 1;
 }

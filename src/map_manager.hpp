@@ -21,8 +21,9 @@ struct MapBlockPush {
 	std::unique_ptr<MapBlock> block;
 };
 
-// Process-lifetime cache of read-only MapBlocks. Server thread pushes
-// snapshots; worker threads pull shared_ptr copies and read after the lock.
+// Cache of read-only MapBlocks. Survives until shutdown clear() or
+// process exit. Server thread pushes snapshots; worker threads pull
+// shared_ptr copies and read after the lock.
 class MapManager {
 public:
 	static MapManager& instance();
@@ -31,6 +32,7 @@ public:
 	std::shared_ptr<const MapBlock> pull_block(BlockPos pos);
 	void evict_blocks();
 	void drop_blocks(std::vector<BlockPos> pos);
+	void clear();
 	void set_evict_age(std::chrono::seconds age);
 
 private:

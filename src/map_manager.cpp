@@ -174,6 +174,22 @@ void MapManager::drop_blocks(std::vector<BlockPos> pos)
 	}
 }
 
+// Drop every cached MapBlock.
+//
+// Why: Host Game leave does not unmap the .so. Age-based evict keeps
+// the same BlockPos from the previous world.
+//
+// What: erase all cache entries under mu_. Call after workers join so
+// no in-flight pull_block holds the lock.
+//
+// How: unique_ptr-to-shared_ptr entries die with the map; leftover
+// shared_ptr copies from a joined worker are already gone.
+void MapManager::clear()
+{
+	std::lock_guard<std::mutex> lock(mu_);
+	blocks_.clear();
+}
+
 extern "C" {
 
 static int l_push_blocks(lua_State* L)

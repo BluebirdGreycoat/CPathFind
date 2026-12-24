@@ -9,8 +9,7 @@ extern "C" {
 
 #include "cid.hpp"
 #include "l_utils.hpp"
-#include "worker.hpp"
-#include "macro_common.hpp"
+#include "lua_errors.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -38,7 +37,7 @@ CidLibrary& CidLibrary::instance()
 // (MapNode.param0). names_, groups_, shape_id_, and paramtype2_ use the
 // same index. Interned collision shapes sit beside that, not on flags_.
 // loaded_ is the publication flag. get() returns 0 until load()
-// succeeds; a second load() is rejected.
+// succeeds; a second load() is rejected until reset().
 //
 // How: load() writes the arrays and rebuilds reverse maps from those
 // arrays (string_views into names_ / group_intern_), then store(true,
@@ -50,6 +49,8 @@ bool CidLibrary::load(CidLoadData&& src)
 	if (loaded_.load(std::memory_order_acquire)) {
 		return false;
 	}
+	by_name_.clear();
+	group_by_name_.clear();
 	flags_ = src.flags;
 	names_ = std::move(src.names);
 	groups_ = std::move(src.groups);
@@ -76,6 +77,37 @@ bool CidLibrary::load(CidLoadData&& src)
 
 	loaded_.store(true, std::memory_order_release);
 	return true;
+}
+
+// Session CID teardown.
+//
+// Why: Host Game can load a different game. Node defs must be rebuilt
+// after worker join. Reloading while workers run would race the
+// lock-free getters.
+//
+// What: Drop reverse-map views first, then zero tables, then
+// loaded_=false so the next load() publishes again.
+//
+// How: by_name_ / group_by_name_ keys are string_views into names_ and
+// group_intern_. Clear those maps before replacing storage.
+// boxes_.assign restores the slot-0 regular sentinel. Getters
+// acquire-load loaded_.
+void CidLibrary::reset()
+{
+	by_name_.clear();
+	group_by_name_.clear();
+	flags_.fill(0);
+	for (auto& name : names_) {
+		name.clear();
+	}
+	for (auto& groups : groups_) {
+		groups.clear();
+	}
+	group_intern_.clear();
+	shape_id_.fill(0);
+	paramtype2_.fill(0);
+	boxes_.assign({});
+	loaded_.store(false, std::memory_order_release);
 }
 
 std::uint8_t CidLibrary::get(std::uint16_t cid) const
@@ -486,8 +518,6 @@ extern "C" {
 
 static int l_load_cid_info(lua_State* L)
 {
-	CPATHFIND_LIBRARY_CHECK(L);
-
 	luaL_checktype(L, 1, LUA_TTABLE);
 
 	auto src = std::make_unique<CidLoadData>();

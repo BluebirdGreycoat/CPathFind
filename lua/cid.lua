@@ -144,6 +144,10 @@ end
 if not cpathfind.cid_info_hook then
 	cpathfind.cid_info_hook = true
 	minetest.register_on_mods_loaded(function()
-		load_cid_info(build_cid_info())
+		local n, err = load_cid_info(build_cid_info())
+		if not n then
+			minetest.log("error", "[cpathfind] load_cid_info failed: " ..
+				tostring(err))
+		end
 	end)
 end
