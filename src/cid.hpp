@@ -125,6 +125,17 @@ public:
 	// for id 0 / out of range.
 	const CidBoxShape& shape(std::uint16_t shape_id) const;
 
+	// Dense tables for occupancy classify. Indexed by MapNode.param0.
+	const std::uint8_t* flags_data() const
+	{
+		return flags_.data();
+	}
+
+	const std::uint16_t* shape_id_data() const
+	{
+		return shape_id_.data();
+	}
+
 private:
 	friend class CidGroups;
 	CidLibrary() = default;

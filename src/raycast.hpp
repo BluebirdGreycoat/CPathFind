@@ -1,6 +1,7 @@
 #pragma once
 
 // Scalar Amanatides-Woo DDA in node units. Occupancy is a duck type:
+// VoxelClass classify(const MapNode&) — skip / solid / custom, no AABBs.
 // int operator()(WorldPos, const MapNode&, Aabb* out, int cap)
 //   0 = skip (non-walkable), -1 = solid full cube, n > 0 = n AABBs
 //   written node-center-relative. This kernel slab-tests those boxes;
@@ -17,6 +18,12 @@
 namespace cpp {
 
 constexpr int kMaxRayBoxes = 32;
+
+enum class VoxelClass : std::uint8_t {
+	Skip = 0,
+	Solid = 1,
+	Custom = 2,
+};
 
 namespace detail {
 
@@ -108,6 +115,31 @@ inline void dda_step(DdaState* s)
 		s->voxel[2] += s->step[2];
 		s->t_max[2] += s->t_delta[2];
 	}
+}
+
+// One Amanatides-Woo step when mask==1. Returns 1 if the ray reached
+// dest (tnext >= 1) this step. mask is 0 or 1; dead lanes are no-ops.
+inline int dda_step_masked(float* t_max0, float* t_max1, float* t_max2,
+	std::int32_t* v0, std::int32_t* v1, std::int32_t* v2, float td0,
+	float td1, float td2, std::int32_t s0, std::int32_t s1,
+	std::int32_t s2, int mask)
+{
+	const float tnext = std::min(*t_max0, std::min(*t_max1, *t_max2));
+	const int done = (tnext < 1.f) ? 0 : 1;
+	const int take = mask & (1 - done);
+	const int take0 = take & ((*t_max0 <= *t_max1) ? 1 : 0)
+		& ((*t_max0 <= *t_max2) ? 1 : 0);
+	const int take1 = take & (1 - take0)
+		& ((*t_max1 <= *t_max2) ? 1 : 0);
+	const int take2 = take & (1 - take0) & (1 - take1);
+	*v0 += take0 * s0;
+	*v1 += take1 * s1;
+	*v2 += take2 * s2;
+	// take ? td : 0, not td * take: inf * 0 is NaN on unused axes.
+	*t_max0 += take0 ? td0 : 0.f;
+	*t_max1 += take1 ? td1 : 0.f;
+	*t_max2 += take2 ? td2 : 0.f;
+	return mask & done;
 }
 
 inline void block_dda_init(DdaState* s, Vec3f orig, Vec3f dest)

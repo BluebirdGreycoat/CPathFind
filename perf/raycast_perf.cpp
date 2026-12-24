@@ -1,4 +1,5 @@
-// Microbench for ray_clear_many scalar vs AVX2. Builds a FakeBlocks-style
+// Microbench for ray_clear_many scalar vs grid lockstep (RaycastSimd::Avx2).
+// Builds a FakeBlocks-style
 // world from whole MapBlocks (not per-voxel copy-on-write) and times
 // both backends on the same sources/dest.
 
@@ -48,6 +49,20 @@ WorldPos P(int x, int y, int z)
 }
 
 struct Occ {
+	cpp::VoxelClass classify(const MapNode& node) const
+	{
+		if (node.param0 == kAir) {
+			return cpp::VoxelClass::Skip;
+		}
+		if (node.param0 == kSolid) {
+			return cpp::VoxelClass::Solid;
+		}
+		if (node.param0 == kSlab) {
+			return cpp::VoxelClass::Custom;
+		}
+		return cpp::VoxelClass::Skip;
+	}
+
 	int operator()(WorldPos, const MapNode& node, Aabb* out, int cap) const
 	{
 		if (node.param0 == kAir) {
@@ -382,7 +397,7 @@ int main(int argc, char** argv)
 
 	const bool have_avx = raycast_avx2_supported();
 	std::printf("cpu: %s\n", cpu_model().c_str());
-	std::printf("avx2: %s\n", have_avx ? "yes" : "no (scalar only)");
+	std::printf("avx2: %s\n", have_avx ? "yes" : "no");
 	std::printf("repeats: %d  warmup: %d  scale: %d\n\n", repeats, warmup,
 		scale);
 	std::printf("speedup > 1 means AVX2 is faster (scalar_ms / avx2_ms); "
@@ -396,9 +411,6 @@ int main(int argc, char** argv)
 		const Timed scalar = bench(sc.world, sc.sources, sc.dest,
 			RaycastSimd::Scalar, warmup, repeats);
 		print_row(sc.name, RaycastSimd::Scalar, rays, scalar);
-		if (!have_avx) {
-			return;
-		}
 		const Timed avx = bench(sc.world, sc.sources, sc.dest,
 			RaycastSimd::Avx2, warmup, repeats);
 		print_row(sc.name, RaycastSimd::Avx2, rays, avx);
