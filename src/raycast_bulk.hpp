@@ -4,7 +4,7 @@
 // One MapBlock* is pinned while live rays in that block are stepped.
 // AVX2 8-wide packets (wavefront, not direction) overlay that layout
 // when raycast_avx2_supported(); scalar is the fallback. The AVX
-// kernel lives in a -mavx2 TU and is CPUID-gated.
+// kernel lives in an x86-64-v3 TU and is CPUID-gated.
 
 #include "mapblock.hpp"
 #include "raycast.hpp"

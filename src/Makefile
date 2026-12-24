@@ -17,7 +17,8 @@ LDFLAGS += -L$(BOOST_LIBDIR)
 endif
 LUAJIT_CFLAGS := $(shell pkg-config --cflags luajit 2>/dev/null || pkg-config --cflags luajit-2.1 2>/dev/null || echo -I/usr/include/luajit-2.1)
 
-# raycast_avx.cpp is a -mavx2 TU; keep it off the baseline ISA flags.
+# raycast_avx.cpp is an x86-64-v3 TU (AVX2+FMA+BMI); keep it off the
+# baseline ISA flags. host_probe (src/deps) stays unflagged.
 AVX_SRC := raycast_avx.cpp
 SRCS := $(filter-out $(AVX_SRC),$(wildcard *.cpp))
 AVX_OBJ := $(CPATHFIND_BUILDDIR)/raycast_avx.o
@@ -38,7 +39,7 @@ $(CPATHFIND_BUILDDIR)/%.o: %.cpp
 
 $(AVX_OBJ): $(AVX_SRC)
 	mkdir -p $(CPATHFIND_BUILDDIR)
-	$(CXX) $(CXXFLAGS) -mavx2 $(CPPFLAGS) $(LUAJIT_CFLAGS) -c -o $@ $<
+	$(CXX) $(CXXFLAGS) -march=x86-64-v3 $(CPPFLAGS) $(LUAJIT_CFLAGS) -c -o $@ $<
 
 clean:
 	rm -f $(SO) $(OBJS) $(DEPS)

@@ -11,7 +11,7 @@ BIN := unit_tests
 # g++ invocation so unit/cluster.cpp and src/cluster.cpp stay
 # distinct TUs. Scan tests are header-only (scan_area, sort_aabb,
 # aabb_volume); do not link find_common.cpp (FindResult::to_lua
-# needs Lua). raycast_avx.cpp is a separate -mavx2 object so the
+# needs Lua). raycast_avx.cpp is a separate x86-64-v3 object so the
 # rest of the harness stays on the baseline ISA.
 SRC_SRCS := ../src/cluster.cpp
 AVX_SRC := ../src/raycast_avx.cpp
@@ -23,7 +23,7 @@ all: $(BIN)
 	./$(BIN)
 
 $(AVX_OBJ): $(AVX_SRC)
-	$(CXX) $(CXXFLAGS) $(CPPFLAGS) -mavx2 -c -o $@ $<
+	$(CXX) $(CXXFLAGS) $(CPPFLAGS) -march=x86-64-v3 -c -o $@ $<
 
 $(BIN): $(SRCS) $(SRC_SRCS) $(AVX_OBJ)
 	$(CXX) $(CXXFLAGS) $(CPPFLAGS) -o $@ $(SRCS) $(SRC_SRCS) $(AVX_OBJ)

@@ -18,7 +18,7 @@ all: $(BIN)
 	./$(BIN) $(ARGS)
 
 $(AVX_OBJ): $(AVX_SRC)
-	$(CXX) $(CXXFLAGS) $(CPPFLAGS) -mavx2 -c -o $@ $<
+	$(CXX) $(CXXFLAGS) $(CPPFLAGS) -march=x86-64-v3 -c -o $@ $<
 
 $(BIN): raycast_perf.cpp $(AVX_OBJ)
 	$(CXX) $(CXXFLAGS) $(CPPFLAGS) -o $@ raycast_perf.cpp $(AVX_OBJ)
