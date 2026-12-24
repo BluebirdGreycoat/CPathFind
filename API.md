@@ -123,7 +123,7 @@ __Scan Jobs__:
 
 # cpathfind.find_path
 
-## Example
+Signature: `job_id, err = cpathfind.find_path(args, on_done, userdata)`
 
 ```lua
 local job_id, err = cpathfind.find_path({
@@ -327,7 +327,7 @@ cells or use an adjacent goal.
 
 # cpathfind.find_nodes_in_area
 
-## Example
+Signature: `job_id, err = cpathfind.find_nodes_in_area(args, on_done, userdata)`
 
 ```lua
 local job_id, err = cpathfind.find_nodes_in_area({
@@ -384,7 +384,7 @@ Required: `minp`, `maxp`, `nodenames`. Everything else may be omitted
 
 # cpathfind.find_nodes_in_area_under_air
 
-## Example
+Signature: `job_id, err = cpathfind.find_nodes_in_area_under_air(args, on_done, userdata)`
 
 ```lua
 local job_id, err = cpathfind.find_nodes_in_area_under_air({
@@ -417,7 +417,7 @@ Same options and extra `stats` fields as `find_nodes_in_area`.
 
 # cpathfind.find_nodes_adjacent
 
-## Example
+Signature: `job_id, err = cpathfind.find_nodes_adjacent(args, on_done, userdata)`
 
 ```lua
 local job_id, err = cpathfind.find_nodes_adjacent({
@@ -454,7 +454,7 @@ Same extra `stats` fields as `find_nodes_in_area`.
 
 # cpathfind.find_walkable_surfaces
 
-## Example
+Signature: `job_id, err = cpathfind.find_walkable_surfaces(args, on_done, userdata)`
 
 ```lua
 local job_id, err = cpathfind.find_walkable_surfaces({
@@ -508,7 +508,7 @@ Required: `minp`, `maxp`. Everything else may be omitted (`nil`).
 
 # cpathfind.find_clusters
 
-## Example
+Signature: `job_id, err = cpathfind.find_clusters(args, on_done, userdata)`
 
 ```lua
 local job_id, err = cpathfind.find_clusters({
@@ -572,8 +572,6 @@ Required: `minp`, `maxp`, `nodenames`. Everything else may be omitted
 
 # Map cache
 
-## Example
-
 ```lua
 local vm = minetest.get_voxel_manip()
 vm:read_from_map(minp, maxp)
@@ -594,6 +592,8 @@ If the map cache is modified while a job holds a snapshot of its blocks,
 that job continues to use its existing snapshot until completion.
 
 ## `cpathfind.push_blocks`
+
+Signature: `ok, err = cpathfind.push_blocks(vm)`
 
 ```lua
 -- Requires vm:read_from_map() first!
@@ -619,6 +619,8 @@ A malformed `vm` __throws a Lua error__.
 
 ## `cpathfind.evict_blocks`
 
+Signature: `ok, err = cpathfind.evict_blocks()`
+
 ```lua
 local ok, err = cpathfind.evict_blocks()
 ```
@@ -637,6 +639,8 @@ the timeout requires a restart.
 - `nil, "cpathfind: not loaded"` — compiled library missing.
 
 ## `cpathfind.drop_blocks`
+
+Signature: `ok, err = cpathfind.drop_blocks(positions)`
 
 ```lua
 local ok, err = cpathfind.drop_blocks(positions)
