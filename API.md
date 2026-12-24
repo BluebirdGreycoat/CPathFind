@@ -684,8 +684,7 @@ minimum 60). Jobs that are still running keep their block snapshots
 until they are done with them.
 
 The mod already runs this every 60s (via `minetest.after`). Changing
-the timeout takes effect on the next `initialize()` (a new Host Game,
-or a process restart).
+the timeout takes effect on the next restart.
 
 ### Returns
 

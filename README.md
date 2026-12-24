@@ -203,8 +203,7 @@ CLI / development builds (when you call `build.sh` directly) do not read
 `minetest.conf` at all.
 
 The library's worker thread pool size is `cpathfind.THREAD_COUNT`
-(default **2** if not set). Changing it takes effect on the next
-`initialize()` (a new Host Game, or a process restart).
+(default **2** if not set). Changing it takes effect on the next restart.
 
 ```
 cpathfind.THREAD_COUNT = 2
@@ -212,8 +211,7 @@ cpathfind.THREAD_COUNT = 2
 
 Unused map-cache blocks older than `cpathfind.MAPCACHE_TIMEOUT` seconds
 are dropped (default **1800**, 30 minutes). Values below 60 are raised to
-60. Changing it takes effect on the next `initialize()` (a new Host Game,
-or a process restart).
+60. Changing it takes effect on the next restart.
 
 ```
 cpathfind.MAPCACHE_TIMEOUT = 1800
