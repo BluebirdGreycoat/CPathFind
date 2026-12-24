@@ -360,7 +360,7 @@ cache instead of treated as `ignore`.
 otherwise:
 
 - `nodes`: only for names with hits (missing field means 0).
-  - Default: `{ ["mod:stone"] = { {x, y, z}, ... }, ... }`. Whole-node
+  - Default: `{ ["mod:stone"] = { {x, y, z}, ... }, ... }`. Integer
     coordinates. Count of a name is `#result.nodes[name]`.
   - `counts_only`: `{ ["mod:stone"] = 12, ... }` (a number, not a
     position list). Count of a name is `result.nodes[name] or 0`.
@@ -486,7 +486,7 @@ nodes.
 `result` is `nil` on API misuse (area too large), otherwise:
 
 - `positions`: a list of `{x, y, z}` floor nodes in scan order.
-  Whole-node coordinates. Empty if nothing matched.
+  Integer coordinates. Empty if nothing matched.
 
 Body size may load mapblocks outside the area (`+X`/`+Z` by
 `path_xz - 1`, `+Y` by `path_height`) so the body-space check never
@@ -543,7 +543,7 @@ cluster.
 otherwise:
 
 - `positions`: a list of every matching node in scan order, including
-  members of clusters dropped by `min_size`. Whole-node coordinates.
+  members of clusters dropped by `min_size`. Integer coordinates.
   Omitted when `counts_only` is true.
 - `clusters`: a list with no gaps. IDs are 1..N in the order clusters
   were first found, after filtering. `#result.clusters` is the surviving
@@ -607,7 +607,7 @@ node is not tested against itself.
 otherwise:
 
 - `positions`: matching nodes that can see `target`, in scan order.
-  Whole-node coordinates. Empty if nothing matched.
+  Integer coordinates. Empty if nothing matched.
 
 Extra `stats` fields: `scanned`, `matches`, `candidates`, and `error`
 when `result` is `nil`.
