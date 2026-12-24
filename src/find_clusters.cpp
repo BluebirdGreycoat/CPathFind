@@ -45,6 +45,7 @@ struct FindClustersParams : public MapJob {
 	WorldPos maxp {};
 	bool counts_only = false;
 	std::uint32_t min_size = 1;
+	std::uint32_t max_size = std::numeric_limits<std::uint32_t>::max();
 	std::vector<std::string> queries;
 	std::string error;
 	ContentIDList wanted;
@@ -183,7 +184,7 @@ void find_clusters_main(FindClustersParams& p)
 		hits.push_back(hit.pos);
 	}
 	p.clusters = cluster_hits(hits);
-	filter_clusters(&p.clusters, ClusterFilter { p.min_size });
+	filter_clusters(&p.clusters, ClusterFilter { p.min_size, p.max_size });
 	p.cluster_n = static_cast<std::uint32_t>(p.clusters.size());
 	finish_ok(p);
 }
@@ -208,6 +209,9 @@ static int l_begin_find_clusters(lua_State* L)
 	}
 	params->counts_only = optional_bool(L, 1, "counts_only", false);
 	params->min_size = optional_u32(L, 1, "min_size", 1, 1,
+		std::numeric_limits<std::uint32_t>::max());
+	params->max_size = optional_u32(L, 1, "max_size",
+		std::numeric_limits<std::uint32_t>::max(), 1,
 		std::numeric_limits<std::uint32_t>::max());
 
 	std::unique_ptr<MapJob> thunk = std::move(params);

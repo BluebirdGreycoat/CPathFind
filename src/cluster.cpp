@@ -66,7 +66,8 @@ std::vector<Cluster> cluster_hits(const std::vector<WorldPos>& hits)
 void filter_clusters(std::vector<Cluster>* clusters, ClusterFilter filter)
 {
 	std::erase_if(*clusters, [filter](const Cluster& c) {
-		return c.nodes.size() < filter.min_size;
+		const auto n = c.nodes.size();
+		return n < filter.min_size || n > filter.max_size;
 	});
 }
 

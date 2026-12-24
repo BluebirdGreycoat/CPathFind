@@ -121,8 +121,8 @@ __Scan Jobs__:
 | Field | Meaning |
 | --- | --- |
 | `scanned` | nodes visited |
-| `matches` | nodes that matched (`find_walkable_surfaces`: floors that passed walkable plus body space; `find_clusters`: matches before dropping small clusters; `find_visible_from`: nodes that passed the raycast) |
-| `clusters` | `find_clusters` only: clusters left after `min_size` |
+| `matches` | nodes that matched (`find_walkable_surfaces`: floors that passed walkable plus body space; `find_clusters`: matches before the size filter; `find_visible_from`: nodes that passed the raycast) |
+| `clusters` | `find_clusters` only: clusters left after `min_size` / `max_size` |
 | `candidates` | `find_visible_from` only: named nodes before the raycast |
 | `error` | set when the job failed (`"API misuse"`); omitted on success |
 
@@ -512,6 +512,7 @@ local job_id, err = cpathfind.find_clusters({
 	maxp = {x = 15, y = 15, z = 15},
 	nodenames = {"default:stone", "group:tree"},
 	min_size = 2,
+	max_size = 64,
 }, function(result, user, stats)
 	if not result then
 		-- stats.error
@@ -525,7 +526,8 @@ end, userdata)
 ```
 
 Group named nodes in an area into clusters of nodes that touch on a face
-(not only a corner or edge), then filter (for example by minimum size).
+(not only a corner or edge), then filter (for example by minimum or
+maximum size).
 This is not `cluster_find.nearby`: that helper returns one nest cell.
 This job returns every match and every cluster that survives the filter.
 Mixed nodenames in one query are one group: stone next to dirt is one
@@ -535,8 +537,8 @@ cluster.
 otherwise:
 
 - `positions`: a list of every matching node in scan order, including
-  members of clusters dropped by `min_size`. Integer coordinates.
-  Omitted when `counts_only` is true.
+  members of clusters dropped by `min_size` or `max_size`. Integer
+  coordinates. Omitted when `counts_only` is true.
 - `clusters`: a list with no gaps. IDs are 1..N in the order clusters
   were first found, after filtering. `#result.clusters` is the surviving
   count. Each entry is a table:
@@ -562,6 +564,7 @@ Extra `stats` fields: `scanned`, `matches`, `clusters`, and `error` when
 | `nodenames` | required | a node/group name, or a list of such. |
 | `counts_only` | `false` | if true, omit `result.positions` and cluster member lists; each cluster still has `count` and `centroid`. |
 | `min_size` | `1` | drop clusters with fewer members than this. Integer `1..2^32-1`. |
+| `max_size` | `2^32-1` | drop clusters with more members than this. Integer `1..2^32-1`. Omit for no upper bound. |
 
 # cpathfind.find_visible_from
 

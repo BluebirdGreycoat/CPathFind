@@ -28,7 +28,7 @@ if not cpathfind.find_clusters_test then
 	cpathfind.find_clusters_test = true
 
 	minetest.register_chatcommand("cpathfind_find_clusters", {
-		params = "[radius] [min_size] [nodenames...]",
+		params = "[radius] [min_size] [max_size] [nodenames...]",
 		description = "Find 6-dir node clusters in a cube around you (native worker).",
 		privs = {server = true},
 		func = function(name, param)
@@ -38,16 +38,19 @@ if not cpathfind.find_clusters_test then
 			end
 			local radius = 8
 			local min_size = 1
+			local max_size
 			local names = {}
 			local nums = 0
 			for token in (param or ""):gmatch("%S+") do
 				local n = tonumber(token)
-				if n and nums < 2 then
+				if n and nums < 3 then
 					nums = nums + 1
 					if nums == 1 then
 						radius = math.floor(n)
-					else
+					elseif nums == 2 then
 						min_size = math.floor(n)
+					else
+						max_size = math.floor(n)
 					end
 				else
 					names[#names + 1] = token
@@ -60,6 +63,9 @@ if not cpathfind.find_clusters_test then
 			end
 			if min_size < 1 then
 				min_size = 1
+			end
+			if max_size and max_size < 1 then
+				max_size = 1
 			end
 			if #names == 0 then
 				names = {"air"}
@@ -80,6 +86,7 @@ if not cpathfind.find_clusters_test then
 				maxp = maxp,
 				nodenames = names,
 				min_size = min_size,
+				max_size = max_size,
 			}, callback, name)
 			if not job_id then
 				return false, err or "cpathfind: worker unavailable."
