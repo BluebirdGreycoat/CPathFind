@@ -117,6 +117,19 @@ void ensure_block_cuboid(MapJob& p, WorldPos wmin, WorldPos wmax)
 	});
 }
 
+void ensure_block_list(MapJob& p, const std::vector<BlockPos>& blocks)
+{
+	p.need_blocks.clear();
+	p.need_seen.clear();
+	for (BlockPos bp : blocks) {
+		if (!p.view.ensure(bp)) {
+			if (p.need_seen.insert(bp).second) {
+				p.need_blocks.push_back(bp);
+			}
+		}
+	}
+}
+
 void fill_stats(const MapJob& p, StatsTable& t)
 {
 	p.fill_stats(t);

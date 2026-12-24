@@ -7,6 +7,63 @@ local function in_group(def, group)
 	return false
 end
 
+-- Engine getCollisionBoxes: non-empty collision_box.fixed, else node_box.
+local function has_fixed(box)
+	local f = box and box.fixed
+	if not f then
+		return false
+	end
+	return type(f[1]) == "number" or type(f[1]) == "table"
+end
+
+local function copy_box6(box)
+	if type(box) ~= "table" or type(box[1]) ~= "number" then
+		return nil
+	end
+	return { box[1], box[2], box[3], box[4], box[5], box[6] }
+end
+
+local function copy_fixed(fixed)
+	if type(fixed) ~= "table" then
+		return nil
+	end
+	if type(fixed[1]) == "number" then
+		return { copy_box6(fixed) }
+	end
+	local out = {}
+	for i, box in ipairs(fixed) do
+		out[i] = copy_box6(box)
+	end
+	return out
+end
+
+-- Omit regular cubes so the load table stays small. Native defaults
+-- to a full node when collision is missing.
+local function collision_from_def(def)
+	local box
+	if has_fixed(def.collision_box) then
+		box = def.collision_box
+	elseif def.node_box then
+		box = def.node_box
+	end
+	if not box then
+		return nil
+	end
+	local kind = box.type or "regular"
+	if kind == "regular" and not has_fixed(box) then
+		return nil
+	end
+	local c = { type = kind }
+	local fixed = copy_fixed(box.fixed)
+	if fixed then
+		c.fixed = fixed
+	end
+	c.wall_top = copy_box6(box.wall_top)
+	c.wall_bottom = copy_box6(box.wall_bottom)
+	c.wall_side = copy_box6(box.wall_side)
+	return c
+end
+
 local function info_from_def(def, name)
 	def = def or {}
 	local liqd_t = def.liquidtype -- Liquid T.
@@ -20,6 +77,13 @@ local function info_from_def(def, name)
 		liquid = (liqd_t ~= nil and liqd_t ~= "none") or in_group(def, "liquid"),
 		corner_entry = true,
 	}
+	if def.paramtype2 then
+		cdef.paramtype2 = def.paramtype2
+	end
+	if type(def.leveled) == "number" and def.leveled > 0 then
+		cdef.leveled = def.leveled
+	end
+	cdef.collision = collision_from_def(def)
 
 	if in_group(def, "door") or in_group(def, "door_hidden") then
 		cdef.door = true

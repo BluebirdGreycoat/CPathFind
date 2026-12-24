@@ -5,6 +5,7 @@
 // flags_ is the pathfinder hot path. Names and groups live in
 // parallel arrays with the same CID index.
 
+#include "cid_boxes.hpp"
 #include "small_string.hpp"
 
 #include <array>
@@ -72,12 +73,21 @@ private:
 	boost::container::small_vector<std::uint16_t, 8> ids_{};
 };
 
+// Per-CID collision lookup. shape_id 0 is a regular full cube.
+struct CidCollision {
+	std::uint16_t shape_id = 0;
+	ParamType2 paramtype2 = ParamType2::None;
+};
+
 // Heap-allocate this (arrays are several MB). Do not put it on the stack.
 struct CidLoadData {
 	std::array<std::uint8_t, kCidCount> flags {};
 	std::array<CidName, kCidCount> names {};
 	std::array<CidGroups, kCidCount> groups {};
 	std::vector<std::string> group_intern;
+	std::array<std::uint16_t, kCidCount> shape_id {};
+	std::array<std::uint8_t, kCidCount> paramtype2 {};
+	std::vector<CidBoxShape> shapes;
 };
 
 // This class is a Meyer Singleton.
@@ -107,6 +117,14 @@ public:
 	// True if cid's def.groups had `group` with rating > 0.
 	bool in_group(std::uint16_t cid, std::string_view group) const;
 
+	// Collision intern id and paramtype2. shape_id 0 until load() and
+	// for unused / regular CIDs.
+	CidCollision collision(std::uint16_t cid) const;
+
+	// Interned unrotated shape. Empty regular shape until load() and
+	// for id 0 / out of range.
+	const CidBoxShape& shape(std::uint16_t shape_id) const;
+
 private:
 	friend class CidGroups;
 	CidLibrary() = default;
@@ -117,6 +135,9 @@ private:
 	std::array<CidName, kCidCount> names_ {};
 	std::array<CidGroups, kCidCount> groups_ {};
 	std::vector<std::string> group_intern_;
+	std::array<std::uint16_t, kCidCount> shape_id_ {};
+	std::array<std::uint8_t, kCidCount> paramtype2_ {};
+	CidBoxIntern boxes_;
 	boost::unordered_flat_map<std::string_view, std::uint16_t> by_name_;
 	boost::unordered_flat_map<std::string_view, std::uint16_t> group_by_name_;
 	std::atomic<bool> loaded_ {false};

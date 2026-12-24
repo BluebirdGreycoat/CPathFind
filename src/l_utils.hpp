@@ -2,6 +2,7 @@
 
 // Shared Lua C stack helpers. Server-thread only (lua_*).
 
+#include "aabb.hpp"
 #include "mapblock.hpp"
 
 extern "C" {
@@ -25,6 +26,8 @@ int field_int(lua_State* L, int index, const char* name);
 WorldPos check_world_pos(lua_State* L, int index);
 BlockPos check_block_pos(lua_State* L, int index);
 WorldPos check_named_pos(lua_State* L, int table, const char* name);
+Vec3f check_vec3f(lua_State* L, int index);
+Vec3f check_named_vec3f(lua_State* L, int table, const char* name);
 
 bool optional_bool(lua_State* L, int table, const char* name, bool def);
 

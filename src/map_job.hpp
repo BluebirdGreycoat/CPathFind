@@ -47,6 +47,7 @@ private:
 	friend bool have_missing_blocks(MapJob&);
 	friend void mark_block_missing(MapJob&, BlockPos);
 	friend void ensure_block_cuboid(MapJob&, WorldPos, WorldPos);
+	friend void ensure_block_list(MapJob&, const std::vector<BlockPos>&);
 	friend void fill_stats(const MapJob&, StatsTable&);
 
 	template<class Derived> friend
@@ -65,6 +66,7 @@ std::optional<NodeInfo> map_lookup(MapJob& p, WorldPos pos);
 const MapBlock* block_lookup(MapJob& p, BlockPos bp);
 void mark_block_missing(MapJob& p, BlockPos bp);
 void ensure_block_cuboid(MapJob& p, WorldPos wmin, WorldPos wmax);
+void ensure_block_list(MapJob& p, const std::vector<BlockPos>& blocks);
 bool have_missing_blocks(MapJob& p);
 void yield_for_blocks(MapJob& p);
 JobReturn mapjob_worker(MapJob& p, JobId);

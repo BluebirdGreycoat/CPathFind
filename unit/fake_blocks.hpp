@@ -26,28 +26,29 @@ inline cpp::WorldPos P(int x, int y, int z)
 }
 
 inline void set_world(std::array<cpp::MapNode, cpp::kMapBlockNodes>& nodes,
-	cpp::WorldPos p, std::uint16_t cid)
+	cpp::WorldPos p, std::uint16_t cid, std::uint8_t param2 = 0)
 {
 	const int lx = cpp::world_local(p.x);
 	const int ly = cpp::world_local(p.y);
 	const int lz = cpp::world_local(p.z);
-	nodes[static_cast<std::size_t>(
-		(lz * cpp::kMapBlockSize + ly) * cpp::kMapBlockSize + lx)].param0 =
-		cid;
+	auto& node = nodes[static_cast<std::size_t>(
+		(lz * cpp::kMapBlockSize + ly) * cpp::kMapBlockSize + lx)];
+	node.param0 = cid;
+	node.param2 = param2;
 }
 
 struct FakeBlocks {
 	std::unordered_map<cpp::BlockPos, std::shared_ptr<const cpp::MapBlock>,
 		cpp::BlockPosHash> blocks;
 
-	void set(cpp::WorldPos p, std::uint16_t cid)
+	void set(cpp::WorldPos p, std::uint16_t cid, std::uint8_t param2 = 0)
 	{
 		const cpp::BlockPos bp = cpp::world_to_block(p);
 		std::array<cpp::MapNode, cpp::kMapBlockNodes> nodes {};
 		if (const auto it = blocks.find(bp); it != blocks.end()) {
 			nodes = it->second->data();
 		}
-		set_world(nodes, p, cid);
+		set_world(nodes, p, cid, param2);
 		blocks[bp] = std::make_shared<cpp::MapBlock>(std::move(nodes));
 	}
 
