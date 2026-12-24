@@ -26,6 +26,14 @@ function cpathfind.record_job_callback(job_id, on_done, userdata)
 	JOBS[job_id] = {func=on_done, user=userdata}
 end
 
+-- TODO: parked jobs in this drain each load need_blocks from their own
+-- callback via finish_or_resume, so two jobs that miss the same mapblock
+-- VoxelManip it twice. This loop is the only place that has the whole
+-- batch and can call read_from_map. We could union need_blocks here,
+-- load once, then let finish_or_resume skip the load and only resume,
+-- if duplicate ingest is ever a bottleneck. The library cannot fetch:
+-- there is no C API for the engine map, and WorkerManager must not
+-- parse result payloads.
 function cpathfind.globalstep_poll()
 	-- We have to poll to get async results from the C++ binary.
 	-- This involves locking a mutex. Cheap unless there is lots of contention.

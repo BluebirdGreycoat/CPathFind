@@ -75,6 +75,12 @@ local function cuboid_extent(need_blocks)
 	}
 end
 
+-- TODO: this issues one VoxelManip per result list (or per BlockPos if
+-- the list is sparse). It does not skip mapblocks already pushed earlier
+-- in the same poll, and it cannot see other jobs' lists. A native
+-- uncached-subset helper would skip cache hits without a batch union;
+-- merging overlapping cuboids into one VoxelManip still belongs in
+-- globalstep_poll, if duplicate ingest is ever a bottleneck.
 local function load_need_blocks(need_blocks)
 	local minp, maxp = cuboid_extent(need_blocks)
 	if minp then
@@ -93,6 +99,9 @@ end
 
 -- True if this result was a park (need-data or time-slice). All jobs
 -- resume through resume_job so find_path and on_*_result share I/O.
+-- TODO: each suspended result loads here independently. After a
+-- globalstep_poll union load, this should skip load_need_blocks and
+-- only resume, if duplicate ingest is ever a bottleneck.
 function cpathfind.finish_or_resume(r)
 	if not r.suspended then
 		return false
