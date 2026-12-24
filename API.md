@@ -171,9 +171,6 @@ Extra `stats` fields: `open`, `closed`, `heap`, `expansions`, `path_len`.
 
 ## Options (`args`)
 
-Required: `start`, `goal`, `algorithm`. Everything else may be omitted
-(`nil`).
-
 | Field | Default | Notes |
 | --- | --- | --- |
 | `start` | required | `{x, y, z}` |
@@ -376,9 +373,6 @@ Extra `stats` fields: `scanned`, `matches`, and `error` when `result` is
 
 ## Options (`args`)
 
-Required: `minp`, `maxp`, `nodenames`. Everything else may be omitted
-(`nil`).
-
 | Field | Default | Notes |
 | --- | --- | --- |
 | `minp` | required | `{x, y, z}` |
@@ -500,8 +494,6 @@ Extra `stats` fields: `scanned`, `matches`, and `error` when `result` is
 
 ## Options (`args`)
 
-Required: `minp`, `maxp`. Everything else may be omitted (`nil`).
-
 | Field | Default | Notes |
 | --- | --- | --- |
 | `minp` | required | `{x, y, z}` |
@@ -563,9 +555,6 @@ Extra `stats` fields: `scanned`, `matches`, `clusters`, and `error` when
 
 ## Options (`args`)
 
-Required: `minp`, `maxp`, `nodenames`. Everything else may be omitted
-(`nil`).
-
 | Field | Default | Notes |
 | --- | --- | --- |
 | `minp` | required | `{x, y, z}` |
@@ -613,8 +602,6 @@ Extra `stats` fields: `scanned`, `matches`, `candidates`, and `error`
 when `result` is `nil`.
 
 ## Options (`args`)
-
-Required: `minp`, `maxp`, `nodenames`, `target`.
 
 | Field | Default | Notes |
 | --- | --- | --- |
