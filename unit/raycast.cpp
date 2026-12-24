@@ -52,6 +52,20 @@ CidBoxShape stair_shape()
 }
 
 struct TestOcc {
+	cpp::VoxelClass classify(const MapNode& node) const
+	{
+		if (node.param0 == kAir || node.param0 == kGhost) {
+			return cpp::VoxelClass::Skip;
+		}
+		if (node.param0 == kSolid) {
+			return cpp::VoxelClass::Solid;
+		}
+		if (node.param0 == kSlab || node.param0 == kStair) {
+			return cpp::VoxelClass::Custom;
+		}
+		return cpp::VoxelClass::Skip;
+	}
+
 	int operator()(WorldPos, const MapNode& node, Aabb* out, int cap) const
 	{
 		if (node.param0 == kAir || node.param0 == kGhost) {

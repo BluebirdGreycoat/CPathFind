@@ -15,8 +15,8 @@ ARGS ?=
 all: $(BIN)
 	./$(BIN) $(ARGS)
 
-$(BIN): raycast_perf.cpp ../src/raycast_avx.cpp
-	$(CXX) $(CXXFLAGS) $(CPPFLAGS) -o $@ raycast_perf.cpp ../src/raycast_avx.cpp
+$(BIN): raycast_perf.cpp
+	$(CXX) $(CXXFLAGS) $(CPPFLAGS) -o $@ raycast_perf.cpp
 
 clean:
 	rm -f $(BIN)

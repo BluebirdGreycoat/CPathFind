@@ -12,7 +12,7 @@ BIN := unit_tests
 # distinct TUs. Scan tests are header-only (scan_area, sort_aabb,
 # aabb_volume); do not link find_common.cpp (FindResult::to_lua
 # needs Lua).
-SRC_SRCS := ../src/cluster.cpp ../src/raycast_avx.cpp
+SRC_SRCS := ../src/cluster.cpp
 
 .PHONY: all clean
 

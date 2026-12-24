@@ -2,14 +2,19 @@
 
 // Mapblock wavefront over many origins → one dest. Ray state is SoA.
 // One MapBlock* is pinned while live rays in that block are stepped.
-// AVX2 8-wide packets (wavefront, not direction) overlay that layout
-// when raycast_avx2_supported(); scalar is the fallback. The library
-// is compiled as x86-64-v3; CPUID still selects packet vs scalar.
+// Large buckets classify the 16³ then lockstep DDA in place on RaySoA
+// (dead mask; compact vis/leavers at block end). Tiny buckets and
+// Scalar keep per-voxel occupancy.
 
 #include "mapblock.hpp"
+#include "occupancy_grid.hpp"
 #include "raycast.hpp"
+#include "walkable_boxes.hpp"
 
+#include <algorithm>
+#include <array>
 #include <cstdint>
+#include <limits>
 #include <unordered_map>
 #include <vector>
 
@@ -149,30 +154,172 @@ inline bool raycast_avx2_supported() noexcept
 #endif
 }
 
+constexpr std::size_t kGridMinRays = 8;
+
 namespace detail {
 
-struct RayOccupancyFn {
-	int (*call)(void* ctx, WorldPos pos, const MapNode& node, Aabb* out,
-		int cap);
-	void* ctx;
+struct LockstepScratch {
+	std::vector<std::uint8_t> dead;
+	std::vector<std::uint8_t> vis;
+	std::vector<std::uint8_t> leave;
+	std::vector<std::uint8_t> custom;
 
-	int operator()(WorldPos pos, const MapNode& node, Aabb* out, int cap) const
+	void ensure(std::size_t n)
 	{
-		return call(ctx, pos, node, out, cap);
+		if (dead.size() < n) {
+			dead.resize(n);
+			vis.resize(n);
+			leave.resize(n);
+			custom.resize(n);
+		}
 	}
 };
 
-// Advance soa rays ids[0,n) while they remain in bp. Updates alive/vis
-// and DDA fields. Appends still-alive leavers onto out_ids.
-void ray_packet_advance_avx2(RaySoA& soa, const std::size_t* ids, std::size_t n,
-	BlockPos bp, const MapBlock* blk, RayOccupancyFn occ,
-	std::vector<std::size_t>* out_ids);
+template<typename Occupancy>
+void lockstep_grid_advance(RaySoA& soa, const std::vector<std::size_t>& ids,
+	BlockPos bp, const MapBlock* blk, const std::uint8_t* grid,
+	std::uint8_t class_bits, Occupancy occ, LockstepScratch* scratch,
+	std::vector<std::size_t>* leavers)
+{
+	const std::size_t n = ids.size();
+	scratch->ensure(n);
+	auto& dead = scratch->dead;
+	auto& vis = scratch->vis;
+	auto& leave = scratch->leave;
+	auto& custom = scratch->custom;
+	std::fill(dead.begin(), dead.begin() + static_cast<std::ptrdiff_t>(n), 0);
+	std::fill(vis.begin(), vis.begin() + static_cast<std::ptrdiff_t>(n), 0);
+	std::fill(leave.begin(), leave.begin() + static_cast<std::ptrdiff_t>(n),
+		0);
+	std::fill(custom.begin(), custom.begin() + static_cast<std::ptrdiff_t>(n),
+		0);
+
+	const bool has_solid = (class_bits
+		& static_cast<std::uint8_t>(VoxelClass::Solid)) != 0;
+	const bool has_custom = (class_bits
+		& static_cast<std::uint8_t>(VoxelClass::Custom)) != 0;
+	const int lo = std::numeric_limits<MapInt>::min();
+	const int hi = std::numeric_limits<MapInt>::max();
+	const std::uint8_t kSolid = static_cast<std::uint8_t>(VoxelClass::Solid);
+	const std::uint8_t kCustom = static_cast<std::uint8_t>(VoxelClass::Custom);
+
+	int guard = 0;
+	int live = static_cast<int>(n);
+	while (live > 0) {
+		if (++guard > 4096) {
+			for (std::size_t i = 0; i < n; ++i) {
+				const int active = (dead[i] == 0 && leave[i] == 0) ? 1 : 0;
+				dead[i] = static_cast<std::uint8_t>(dead[i] | active);
+			}
+			break;
+		}
+
+		if (has_solid || has_custom) {
+			int any_custom = 0;
+			for (std::size_t i = 0; i < n; ++i) {
+				const std::size_t r = ids[i];
+				const int active = (dead[i] == 0 && leave[i] == 0) ? 1 : 0;
+				const int in_range = (soa.voxel_x[r] >= lo
+					&& soa.voxel_x[r] <= hi
+					&& soa.voxel_y[r] >= lo && soa.voxel_y[r] <= hi
+					&& soa.voxel_z[r] >= lo && soa.voxel_z[r] <= hi)
+					? 1 : 0;
+				dead[i] = static_cast<std::uint8_t>(
+					dead[i] | (active & (1 - in_range)));
+				const int still = (dead[i] == 0 && leave[i] == 0) ? 1 : 0;
+				const int idx = occupancy_index(soa.voxel_x[r],
+					soa.voxel_y[r], soa.voxel_z[r]);
+				const std::uint8_t c = grid[idx];
+				const int is_skip = (soa.voxel_x[r] == soa.skip[r].x
+					&& soa.voxel_y[r] == soa.skip[r].y
+					&& soa.voxel_z[r] == soa.skip[r].z) ? 1 : 0;
+				const int test = still & (1 - is_skip);
+				dead[i] = static_cast<std::uint8_t>(
+					dead[i] | (test & ((c == kSolid) ? 1 : 0)));
+				custom[i] = static_cast<std::uint8_t>(
+					test & ((c == kCustom) ? 1 : 0));
+				any_custom |= custom[i];
+			}
+			if (any_custom != 0) {
+				for (std::size_t i = 0; i < n; ++i) {
+					if (custom[i] == 0 || dead[i] != 0 || leave[i] != 0) {
+						custom[i] = 0;
+						continue;
+					}
+					const std::size_t r = ids[i];
+					const WorldPos pos {
+						static_cast<MapInt>(soa.voxel_x[r]),
+						static_cast<MapInt>(soa.voxel_y[r]),
+						static_cast<MapInt>(soa.voxel_z[r]),
+					};
+					const MapNode& node = blk->node(
+						world_local(pos.x), world_local(pos.y),
+						world_local(pos.z));
+					const Vec3f orig {
+						soa.orig_x[r], soa.orig_y[r], soa.orig_z[r],
+					};
+					const Vec3f destv {
+						soa.dest_x[r], soa.dest_y[r], soa.dest_z[r],
+					};
+					if (voxel_occludes(pos, node, orig, destv, occ)) {
+						dead[i] = 1;
+					}
+					custom[i] = 0;
+				}
+			}
+		}
+
+		live = 0;
+		for (std::size_t i = 0; i < n; ++i) {
+			const std::size_t r = ids[i];
+			const int mask = (dead[i] == 0 && leave[i] == 0) ? 1 : 0;
+			const int done = dda_step_masked(&soa.t_max_x[r], &soa.t_max_y[r],
+				&soa.t_max_z[r], &soa.voxel_x[r], &soa.voxel_y[r],
+				&soa.voxel_z[r], soa.t_delta_x[r], soa.t_delta_y[r],
+				soa.t_delta_z[r], soa.step_x[r], soa.step_y[r],
+				soa.step_z[r], mask);
+			vis[i] = static_cast<std::uint8_t>(vis[i] | done);
+			dead[i] = static_cast<std::uint8_t>(dead[i] | done);
+			const int still = (dead[i] == 0 && leave[i] == 0) ? 1 : 0;
+			const int in_range = (soa.voxel_x[r] >= lo && soa.voxel_x[r] <= hi
+				&& soa.voxel_y[r] >= lo && soa.voxel_y[r] <= hi
+				&& soa.voxel_z[r] >= lo && soa.voxel_z[r] <= hi) ? 1 : 0;
+			dead[i] = static_cast<std::uint8_t>(
+				dead[i] | (still & (1 - in_range)));
+			const int stay = (dead[i] == 0 && leave[i] == 0) ? 1 : 0;
+			const int bx = soa.voxel_x[r] >> kMapBlockSizeBits;
+			const int by = soa.voxel_y[r] >> kMapBlockSizeBits;
+			const int bz = soa.voxel_z[r] >> kMapBlockSizeBits;
+			const int in_block = (bx == bp.x && by == bp.y && bz == bp.z)
+				? 1 : 0;
+			leave[i] = static_cast<std::uint8_t>(
+				leave[i] | (stay & (1 - in_block)));
+			live += (dead[i] == 0 && leave[i] == 0) ? 1 : 0;
+		}
+	}
+
+	leavers->clear();
+	leavers->reserve(n);
+	for (std::size_t i = 0; i < n; ++i) {
+		const std::size_t r = ids[i];
+		if (vis[i] != 0) {
+			soa.alive[r] = 0;
+			soa.vis[r] = 1;
+		} else if (dead[i] != 0) {
+			soa.alive[r] = 0;
+			soa.vis[r] = 0;
+		} else {
+			soa.alive[r] = 1;
+			leavers->push_back(r);
+		}
+	}
+}
 
 } // namespace detail
 
 // visible->size() == sources.size(); visible[i] != 0 iff sources[i] can
-// see dest. Missing mapblocks occlude. simd=Auto uses AVX2 packets when
-// the CPU supports them.
+// see dest. Missing mapblocks occlude. simd=Auto uses the occupancy
+// grid and lockstep DDA when the bucket is large enough.
 template<typename BlockGetter, typename Occupancy>
 void ray_clear_many(const std::vector<WorldPos>& sources, Vec3f dest,
 	BlockGetter get, Occupancy occ, std::vector<char>* visible,
@@ -200,15 +347,8 @@ void ray_clear_many(const std::vector<WorldPos>& sources, Vec3f dest,
 		buckets[bp].push_back(i);
 	}
 
-	const bool use_avx = simd != RaycastSimd::Scalar
-		&& raycast_avx2_supported();
-	Occupancy occ_local = occ;
-	const detail::RayOccupancyFn occ_fn {
-		[](void* ctx, WorldPos pos, const MapNode& node, Aabb* out, int cap) {
-			return (*static_cast<Occupancy*>(ctx))(pos, node, out, cap);
-		},
-		&occ_local,
-	};
+	std::array<std::uint8_t, kMapBlockNodes> grid {};
+	detail::LockstepScratch scratch;
 
 	while (!work.empty()) {
 		const BlockPos bp = work.back();
@@ -220,11 +360,16 @@ void ray_clear_many(const std::vector<WorldPos>& sources, Vec3f dest,
 		std::vector<std::size_t> ids = std::move(it->second);
 		buckets.erase(it);
 		const MapBlock* blk = get(bp);
-		if (use_avx) {
+		const bool use_grid = blk != nullptr
+			&& (simd == RaycastSimd::Avx2
+				|| (simd != RaycastSimd::Scalar
+					&& ids.size() >= kGridMinRays));
+		if (use_grid) {
+			const std::uint8_t class_bits =
+				fill_occupancy_grid(*blk, occ, grid.data());
 			std::vector<std::size_t> leavers;
-			leavers.reserve(ids.size());
-			detail::ray_packet_advance_avx2(soa, ids.data(), ids.size(),
-				bp, blk, occ_fn, &leavers);
+			detail::lockstep_grid_advance(soa, ids, bp, blk, grid.data(),
+				class_bits, occ, &scratch, &leavers);
 			for (const std::size_t i : leavers) {
 				if (!soa.alive[i]) {
 					continue;
