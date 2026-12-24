@@ -154,7 +154,11 @@ inline bool raycast_avx2_supported() noexcept
 #endif
 }
 
-constexpr std::size_t kGridMinRays = 8;
+// Grid fill classifies all 4096 voxels in the pinned block. Short
+// rays (a 4–12 node AABB, lava clumps) do not break even below a
+// full 16³ bucket; see perf lava_* / lava_n* / beam_n*. Auto stays
+// on Scalar under this count.
+constexpr std::size_t kGridMinRays = 4096;
 
 namespace detail {
 

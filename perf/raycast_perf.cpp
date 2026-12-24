@@ -235,6 +235,109 @@ public:
 		}
 	}
 
+	void fill_count(WorldPos minp, WorldPos maxp, int n, std::uint16_t cid)
+	{
+		int left = n;
+		const BlockPos b0 = world_to_block(minp);
+		const BlockPos b1 = world_to_block(maxp);
+		for (int bz = b0.z; bz <= b1.z && left > 0; ++bz) {
+			for (int by = b0.y; by <= b1.y && left > 0; ++by) {
+				for (int bx = b0.x; bx <= b1.x && left > 0; ++bx) {
+					const BlockPos bp {
+						static_cast<MapInt>(bx),
+						static_cast<MapInt>(by),
+						static_cast<MapInt>(bz),
+					};
+					std::array<MapNode, kMapBlockNodes> nodes {};
+					if (const auto it = blocks_.find(bp);
+							it != blocks_.end()) {
+						nodes = it->second->data();
+					}
+					const int x0 = bx * kMapBlockSize;
+					const int y0 = by * kMapBlockSize;
+					const int z0 = bz * kMapBlockSize;
+					for (int lz = 0; lz < kMapBlockSize && left > 0; ++lz) {
+						const int z = z0 + lz;
+						if (z < minp.z || z > maxp.z) {
+							continue;
+						}
+						for (int ly = 0; ly < kMapBlockSize && left > 0;
+								++ly) {
+							const int y = y0 + ly;
+							if (y < minp.y || y > maxp.y) {
+								continue;
+							}
+							for (int lx = 0; lx < kMapBlockSize && left > 0;
+									++lx) {
+								const int x = x0 + lx;
+								if (x < minp.x || x > maxp.x) {
+									continue;
+								}
+								const std::size_t i = static_cast<std::size_t>(
+									(lz * kMapBlockSize + ly)
+									* kMapBlockSize + lx);
+								nodes[i].param0 = cid;
+								--left;
+							}
+						}
+					}
+					blocks_[bp] = std::make_unique<MapBlock>(
+						std::move(nodes));
+				}
+			}
+		}
+	}
+
+	void gather_cid(WorldPos minp, WorldPos maxp, std::uint16_t cid,
+		std::vector<WorldPos>* out) const
+	{
+		const BlockPos b0 = world_to_block(minp);
+		const BlockPos b1 = world_to_block(maxp);
+		for (int bz = b0.z; bz <= b1.z; ++bz) {
+			for (int by = b0.y; by <= b1.y; ++by) {
+				for (int bx = b0.x; bx <= b1.x; ++bx) {
+					const BlockPos bp {
+						static_cast<MapInt>(bx),
+						static_cast<MapInt>(by),
+						static_cast<MapInt>(bz),
+					};
+					const auto it = blocks_.find(bp);
+					if (it == blocks_.end()) {
+						continue;
+					}
+					const auto& nodes = it->second->data();
+					const int x0 = bx * kMapBlockSize;
+					const int y0 = by * kMapBlockSize;
+					const int z0 = bz * kMapBlockSize;
+					for (int lz = 0; lz < kMapBlockSize; ++lz) {
+						const int z = z0 + lz;
+						if (z < minp.z || z > maxp.z) {
+							continue;
+						}
+						for (int ly = 0; ly < kMapBlockSize; ++ly) {
+							const int y = y0 + ly;
+							if (y < minp.y || y > maxp.y) {
+								continue;
+							}
+							for (int lx = 0; lx < kMapBlockSize; ++lx) {
+								const int x = x0 + lx;
+								if (x < minp.x || x > maxp.x) {
+									continue;
+								}
+								const std::size_t i = static_cast<std::size_t>(
+									(lz * kMapBlockSize + ly)
+									* kMapBlockSize + lx);
+								if (nodes[i].param0 == cid) {
+									out->push_back(P(x, y, z));
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+
 private:
 	std::unordered_map<BlockPos, std::unique_ptr<MapBlock>, BlockPosHash>
 		blocks_;
@@ -347,7 +450,7 @@ std::string cpu_model()
 }
 
 struct Scenario {
-	const char* name = "";
+	std::string name;
 	World world;
 	std::vector<WorldPos> sources;
 	Vec3f dest {};
@@ -473,6 +576,97 @@ Scenario make_large_mixed(int scale)
 	return s;
 }
 
+// Player-centered AABB of radius 8. Dest sits on a mapblock corner so
+// the box crosses 1–2 block boundaries (find_visible_from lava check).
+constexpr int kPx = 16;
+constexpr int kPy = 8;
+constexpr int kPz = 16;
+constexpr int kLavaR = 8;
+
+Scenario lava_base()
+{
+	Scenario s;
+	s.world.fill_blocks(world_to_block(P(0, 0, 0)),
+		world_to_block(P(31, 31, 31)), kAir);
+	s.dest = Vec3f {
+		static_cast<float>(kPx),
+		static_cast<float>(kPy) + 0.6f,
+		static_cast<float>(kPz),
+	};
+	return s;
+}
+
+WorldPos lava_min()
+{
+	return P(kPx - kLavaR, kPy - kLavaR, kPz - kLavaR);
+}
+
+WorldPos lava_max()
+{
+	return P(kPx + kLavaR, kPy + kLavaR, kPz + kLavaR);
+}
+
+Scenario lava_from_fill(const char* name, WorldPos amin, WorldPos amax)
+{
+	Scenario s = lava_base();
+	s.name = name;
+	s.world.fill_aabb(amin, amax, kSolid);
+	s.world.gather_cid(lava_min(), lava_max(), kSolid, &s.sources);
+	return s;
+}
+
+Scenario make_lava_spot()
+{
+	return lava_from_fill("lava_spot", P(10, 1, 10), P(12, 2, 11));
+}
+
+Scenario make_lava_river()
+{
+	return lava_from_fill("lava_river", P(8, 1, 15), P(24, 2, 17));
+}
+
+Scenario make_lava_ocean()
+{
+	return lava_from_fill("lava_ocean", P(8, 0, 8), P(24, 4, 24));
+}
+
+Scenario make_lava_fall()
+{
+	return lava_from_fill("lava_fall", P(22, 0, 16), P(23, 16, 17));
+}
+
+Scenario make_n_air(int n)
+{
+	Scenario s = lava_base();
+	s.name = "air_n" + std::to_string(n);
+	s.sources = grid(kPx - kLavaR, kPx + kLavaR, 1, kPy + kLavaR,
+		kPz - kLavaR, kPz + kLavaR);
+	if (static_cast<int>(s.sources.size()) > n) {
+		s.sources.resize(static_cast<std::size_t>(n));
+	}
+	return s;
+}
+
+Scenario make_n_lava(int n)
+{
+	Scenario s = lava_base();
+	s.name = "lava_n" + std::to_string(n);
+	s.world.fill_count(P(10, 1, 10), lava_max(), n, kSolid);
+	s.world.gather_cid(lava_min(), lava_max(), kSolid, &s.sources);
+	return s;
+}
+
+// n sources in one mapblock, dest 64 nodes away (long coherent beam).
+Scenario make_n_beam(int n)
+{
+	Scenario s = make_air(1, 64);
+	s.name = "beam_n" + std::to_string(n);
+	if (static_cast<int>(s.sources.size()) > n) {
+		s.sources.resize(static_cast<std::size_t>(n));
+	}
+	return s;
+}
+
 void usage()
 {
 	std::fprintf(stderr,
@@ -529,22 +723,35 @@ int main(int argc, char** argv)
 		"scenario", "backend", "rays", "vis", "min_ms", "med_ms", "rays/s");
 
 	int rc = 0;
-	auto run_one = [&](Scenario sc) {
+	auto run_one = [&](Scenario sc, bool also_auto = false) {
+		const char* name = sc.name.c_str();
 		const std::size_t rays = sc.sources.size();
 		const Timed scalar = bench(sc.world, sc.sources, sc.dest,
 			RaycastSimd::Scalar, warmup, repeats);
-		print_row(sc.name, RaycastSimd::Scalar, rays, scalar);
+		print_row(name, RaycastSimd::Scalar, rays, scalar);
 		const Timed avx = bench(sc.world, sc.sources, sc.dest,
 			RaycastSimd::Avx2, warmup, repeats);
-		print_row(sc.name, RaycastSimd::Avx2, rays, avx);
+		print_row(name, RaycastSimd::Avx2, rays, avx);
 		if (avx.vis != scalar.vis) {
 			std::fprintf(stderr,
 				"error: %s vis mismatch scalar=%zu avx2=%zu\n",
-				sc.name, scalar.vis_n, avx.vis_n);
+				name, scalar.vis_n, avx.vis_n);
 			rc = 1;
 			return;
 		}
-		print_speedup(sc.name, scalar, avx);
+		print_speedup(name, scalar, avx);
+		if (!also_auto) {
+			return;
+		}
+		const Timed autov = bench(sc.world, sc.sources, sc.dest,
+			RaycastSimd::Auto, warmup, repeats);
+		print_row(name, RaycastSimd::Auto, rays, autov);
+		if (autov.vis != scalar.vis) {
+			std::fprintf(stderr,
+				"error: %s vis mismatch scalar=%zu auto=%zu\n",
+				name, scalar.vis_n, autov.vis_n);
+			rc = 1;
+		}
 	};
 
 	run_one(make_air(scale, 64));
@@ -554,5 +761,15 @@ int main(int argc, char** argv)
 	run_one(make_slabs(scale));
 	run_one(make_two_sides(scale));
 	run_one(make_large_mixed(scale));
+	run_one(make_lava_spot(), true);
+	run_one(make_lava_river(), true);
+	run_one(make_lava_ocean(), true);
+	run_one(make_lava_fall(), true);
+	const int ns[] = { 32, 64, 128, 256, 512, 1024, 2048 };
+	for (int n : ns) {
+		run_one(make_n_air(n));
+		run_one(make_n_lava(n));
+		run_one(make_n_beam(n));
+	}
 	return rc;
 }
