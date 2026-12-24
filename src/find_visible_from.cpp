@@ -14,6 +14,7 @@ extern "C" {
 }
 
 #include "aabb.hpp"
+#include "cid.hpp"
 #include "common.hpp"
 #include "content_id_list.hpp"
 #include "find_visible_from.hpp"
@@ -32,6 +33,7 @@ extern "C" {
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -45,12 +47,15 @@ struct FindVisibleFromParams : public MapJob {
 	WorldPos minp {};
 	WorldPos maxp {};
 	Vec3f target {};
+	bool want_names = false;
 	std::vector<std::string> queries;
 	std::string error;
 	ContentIDList wanted;
 	std::vector<GroupQuery> groups;
 	std::vector<WorldPos> hits;
+	std::vector<std::uint16_t> hit_cids;
 	std::vector<WorldPos> visible;
+	std::vector<std::uint16_t> visible_cids;
 	std::uint32_t candidate_n = 0;
 	std::uint32_t match_n = 0;
 	MetricsRecorder metrics;
@@ -68,12 +73,24 @@ struct FindVisibleFromParams : public MapJob {
 };
 
 struct FindVisibleFromResult : JobResult {
+	bool want_names = false;
 	std::vector<WorldPos> positions;
+	std::vector<std::uint16_t> cids;
 
 	void to_lua(lua_State* L) override
 	{
 		using namespace lua;
 		set_pos_array_field(L, "positions", positions);
+		if (!want_names) {
+			return;
+		}
+		CidLibrary& lib = CidLibrary::instance();
+		std::vector<std::string_view> names;
+		names.reserve(cids.size());
+		for (std::uint16_t cid : cids) {
+			names.push_back(lib.name(cid));
+		}
+		set_string_array_field(L, "names", names);
 	}
 };
 
@@ -82,6 +99,10 @@ void find_visible_from_post(FindVisibleFromParams& p)
 	auto out = std::make_unique<FindVisibleFromResult>();
 	if (p.error.empty()) {
 		out->positions = std::move(p.visible);
+		out->want_names = p.want_names;
+		if (p.want_names) {
+			out->cids = std::move(p.visible_cids);
+		}
 	}
 	post_job_result(std::move(out));
 }
@@ -101,8 +122,11 @@ void finish_error(FindVisibleFromParams& p)
 
 void scan_area(FindVisibleFromParams& p)
 {
-	auto on_hit = [&](std::uint16_t, WorldPos pos) {
+	auto on_hit = [&](std::uint16_t cid, WorldPos pos) {
 		p.hits.push_back(pos);
+		if (p.want_names) {
+			p.hit_cids.push_back(cid);
+		}
 	};
 	auto get = [&p](BlockPos bp) { return block_lookup(p, bp); };
 	scan_area(get, p.minp, p.maxp, p.wanted, p.metrics,
@@ -132,10 +156,17 @@ void filter_visible(FindVisibleFromParams& p)
 	std::vector<char> vis;
 	ray_clear_many(p.hits, p.target, get, WalkableBoxes {}, &vis);
 	p.visible.clear();
+	p.visible_cids.clear();
 	p.visible.reserve(p.hits.size());
+	if (p.want_names) {
+		p.visible_cids.reserve(p.hits.size());
+	}
 	for (std::size_t i = 0; i < p.hits.size(); ++i) {
 		if (vis[i]) {
 			p.visible.push_back(p.hits[i]);
+			if (p.want_names) {
+				p.visible_cids.push_back(p.hit_cids[i]);
+			}
 		}
 	}
 	p.match_n = static_cast<std::uint32_t>(p.visible.size());
@@ -185,6 +216,7 @@ static int l_begin_find_visible_from(lua_State* L)
 	params->maxp = check_named_pos(L, 1, "maxp");
 	sort_aabb(params->minp, params->maxp);
 	params->target = check_named_vec3f(L, 1, "target");
+	params->want_names = optional_bool(L, 1, "want_names", false);
 	if (!copy_named_string_list(L, 1, "nodenames", params->queries)) {
 		params->error = kApiMisuse;
 	}

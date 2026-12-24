@@ -241,6 +241,17 @@ void push_pos_array(lua_State* L, const std::vector<WorldPos>& v)
 	}
 }
 
+void push_string_array(lua_State* L, const std::vector<std::string_view>& v)
+{
+	lua_createtable(L, static_cast<int>(v.size()), 0);
+	int i = 1;
+	for (std::string_view s : v) {
+		lua_pushlstring(L, s.data(), s.size());
+		lua_rawseti(L, -2, i);
+		++i;
+	}
+}
+
 void push_block_array(lua_State* L, const std::vector<BlockPos>& v)
 {
 	lua_createtable(L, static_cast<int>(v.size()), 0);
@@ -293,6 +304,13 @@ void set_pos_array_field(lua_State* L, const char* name,
 	const std::vector<WorldPos>& v)
 {
 	push_pos_array(L, v);
+	lua_setfield(L, -2, name);
+}
+
+void set_string_array_field(lua_State* L, const char* name,
+	const std::vector<std::string_view>& v)
+{
+	push_string_array(L, v);
 	lua_setfield(L, -2, name);
 }
 

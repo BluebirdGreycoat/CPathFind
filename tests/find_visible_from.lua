@@ -12,9 +12,13 @@ local function callback(result, pname, stats)
 	if result.positions and #result.positions > 0 then
 		cpathfind.highlight_path(result.positions, pname)
 	end
-	chat_msg(pname, ("positions %d candidates %s"):format(
+	chat_msg(pname, ("positions %d names %s candidates %s"):format(
 		#(result.positions or {}),
+		result.names and #result.names or "-",
 		tostring((stats or {}).candidates)))
+	if result.names and result.names[1] then
+		chat_msg(pname, "first name " .. result.names[1])
+	end
 end
 
 if not cpathfind.find_visible_from_test then
@@ -67,6 +71,7 @@ if not cpathfind.find_visible_from_test then
 				maxp = maxp,
 				nodenames = names,
 				target = eye,
+				want_names = true,
 			}, callback, name)
 			if not job_id then
 				return false, err or "cpathfind: worker unavailable."

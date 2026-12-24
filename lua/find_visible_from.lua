@@ -19,9 +19,13 @@ local function find_visible_from_callback(status, params)
 		params.finisher(nil, params.userdata, stats)
 		return
 	end
-	params.finisher({
+	local result = {
 		positions = status.positions or {},
-	}, params.userdata, stats)
+	}
+	if status.names then
+		result.names = status.names
+	end
+	params.finisher(result, params.userdata, stats)
 end
 
 -- Client docs: mods/cpathfind/API.md (`cpathfind.find_visible_from`).
