@@ -377,7 +377,7 @@ Extra `stats` fields: `scanned`, `matches`, and `error` when `result` is
 | --- | --- | --- |
 | `minp` | required | `{x, y, z}` |
 | `maxp` | required | `{x, y, z}` |
-| `nodenames` | required | a string, or a list of strings. Mix of `"mod:node"` and `"group:foo"`. Unknown names/groups are skipped. |
+| `nodenames` | required | a string, or a list of strings. |
 | `all_positions` | `false` | if true, `result.positions` is a flat list of every hit. Each entry is the same table already stored under `result.nodes`. Ignored when `counts_only` is true. |
 | `counts_only` | `false` | if true, the callback gets counts only: `result.nodes[name]` is a number, `groups` is unchanged, and no position tables are stored or returned. |
 
@@ -559,7 +559,7 @@ Extra `stats` fields: `scanned`, `matches`, `clusters`, and `error` when
 | --- | --- | --- |
 | `minp` | required | `{x, y, z}` |
 | `maxp` | required | `{x, y, z}` |
-| `nodenames` | required | a string, or a list of strings. Mix of `"mod:node"` and `"group:foo"`. Unknown names/groups are skipped. |
+| `nodenames` | required | a string, or a list of strings. |
 | `counts_only` | `false` | if true, omit `result.positions` and cluster member lists; each cluster still has `count` and `centroid`. |
 | `min_size` | `1` | drop clusters with fewer members than this. Integer `1..2^32-1`. |
 
@@ -607,7 +607,7 @@ when `result` is `nil`.
 | --- | --- | --- |
 | `minp` | required | `{x, y, z}` |
 | `maxp` | required | `{x, y, z}` |
-| `nodenames` | required | a string, or a list of strings. Mix of `"mod:node"` and `"group:foo"`. Unknown names/groups are skipped. |
+| `nodenames` | required | a string, or a list of strings. |
 | `target` | required | `{x, y, z}` float world position |
 
 # Map cache
