@@ -1,7 +1,6 @@
-// AVX2 8-wide mapblock packet tracer. Compiled as its own x86-64-v3 TU
-// so the rest of the library stays on the baseline ISA. Callers must
-// gate on raycast_avx2_supported(); this file is never an SSE 4-wide
-// path.
+// AVX2 8-wide mapblock packet tracer. The library is compiled as
+// x86-64-v3; CPUID still selects this packet kernel vs scalar DDA.
+// This file is never an SSE 4-wide path.
 
 #if !defined(__AVX2__)
 #error "raycast_avx.cpp must be compiled with -march=x86-64-v3"
