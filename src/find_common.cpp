@@ -9,7 +9,6 @@ extern "C" {
 #include <lua.h>
 }
 
-#include <algorithm>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -18,33 +17,6 @@ extern "C" {
 #include <vector>
 
 namespace cpp {
-
-void sort_aabb(WorldPos& minp, WorldPos& maxp)
-{
-	if (minp.x > maxp.x) {
-		std::swap(minp.x, maxp.x);
-	}
-	if (minp.y > maxp.y) {
-		std::swap(minp.y, maxp.y);
-	}
-	if (minp.z > maxp.z) {
-		std::swap(minp.z, maxp.z);
-	}
-}
-
-std::uint64_t aabb_volume(WorldPos minp, WorldPos maxp)
-{
-	const std::uint64_t dx = static_cast<std::uint64_t>(
-		static_cast<std::int32_t>(maxp.x) - static_cast<std::int32_t>(minp.x)
-			+ 1);
-	const std::uint64_t dy = static_cast<std::uint64_t>(
-		static_cast<std::int32_t>(maxp.y) - static_cast<std::int32_t>(minp.y)
-			+ 1);
-	const std::uint64_t dz = static_cast<std::uint64_t>(
-		static_cast<std::int32_t>(maxp.z) - static_cast<std::int32_t>(minp.z)
-			+ 1);
-	return dx * dy * dz;
-}
 
 void FindResult::to_lua(lua_State* L)
 {
