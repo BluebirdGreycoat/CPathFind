@@ -8,6 +8,7 @@
 #include "mapblock.hpp"
 
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 namespace cpp {
@@ -19,6 +20,7 @@ struct Cluster {
 
 struct ClusterFilter {
 	std::uint32_t min_size = 1;
+	std::uint32_t max_size = std::numeric_limits<std::uint32_t>::max();
 };
 
 // Integer member nearest the arithmetic mean. Empty nodes is not
@@ -29,7 +31,8 @@ WorldPos cluster_centroid(const std::vector<WorldPos>& nodes);
 // Seed order is the hit list order (scan order).
 std::vector<Cluster> cluster_hits(const std::vector<WorldPos>& hits);
 
-// Stage 3: drop clusters with fewer than filter.min_size members.
+// Stage 3: drop clusters with fewer than filter.min_size or more than
+// filter.max_size members. Inclusive: size == min_size or max_size is kept.
 void filter_clusters(std::vector<Cluster>* clusters, ClusterFilter filter);
 
 } // namespace cpp

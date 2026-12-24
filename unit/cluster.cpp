@@ -96,6 +96,34 @@ BOOST_AUTO_TEST_CASE(min_size_drops_singletons)
 	BOOST_REQUIRE_EQUAL(cs[0].nodes.size(), 2);
 }
 
+BOOST_AUTO_TEST_CASE(max_size_drops_large)
+{
+	const auto hits = std::vector<WorldPos> {
+		P(0, 0, 0),
+		P(5, 0, 0), P(6, 0, 0),
+		P(10, 0, 0), P(11, 0, 0), P(12, 0, 0),
+	};
+	auto cs = cluster_hits(hits);
+	BOOST_REQUIRE_EQUAL(cs.size(), 3);
+	filter_clusters(&cs, ClusterFilter { 1, 2 });
+	BOOST_REQUIRE_EQUAL(cs.size(), 2);
+	BOOST_REQUIRE_EQUAL(cs[0].nodes.size(), 1);
+	BOOST_REQUIRE_EQUAL(cs[1].nodes.size(), 2);
+}
+
+BOOST_AUTO_TEST_CASE(min_and_max_keep_middle)
+{
+	const auto hits = std::vector<WorldPos> {
+		P(0, 0, 0),
+		P(5, 0, 0), P(6, 0, 0),
+		P(10, 0, 0), P(11, 0, 0), P(12, 0, 0),
+	};
+	auto cs = cluster_hits(hits);
+	filter_clusters(&cs, ClusterFilter { 2, 2 });
+	BOOST_REQUIRE_EQUAL(cs.size(), 1);
+	BOOST_REQUIRE_EQUAL(cs[0].nodes.size(), 2);
+}
+
 BOOST_AUTO_TEST_CASE(vertical_column)
 {
 	const auto hits = std::vector<WorldPos> {
