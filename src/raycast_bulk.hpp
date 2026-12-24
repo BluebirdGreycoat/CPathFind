@@ -46,6 +46,7 @@ struct RaySoA {
 	std::vector<std::uint8_t> alive;
 	std::vector<std::uint8_t> vis;
 	std::vector<WorldPos> skip;
+	std::vector<std::uint8_t> skip_on;
 
 	void resize(std::size_t count)
 	{
@@ -74,6 +75,7 @@ struct RaySoA {
 		alive.assign(count, 1);
 		vis.assign(count, 0);
 		skip.assign(count, WorldPos {});
+		skip_on.assign(count, 0);
 	}
 };
 
@@ -234,9 +236,10 @@ void lockstep_grid_advance(RaySoA& soa, const std::vector<std::size_t>& ids,
 				const int idx = occupancy_index(soa.voxel_x[r],
 					soa.voxel_y[r], soa.voxel_z[r]);
 				const std::uint8_t c = grid[idx];
-				const int is_skip = (soa.voxel_x[r] == soa.skip[r].x
-					&& soa.voxel_y[r] == soa.skip[r].y
-					&& soa.voxel_z[r] == soa.skip[r].z) ? 1 : 0;
+				const int is_skip = soa.skip_on[r]
+					& ((soa.voxel_x[r] == soa.skip[r].x
+						&& soa.voxel_y[r] == soa.skip[r].y
+						&& soa.voxel_z[r] == soa.skip[r].z) ? 1 : 0);
 				const int test = still & (1 - is_skip);
 				dead[i] = static_cast<std::uint8_t>(
 					dead[i] | (test & ((c == kSolid) ? 1 : 0)));
@@ -321,27 +324,31 @@ void lockstep_grid_advance(RaySoA& soa, const std::vector<std::size_t>& ids,
 
 } // namespace detail
 
-// visible->size() == sources.size(); visible[i] != 0 iff sources[i] can
+// visible->size() == origins.size(); visible[i] != 0 iff origins[i] can
 // see dest. Missing mapblocks occlude. simd=Auto uses the occupancy
-// grid and lockstep DDA when the bucket is large enough.
+// grid and lockstep DDA when the bucket is large enough. skip is
+// optional per-ray voxels that are not occupancy-tested (null tests
+// every voxel, including the DDA start).
 template<typename BlockGetter, typename Occupancy>
-void ray_clear_many(const std::vector<WorldPos>& sources, Vec3f dest,
+void ray_clear_many(const std::vector<Vec3f>& origins, Vec3f dest,
 	BlockGetter get, Occupancy occ, std::vector<char>* visible,
+	const std::vector<WorldPos>* skip = nullptr,
 	RaycastSimd simd = RaycastSimd::Auto)
 {
 	RaySoA soa;
-	soa.resize(sources.size());
+	soa.resize(origins.size());
 	std::unordered_map<BlockPos, std::vector<std::size_t>, BlockPosHash>
 		buckets;
 	std::vector<BlockPos> work;
-	work.reserve(sources.size());
+	work.reserve(origins.size());
 
-	for (std::size_t i = 0; i < sources.size(); ++i) {
-		const Vec3f orig = node_center(sources[i].x, sources[i].y,
-			sources[i].z);
+	for (std::size_t i = 0; i < origins.size(); ++i) {
 		detail::DdaState s;
-		detail::dda_init(&s, orig, dest);
-		soa_load_dda(soa, i, s, sources[i]);
+		detail::dda_init(&s, origins[i], dest);
+		const WorldPos skip_pos = (skip != nullptr) ? (*skip)[i]
+			: WorldPos {};
+		soa_load_dda(soa, i, s, skip_pos);
+		soa.skip_on[i] = (skip != nullptr) ? 1 : 0;
 		soa.alive[i] = 1;
 		soa.vis[i] = 0;
 		const BlockPos bp = soa_block(soa, i);
@@ -408,7 +415,7 @@ void ray_clear_many(const std::vector<WorldPos>& sources, Vec3f dest,
 					soa.orig_z[i] };
 				const Vec3f dst { soa.dest_x[i], soa.dest_y[i],
 					soa.dest_z[i] };
-				if (!(pos == soa.skip[i])) {
+				if (!(soa.skip_on[i] && pos == soa.skip[i])) {
 					if (!blk) {
 						soa.alive[i] = 0;
 						soa.vis[i] = 0;
@@ -441,10 +448,25 @@ void ray_clear_many(const std::vector<WorldPos>& sources, Vec3f dest,
 		}
 	}
 
-	visible->assign(sources.size(), 0);
-	for (std::size_t i = 0; i < sources.size(); ++i) {
+	visible->assign(origins.size(), 0);
+	for (std::size_t i = 0; i < origins.size(); ++i) {
 		(*visible)[i] = static_cast<char>(soa.vis[i]);
 	}
+}
+
+// Node-center origins; skip[i] is sources[i] so the emitting node does
+// not occlude itself.
+template<typename BlockGetter, typename Occupancy>
+void ray_clear_many(const std::vector<WorldPos>& sources, Vec3f dest,
+	BlockGetter get, Occupancy occ, std::vector<char>* visible,
+	RaycastSimd simd = RaycastSimd::Auto)
+{
+	std::vector<Vec3f> origins;
+	origins.reserve(sources.size());
+	for (WorldPos p : sources) {
+		origins.push_back(node_center(p.x, p.y, p.z));
+	}
+	ray_clear_many(origins, dest, get, occ, visible, &sources, simd);
 }
 
 } // namespace cpp

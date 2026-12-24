@@ -5,8 +5,9 @@
 // register function. Keep the why/what/how on the two-flag park split
 // with the job() that sets both.
 //
-// Stage 1 reuses scan_area. Stage 2 raycasts each hit to args.target
-// and keeps nodes with a clear walkable-collision line.
+// Stage 1 reuses scan_area. Stage 2 emits center or culled face
+// origins. Stage 3 raycasts those origins to args.target and keeps
+// nodes with a clear walkable-collision line.
 
 extern "C" {
 #include <lua.h>
@@ -18,6 +19,7 @@ extern "C" {
 #include "common.hpp"
 #include "content_id_list.hpp"
 #include "find_visible_from.hpp"
+#include "face_rays.hpp"
 #include "find_common.hpp"
 #include "neighbor_predicates.hpp"
 #include "metrics_recorder.hpp"
@@ -30,6 +32,7 @@ extern "C" {
 #include "macro_common.hpp"
 #include "map_job.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -48,12 +51,16 @@ struct FindVisibleFromParams : public MapJob {
 	WorldPos maxp {};
 	Vec3f target {};
 	bool want_names = false;
+	bool face_rays = false;
 	std::vector<std::string> queries;
 	std::string error;
 	ContentIDList wanted;
 	std::vector<GroupQuery> groups;
 	std::vector<WorldPos> hits;
 	std::vector<std::uint16_t> hit_cids;
+	std::vector<Vec3f> origins;
+	std::vector<WorldPos> ray_skip;
+	std::vector<std::size_t> ray_owner;
 	std::vector<WorldPos> visible;
 	std::vector<std::uint16_t> visible_cids;
 	std::uint32_t candidate_n = 0;
@@ -133,11 +140,20 @@ void scan_area(FindVisibleFromParams& p)
 		false, AlwaysHit {}, on_hit);
 }
 
+void build_rays(FindVisibleFromParams& p)
+{
+	if (p.face_rays) {
+		p.ray_skip.clear();
+		emit_face_rays(p.hits, p.target, &p.origins, &p.ray_owner);
+	} else {
+		emit_center_rays(p.hits, &p.origins, &p.ray_skip, &p.ray_owner);
+	}
+}
+
 void ensure_ray_blocks(FindVisibleFromParams& p)
 {
 	std::unordered_set<BlockPos, BlockPosHash> need;
-	for (WorldPos src : p.hits) {
-		const Vec3f orig = node_center(src.x, src.y, src.z);
+	for (Vec3f orig : p.origins) {
 		for_each_block_on_segment(orig, p.target, [&](BlockPos bp) {
 			need.insert(bp);
 		});
@@ -152,9 +168,19 @@ void ensure_ray_blocks(FindVisibleFromParams& p)
 
 void filter_visible(FindVisibleFromParams& p)
 {
+	if (p.origins.empty()) {
+		p.visible.clear();
+		p.visible_cids.clear();
+		p.match_n = 0;
+		return;
+	}
 	auto get = [&p](BlockPos bp) { return block_lookup(p, bp); };
 	std::vector<char> vis;
-	ray_clear_many(p.hits, p.target, get, WalkableBoxes {}, &vis);
+	const std::vector<WorldPos>* skip = p.face_rays ? nullptr
+		: &p.ray_skip;
+	ray_clear_many(p.origins, p.target, get, WalkableBoxes {}, &vis, skip);
+	std::vector<char> hit_vis;
+	fold_ray_vis(vis, p.ray_owner, p.hits.size(), &hit_vis);
 	p.visible.clear();
 	p.visible_cids.clear();
 	p.visible.reserve(p.hits.size());
@@ -162,7 +188,7 @@ void filter_visible(FindVisibleFromParams& p)
 		p.visible_cids.reserve(p.hits.size());
 	}
 	for (std::size_t i = 0; i < p.hits.size(); ++i) {
-		if (vis[i]) {
+		if (hit_vis[i]) {
 			p.visible.push_back(p.hits[i]);
 			if (p.want_names) {
 				p.visible_cids.push_back(p.hit_cids[i]);
@@ -191,11 +217,14 @@ void find_visible_from_main(FindVisibleFromParams& p)
 	scan_area(p);
 	p.candidate_n = static_cast<std::uint32_t>(p.hits.size());
 	if (!p.hits.empty()) {
-		ensure_ray_blocks(p);
-		if (have_missing_blocks(p)) {
-			yield_for_blocks(p);
+		build_rays(p);
+		if (!p.origins.empty()) {
+			ensure_ray_blocks(p);
+			if (have_missing_blocks(p)) {
+				yield_for_blocks(p);
+			}
+			filter_visible(p);
 		}
-		filter_visible(p);
 	}
 	finish_ok(p);
 }
@@ -217,6 +246,7 @@ static int l_begin_find_visible_from(lua_State* L)
 	sort_aabb(params->minp, params->maxp);
 	params->target = check_named_vec3f(L, 1, "target");
 	params->want_names = optional_bool(L, 1, "want_names", false);
+	params->face_rays = optional_bool(L, 1, "face_rays", false);
 	if (!copy_named_string_list(L, 1, "nodenames", params->queries)) {
 		params->error = kApiMisuse;
 	}

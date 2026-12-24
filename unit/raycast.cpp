@@ -2,11 +2,13 @@
 
 #include "aabb.hpp"
 #include "cid_boxes.hpp"
+#include "face_rays.hpp"
 #include "fake_blocks.hpp"
 #include "raycast.hpp"
 #include "raycast_bulk.hpp"
 
 #include <cstdint>
+#include <cstddef>
 #include <vector>
 
 BOOST_TEST_DONT_PRINT_LOG_VALUE(cpp::WorldPos)
@@ -19,7 +21,10 @@ using cpp::ParamType2;
 using cpp::RaycastSimd;
 using cpp::Vec3f;
 using cpp::WorldPos;
+using cpp::emit_face_rays;
+using cpp::fold_ray_vis;
 using cpp::for_each_block_on_segment;
+using cpp::kFaceRayOutset;
 using cpp::node_center;
 using cpp::ray_clear;
 using cpp::ray_clear_many;
@@ -129,6 +134,32 @@ void check_simd_matches_scalar(FakeBlocks& b,
 		return;
 	}
 	const auto avx = vis_many(b, sources, dest, RaycastSimd::Avx2);
+	BOOST_TEST(avx == scalar);
+}
+
+std::vector<char> vis_many_orig(FakeBlocks& b,
+	const std::vector<Vec3f>& origins, Vec3f dest, RaycastSimd simd,
+	const std::vector<WorldPos>* skip = nullptr)
+{
+	std::vector<char> vis;
+	auto get = [&](cpp::BlockPos bp) { return b.get(bp); };
+	ray_clear_many(origins, dest, get, TestOcc {}, &vis, skip, simd);
+	return vis;
+}
+
+void check_simd_matches_scalar_orig(FakeBlocks& b,
+	const std::vector<Vec3f>& origins, Vec3f dest,
+	const std::vector<WorldPos>* skip = nullptr)
+{
+	const auto scalar = vis_many_orig(b, origins, dest, RaycastSimd::Scalar,
+		skip);
+	const auto auto_v = vis_many_orig(b, origins, dest, RaycastSimd::Auto,
+		skip);
+	BOOST_TEST(auto_v == scalar);
+	if (!raycast_avx2_supported()) {
+		return;
+	}
+	const auto avx = vis_many_orig(b, origins, dest, RaycastSimd::Avx2, skip);
 	BOOST_TEST(avx == scalar);
 }
 
@@ -339,4 +370,154 @@ BOOST_AUTO_TEST_CASE(wavefront_avx2_forced_when_supported)
 	BOOST_REQUIRE_EQUAL(vis.size(), 2);
 	BOOST_TEST(vis[0] == 0);
 	BOOST_TEST(vis[1] != 0);
+}
+
+BOOST_AUTO_TEST_CASE(face_cull_inside_emits_nothing)
+{
+	std::vector<WorldPos> hits { P(0, 0, 0) };
+	std::vector<Vec3f> origins;
+	std::vector<std::size_t> owner;
+	emit_face_rays(hits, Vec3f { 0.2f, 0.f, 0.f }, &origins, &owner);
+	BOOST_TEST(origins.empty());
+	BOOST_TEST(owner.empty());
+}
+
+BOOST_AUTO_TEST_CASE(face_cull_minus_x_never_emits_plus_x)
+{
+	std::vector<WorldPos> hits { P(0, 0, 0) };
+	std::vector<Vec3f> origins;
+	std::vector<std::size_t> owner;
+	emit_face_rays(hits, Vec3f { -2.f, 0.f, 0.f }, &origins, &owner);
+	BOOST_REQUIRE_EQUAL(origins.size(), 1);
+	BOOST_TEST(owner[0] == 0);
+	BOOST_TEST(origins[0].x == 0.f - (0.5f + kFaceRayOutset));
+	BOOST_TEST(origins[0].y == 0.f);
+	BOOST_TEST(origins[0].z == 0.f);
+}
+
+BOOST_AUTO_TEST_CASE(face_cull_minus_x_and_plus_y)
+{
+	std::vector<WorldPos> hits { P(0, 0, 0) };
+	std::vector<Vec3f> origins;
+	std::vector<std::size_t> owner;
+	emit_face_rays(hits, Vec3f { -2.f, 2.f, 0.f }, &origins, &owner);
+	BOOST_REQUIRE_EQUAL(origins.size(), 2);
+	BOOST_TEST(origins[0].x == 0.f - (0.5f + kFaceRayOutset));
+	BOOST_TEST(origins[1].y == 0.f + (0.5f + kFaceRayOutset));
+}
+
+BOOST_AUTO_TEST_CASE(fold_ray_vis_ors_by_owner)
+{
+	const std::vector<char> vis { 1, 0, 1 };
+	const std::vector<std::size_t> owner { 0, 0, 1 };
+	std::vector<char> hit_vis;
+	fold_ray_vis(vis, owner, 2, &hit_vis);
+	BOOST_REQUIRE_EQUAL(hit_vis.size(), 2);
+	BOOST_TEST(hit_vis[0] != 0);
+	BOOST_TEST(hit_vis[1] != 0);
+}
+
+BOOST_AUTO_TEST_CASE(vec3f_start_skip_on_clears_solid_origin)
+{
+	FakeBlocks b;
+	fill_air(b, P(0, 0, 0), P(3, 0, 0));
+	b.set(P(0, 0, 0), kSolid);
+	const std::vector<Vec3f> origins { node_center(0, 0, 0) };
+	const std::vector<WorldPos> skip { P(0, 0, 0) };
+	const auto vis = vis_many_orig(b, origins, Vec3f { 3.f, 0.f, 0.f },
+		RaycastSimd::Scalar, &skip);
+	BOOST_REQUIRE_EQUAL(vis.size(), 1);
+	BOOST_TEST(vis[0] != 0);
+	check_simd_matches_scalar_orig(b, origins, Vec3f { 3.f, 0.f, 0.f },
+		&skip);
+}
+
+BOOST_AUTO_TEST_CASE(vec3f_start_skip_off_tests_solid_origin)
+{
+	FakeBlocks b;
+	fill_air(b, P(0, 0, 0), P(3, 0, 0));
+	b.set(P(0, 0, 0), kSolid);
+	const std::vector<Vec3f> origins { node_center(0, 0, 0) };
+	const auto vis = vis_many_orig(b, origins, Vec3f { 3.f, 0.f, 0.f },
+		RaycastSimd::Scalar, nullptr);
+	BOOST_REQUIRE_EQUAL(vis.size(), 1);
+	BOOST_TEST(vis[0] == 0);
+	check_simd_matches_scalar_orig(b, origins, Vec3f { 3.f, 0.f, 0.f });
+}
+
+BOOST_AUTO_TEST_CASE(vec3f_fractional_start_is_not_node_center)
+{
+	FakeBlocks b;
+	fill_air(b, P(0, 0, 0), P(4, 0, 0));
+	const std::vector<Vec3f> origins { Vec3f { 0.2f, 0.f, 0.f } };
+	const auto vis = vis_many_orig(b, origins, Vec3f { 4.f, 0.f, 0.f },
+		RaycastSimd::Scalar);
+	BOOST_REQUIRE_EQUAL(vis.size(), 1);
+	BOOST_TEST(vis[0] != 0);
+	check_simd_matches_scalar_orig(b, origins, Vec3f { 4.f, 0.f, 0.f });
+}
+
+BOOST_AUTO_TEST_CASE(skip_off_front_face_through_source_dies)
+{
+	FakeBlocks b;
+	fill_air(b, P(-4, -1, -1), P(1, 1, 1));
+	b.set(P(0, 0, 0), kSolid);
+	const std::vector<Vec3f> origins {
+		Vec3f { 0.5f + kFaceRayOutset, 0.f, 0.f },
+	};
+	const auto vis = vis_many_orig(b, origins, Vec3f { -3.f, 0.f, 0.f },
+		RaycastSimd::Scalar, nullptr);
+	BOOST_REQUIRE_EQUAL(vis.size(), 1);
+	BOOST_TEST(vis[0] == 0);
+	check_simd_matches_scalar_orig(b, origins, Vec3f { -3.f, 0.f, 0.f });
+}
+
+BOOST_AUTO_TEST_CASE(shallow_sea_center_blocked_top_face_clear)
+{
+	FakeBlocks b;
+	fill_air(b, P(-1, -1, -1), P(6, 2, 1));
+	for (int x = 2; x <= 5; ++x) {
+		b.set(P(x, 0, 0), kSolid);
+	}
+	const Vec3f dest { 0.f, 1.5f, 0.f };
+	const WorldPos interior = P(4, 0, 0);
+	BOOST_TEST(!clear_from(b, interior, dest));
+
+	std::vector<WorldPos> hits { interior };
+	std::vector<Vec3f> origins;
+	std::vector<std::size_t> owner;
+	emit_face_rays(hits, dest, &origins, &owner);
+	BOOST_REQUIRE_EQUAL(origins.size(), 2);
+	const float outset = 0.5f + kFaceRayOutset;
+	bool has_minus_x = false;
+	bool has_plus_y = false;
+	for (const auto& o : origins) {
+		if (o.x == 4.f - outset) {
+			has_minus_x = true;
+		}
+		if (o.y == outset) {
+			has_plus_y = true;
+		}
+	}
+	BOOST_TEST(has_minus_x);
+	BOOST_TEST(has_plus_y);
+
+	const auto vis = vis_many_orig(b, origins, dest, RaycastSimd::Scalar);
+	BOOST_REQUIRE_EQUAL(vis.size(), 2);
+	char any = 0;
+	char minus_x_vis = 0;
+	char plus_y_vis = 0;
+	for (std::size_t i = 0; i < origins.size(); ++i) {
+		if (origins[i].x == 4.f - outset) {
+			minus_x_vis = vis[i];
+		}
+		if (origins[i].y == outset) {
+			plus_y_vis = vis[i];
+		}
+		any = static_cast<char>(any | vis[i]);
+	}
+	BOOST_TEST(minus_x_vis == 0);
+	BOOST_TEST(plus_y_vis != 0);
+	BOOST_TEST(any != 0);
+	check_simd_matches_scalar_orig(b, origins, dest);
 }

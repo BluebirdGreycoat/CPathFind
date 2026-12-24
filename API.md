@@ -574,6 +574,7 @@ local job_id, err = cpathfind.find_visible_from({
 	nodenames = {"mod:radioactive", "group:stone"},
 	target = player:get_pos(),
 	want_names = true,
+	face_rays = true,
 }, function(result, user, stats)
 	if not result then
 		-- stats.error
@@ -587,8 +588,8 @@ Find named nodes in an area that have a clear collision line to
 `target`. This is not `core.raycast`: no objects, no selection boxes.
 Walkable nodes block. Non-walkable nodes (air, plants, liquids) do not.
 Custom collision boxes only block if the ray hits a box; a miss passes
-through. Connected nodeboxes use the post (`fixed`) only. The matched
-node is not tested against itself.
+through. Connected nodeboxes use the post (`fixed`) only. By default the
+matched node is not tested against itself. With `face_rays`, it is.
 
 `target` keeps fractional coordinates (player eye or feet). `minp` and
 `maxp` are integer node positions.
@@ -615,6 +616,7 @@ when `result` is `nil`.
 | `nodenames` | required | a node/group name, or a list of such. |
 | `target` | required | `{x, y, z}` float world position |
 | `want_names` | `false` | if true, `result.names[i]` is the registered nodename of `result.positions[i]`. |
+| `face_rays` | `false` | if true, each candidate emits rays from faces that can see `target` (at most three). The candidate itself can occlude. |
 
 # Map cache
 
