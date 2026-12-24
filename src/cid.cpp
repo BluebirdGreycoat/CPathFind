@@ -12,6 +12,7 @@ extern "C" {
 #include "worker.hpp"
 #include "macro_common.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -34,9 +35,10 @@ CidLibrary& CidLibrary::instance()
 // dominate the search.
 //
 // What: flags_ is a dense 65536-byte table indexed by content id
-// (MapNode.param0). names_ and groups_ use the same index. loaded_ is
-// the publication flag. get() returns 0 until load() succeeds; a
-// second load() is rejected.
+// (MapNode.param0). names_, groups_, shape_id_, and paramtype2_ use the
+// same index. Interned collision shapes sit beside that, not on flags_.
+// loaded_ is the publication flag. get() returns 0 until load()
+// succeeds; a second load() is rejected.
 //
 // How: load() writes the arrays and rebuilds reverse maps from those
 // arrays (string_views into names_ / group_intern_), then store(true,
@@ -52,6 +54,9 @@ bool CidLibrary::load(CidLoadData&& src)
 	names_ = std::move(src.names);
 	groups_ = std::move(src.groups);
 	group_intern_ = std::move(src.group_intern);
+	shape_id_ = src.shape_id;
+	paramtype2_ = src.paramtype2;
+	boxes_.assign(std::move(src.shapes));
 
 	by_name_.clear();
 	for (std::size_t cid = 0; cid < kCidCount; ++cid) {
@@ -116,6 +121,26 @@ bool CidLibrary::in_group(std::uint16_t cid, std::string_view group) const
 		return false;
 	}
 	return groups_[cid].contains(group);
+}
+
+CidCollision CidLibrary::collision(std::uint16_t cid) const
+{
+	if (!loaded_.load(std::memory_order_acquire)) {
+		return {};
+	}
+	return CidCollision {
+		shape_id_[cid],
+		static_cast<ParamType2>(paramtype2_[cid]),
+	};
+}
+
+const CidBoxShape& CidLibrary::shape(std::uint16_t shape_id) const
+{
+	static const CidBoxShape empty {};
+	if (!loaded_.load(std::memory_order_acquire)) {
+		return empty;
+	}
+	return boxes_.get(shape_id);
 }
 
 std::string_view CidGroups::operator[](std::size_t i) const
@@ -258,6 +283,203 @@ void meta_from_subtable(lua_State* L, int index, int k, CidLoadData& src,
 	lua_pop(L, 1);
 }
 
+ParamType2 paramtype2_from_string(std::string_view s)
+{
+	if (s == "facedir") {
+		return ParamType2::Facedir;
+	}
+	if (s == "wallmounted") {
+		return ParamType2::Wallmounted;
+	}
+	if (s == "leveled") {
+		return ParamType2::Leveled;
+	}
+	if (s == "4dir") {
+		return ParamType2::FourDir;
+	}
+	if (s == "colorfacedir") {
+		return ParamType2::ColoredFacedir;
+	}
+	if (s == "colorwallmounted") {
+		return ParamType2::ColoredWallmounted;
+	}
+	if (s == "color4dir") {
+		return ParamType2::Colored4Dir;
+	}
+	if (s == "full") {
+		return ParamType2::Full;
+	}
+	if (s == "flowingliquid") {
+		return ParamType2::FlowingLiquid;
+	}
+	if (s == "degrotate") {
+		return ParamType2::Degrotate;
+	}
+	if (s == "meshoptions") {
+		return ParamType2::MeshOptions;
+	}
+	if (s == "color") {
+		return ParamType2::Color;
+	}
+	if (s == "glasslikeliquidlevel") {
+		return ParamType2::GlasslikeLiquidLevel;
+	}
+	if (s == "colordegrotate") {
+		return ParamType2::ColoredDegrotate;
+	}
+	return ParamType2::None;
+}
+
+NodeBoxKind box_kind_from_string(std::string_view s)
+{
+	if (s == "fixed") {
+		return NodeBoxKind::Fixed;
+	}
+	if (s == "wallmounted") {
+		return NodeBoxKind::Wallmounted;
+	}
+	if (s == "leveled") {
+		return NodeBoxKind::Leveled;
+	}
+	if (s == "connected") {
+		return NodeBoxKind::Connected;
+	}
+	return NodeBoxKind::Regular;
+}
+
+bool read_aabb6(lua_State* L, int index, Aabb* out)
+{
+	index = lua::absindex(L, index);
+	if (!lua_istable(L, index)) {
+		return false;
+	}
+	float v[6];
+	for (int i = 0; i < 6; ++i) {
+		lua_rawgeti(L, index, i + 1);
+		if (!lua_isnumber(L, -1)) {
+			lua_pop(L, 1);
+			return false;
+		}
+		v[i] = static_cast<float>(lua_tonumber(L, -1));
+		lua_pop(L, 1);
+	}
+	*out = aabb_repaired(Aabb {
+		Vec3f { v[0], v[1], v[2] },
+		Vec3f { v[3], v[4], v[5] },
+	});
+	return true;
+}
+
+bool read_aabb_list(lua_State* L, int index, CidBoxShape& shape, int k)
+{
+	index = lua::absindex(L, index);
+	if (!lua_istable(L, index)) {
+		return true;
+	}
+	lua_rawgeti(L, index, 1);
+	const int first = lua_type(L, -1);
+	lua_pop(L, 1);
+	if (first == LUA_TNUMBER) {
+		Aabb box {};
+		if (!read_aabb6(L, index, &box)) {
+			luaL_error(L, LERR_CID_INFO_BOX_MUST_BE_TABLE, k);
+		}
+		shape.boxes.push_back(box);
+		return true;
+	}
+	const int n = static_cast<int>(lua_objlen(L, index));
+	for (int i = 1; i <= n; ++i) {
+		lua_rawgeti(L, index, i);
+		Aabb box {};
+		if (!read_aabb6(L, -1, &box)) {
+			lua_pop(L, 1);
+			luaL_error(L, LERR_CID_INFO_BOX_MUST_BE_TABLE, k);
+		}
+		shape.boxes.push_back(box);
+		lua_pop(L, 1);
+	}
+	return true;
+}
+
+void maybe_read_named_aabb(lua_State* L, int table, const char* name,
+	Aabb* out, int k)
+{
+	lua_getfield(L, table, name);
+	if (lua_isnil(L, -1)) {
+		lua_pop(L, 1);
+		return;
+	}
+	if (!read_aabb6(L, -1, out)) {
+		lua_pop(L, 1);
+		luaL_error(L, LERR_CID_INFO_BOX_MUST_BE_TABLE, k);
+	}
+	lua_pop(L, 1);
+}
+
+void collision_from_subtable(lua_State* L, int index, int k, CidLoadData& src,
+	std::size_t cid, CidBoxIntern& intern)
+{
+	lua_getfield(L, index, "paramtype2");
+	if (!lua_isnil(L, -1)) {
+		if (lua_type(L, -1) != LUA_TSTRING) {
+			luaL_error(L, LERR_CID_INFO_PARAMTYPE2_MUST_BE_STRING, k);
+		}
+		std::size_t len = 0;
+		const char* s = lua_tolstring(L, -1, &len);
+		src.paramtype2[cid] = static_cast<std::uint8_t>(
+			paramtype2_from_string(std::string_view(s, len)));
+	}
+	lua_pop(L, 1);
+
+	lua_getfield(L, index, "leveled");
+	std::uint8_t leveled = 0;
+	if (lua_isnumber(L, -1)) {
+		const lua_Number v = lua_tonumber(L, -1);
+		if (v > 0) {
+			leveled = static_cast<std::uint8_t>(
+				std::min(v, static_cast<lua_Number>(127)));
+		}
+	}
+	lua_pop(L, 1);
+
+	lua_getfield(L, index, "collision");
+	if (lua_isnil(L, -1)) {
+		lua_pop(L, 1);
+		return;
+	}
+	if (!lua_istable(L, -1)) {
+		luaL_error(L, LERR_CID_INFO_COLLISION_MUST_BE_TABLE, k);
+	}
+
+	CidBoxShape shape {};
+	shape.leveled = leveled;
+	lua_getfield(L, -1, "type");
+	if (lua_type(L, -1) == LUA_TSTRING) {
+		std::size_t len = 0;
+		const char* s = lua_tolstring(L, -1, &len);
+		const std::string_view sv(s, len);
+		if (sv != "regular" && sv != "fixed" && sv != "wallmounted"
+				&& sv != "leveled" && sv != "connected") {
+			luaL_error(L, LERR_CID_INFO_UNKNOWN_BOX_TYPE, k);
+		}
+		shape.type = box_kind_from_string(sv);
+	}
+	lua_pop(L, 1);
+
+	lua_getfield(L, -1, "fixed");
+	if (!lua_isnil(L, -1)) {
+		read_aabb_list(L, -1, shape, k);
+	}
+	lua_pop(L, 1);
+
+	maybe_read_named_aabb(L, -1, "wall_top", &shape.wall_top, k);
+	maybe_read_named_aabb(L, -1, "wall_bottom", &shape.wall_bottom, k);
+	maybe_read_named_aabb(L, -1, "wall_side", &shape.wall_side, k);
+	lua_pop(L, 1);
+
+	src.shape_id[cid] = intern.intern(shape);
+}
+
 } // namespace
 
 extern "C" {
@@ -270,6 +492,7 @@ static int l_load_cid_info(lua_State* L)
 
 	auto src = std::make_unique<CidLoadData>();
 	InternIndex intern_index;
+	CidBoxIntern box_intern;
 	boost::unordered_flat_map<std::string_view, std::uint16_t> seen_names;
 	int applied = 0;
 
@@ -292,12 +515,15 @@ static int l_load_cid_info(lua_State* L)
 				src->flags[cid] = flags_from_subtable(L, -1);
 				meta_from_subtable(L, -1, static_cast<int>(k), *src, cid,
 					intern_index, seen_names);
+				collision_from_subtable(L, -1, static_cast<int>(k), *src, cid,
+					box_intern);
 				++applied;
 			}
 		}
 		lua_pop(L, 1);
 	}
 
+	src->shapes = box_intern.release();
 	if (!CidLibrary::instance().load(std::move(*src))) {
 		lua_pushnil(L);
 		lua_pushliteral(L, LERR_CID_INFO_ALREADY_LOADED);

@@ -1,0 +1,209 @@
+#include <boost/test/unit_test.hpp>
+
+#include "aabb.hpp"
+#include "cid_boxes.hpp"
+#include "fake_blocks.hpp"
+#include "raycast.hpp"
+#include "raycast_bulk.hpp"
+
+#include <cstdint>
+#include <vector>
+
+BOOST_TEST_DONT_PRINT_LOG_VALUE(cpp::WorldPos)
+
+using cpp::Aabb;
+using cpp::CidBoxShape;
+using cpp::MapNode;
+using cpp::NodeBoxKind;
+using cpp::ParamType2;
+using cpp::Vec3f;
+using cpp::WorldPos;
+using cpp::for_each_block_on_segment;
+using cpp::node_center;
+using cpp::ray_clear;
+using cpp::ray_clear_many;
+using cpp::rotate_collision_boxes;
+using test::FakeBlocks;
+using test::P;
+
+namespace {
+
+constexpr std::uint16_t kAir = 0;
+constexpr std::uint16_t kSolid = 1;
+constexpr std::uint16_t kSlab = 2;
+constexpr std::uint16_t kStair = 3;
+constexpr std::uint16_t kGhost = 4;
+
+CidBoxShape stair_shape()
+{
+	CidBoxShape s;
+	s.type = NodeBoxKind::Fixed;
+	s.boxes.push_back(Aabb {
+		Vec3f { -0.5f, -0.5f, -0.5f },
+		Vec3f { 0.5f, 0.f, 0.5f },
+	});
+	s.boxes.push_back(Aabb {
+		Vec3f { -0.5f, 0.f, 0.f },
+		Vec3f { 0.5f, 0.5f, 0.5f },
+	});
+	return s;
+}
+
+struct TestOcc {
+	int operator()(WorldPos, const MapNode& node, Aabb* out, int cap) const
+	{
+		if (node.param0 == kAir || node.param0 == kGhost) {
+			return 0;
+		}
+		if (node.param0 == kSolid) {
+			return -1;
+		}
+		if (node.param0 == kSlab) {
+			if (cap < 1) {
+				return 0;
+			}
+			out[0] = Aabb {
+				Vec3f { -0.5f, -0.5f, -0.5f },
+				Vec3f { 0.5f, 0.f, 0.5f },
+			};
+			return 1;
+		}
+		if (node.param0 == kStair) {
+			return rotate_collision_boxes(stair_shape(), ParamType2::Facedir,
+				node.param2, out, cap);
+		}
+		return 0;
+	}
+};
+
+void fill_air(FakeBlocks& b, WorldPos minp, WorldPos maxp)
+{
+	for (int z = minp.z; z <= maxp.z; ++z) {
+		for (int y = minp.y; y <= maxp.y; ++y) {
+			for (int x = minp.x; x <= maxp.x; ++x) {
+				b.set(P(x, y, z), kAir);
+			}
+		}
+	}
+}
+
+bool clear_from(FakeBlocks& b, WorldPos src, Vec3f dest)
+{
+	auto get = [&](cpp::BlockPos bp) { return b.get(bp); };
+	return ray_clear(node_center(src.x, src.y, src.z), dest, src, get,
+		TestOcc {});
+}
+
+} // namespace
+
+BOOST_AUTO_TEST_CASE(ray_dest_in_start_voxel_is_visible)
+{
+	FakeBlocks b;
+	auto get = [&](cpp::BlockPos bp) { return b.get(bp); };
+	BOOST_TEST(ray_clear(Vec3f { 0.f, 0.f, 0.f }, Vec3f { 0.2f, 0.1f, 0.f },
+		P(0, 0, 0), get, TestOcc {}));
+}
+
+BOOST_AUTO_TEST_CASE(ray_axis_aligned_air_is_clear)
+{
+	FakeBlocks b;
+	fill_air(b, P(0, 0, 0), P(5, 0, 0));
+	BOOST_TEST(clear_from(b, P(0, 0, 0), Vec3f { 5.f, 0.f, 0.f }));
+}
+
+BOOST_AUTO_TEST_CASE(ray_diagonal_air_is_clear)
+{
+	FakeBlocks b;
+	fill_air(b, P(0, 0, 0), P(4, 4, 4));
+	BOOST_TEST(clear_from(b, P(0, 0, 0), Vec3f { 4.f, 4.f, 4.f }));
+}
+
+BOOST_AUTO_TEST_CASE(ray_skips_start_voxel)
+{
+	FakeBlocks b;
+	fill_air(b, P(0, 0, 0), P(3, 0, 0));
+	b.set(P(0, 0, 0), kSolid);
+	BOOST_TEST(clear_from(b, P(0, 0, 0), Vec3f { 3.f, 0.f, 0.f }));
+}
+
+BOOST_AUTO_TEST_CASE(ray_solid_cube_occludes)
+{
+	FakeBlocks b;
+	fill_air(b, P(0, 0, 0), P(5, 0, 0));
+	b.set(P(2, 0, 0), kSolid);
+	BOOST_TEST(!clear_from(b, P(0, 0, 0), Vec3f { 5.f, 0.f, 0.f }));
+}
+
+BOOST_AUTO_TEST_CASE(ray_non_walkable_with_box_does_not_occlude)
+{
+	FakeBlocks b;
+	fill_air(b, P(0, 0, 0), P(5, 0, 0));
+	b.set(P(2, 0, 0), kGhost);
+	BOOST_TEST(clear_from(b, P(0, 0, 0), Vec3f { 5.f, 0.f, 0.f }));
+}
+
+BOOST_AUTO_TEST_CASE(ray_slab_empty_half_passes)
+{
+	FakeBlocks b;
+	fill_air(b, P(0, 0, -1), P(4, 0, 0));
+	b.set(P(2, 0, 0), kSlab);
+	auto get = [&](cpp::BlockPos bp) { return b.get(bp); };
+	BOOST_TEST(ray_clear(Vec3f { 0.f, 0.25f, 0.f }, Vec3f { 4.f, 0.25f, 0.f },
+		P(0, 0, 0), get, TestOcc {}));
+}
+
+BOOST_AUTO_TEST_CASE(ray_slab_solid_half_blocks)
+{
+	FakeBlocks b;
+	fill_air(b, P(0, 0, 0), P(4, 0, 0));
+	b.set(P(2, 0, 0), kSlab);
+	auto get = [&](cpp::BlockPos bp) { return b.get(bp); };
+	BOOST_TEST(!ray_clear(Vec3f { 0.f, -0.25f, 0.f },
+		Vec3f { 4.f, -0.25f, 0.f }, P(0, 0, 0), get, TestOcc {}));
+}
+
+BOOST_AUTO_TEST_CASE(ray_stair_facedir_miss_then_hit)
+{
+	FakeBlocks b;
+	fill_air(b, P(0, 0, -1), P(4, 0, 0));
+	b.set(P(2, 0, 0), kStair, 0);
+	auto get = [&](cpp::BlockPos bp) { return b.get(bp); };
+	const Vec3f orig { 0.f, 0.25f, -0.25f };
+	const Vec3f dest { 4.f, 0.25f, -0.25f };
+	BOOST_TEST(ray_clear(orig, dest, P(0, 0, 0), get, TestOcc {}));
+	b.set(P(2, 0, 0), kStair, 1);
+	BOOST_TEST(!ray_clear(orig, dest, P(0, 0, 0), get, TestOcc {}));
+}
+
+BOOST_AUTO_TEST_CASE(ray_missing_block_occludes)
+{
+	FakeBlocks b;
+	b.set(P(0, 0, 0), kAir);
+	BOOST_TEST(!clear_from(b, P(0, 0, 0), Vec3f { 20.f, 0.f, 0.f }));
+}
+
+BOOST_AUTO_TEST_CASE(block_segment_covers_two_mapblocks)
+{
+	std::vector<cpp::BlockPos> seen;
+	for_each_block_on_segment(Vec3f { 0.f, 0.f, 0.f },
+		Vec3f { 20.f, 0.f, 0.f }, [&](cpp::BlockPos bp) {
+			seen.push_back(bp);
+		});
+	BOOST_TEST(seen.size() >= 2);
+	BOOST_TEST(seen.front().x == 0);
+	BOOST_TEST(seen.back().x == 1);
+}
+
+BOOST_AUTO_TEST_CASE(wavefront_two_sources_one_blocked)
+{
+	FakeBlocks b;
+	fill_air(b, P(0, 0, 0), P(16, 0, 0));
+	b.set(P(12, 0, 0), kSolid);
+	std::vector<WorldPos> sources { P(0, 0, 0), P(16, 0, 0) };
+	std::vector<char> vis;
+	auto get = [&](cpp::BlockPos bp) { return b.get(bp); };
+	ray_clear_many(sources, Vec3f { 8.f, 0.f, 0.f }, get, TestOcc {}, &vis);
+	BOOST_REQUIRE_EQUAL(vis.size(), 2);
+	BOOST_TEST(vis[0] != 0);
+	BOOST_TEST(vis[1] == 0);
+}

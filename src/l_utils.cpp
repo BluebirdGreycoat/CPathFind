@@ -119,6 +119,33 @@ WorldPos check_named_pos(lua_State* L, int table, const char* name)
 	return pos;
 }
 
+Vec3f check_vec3f(lua_State* L, int index)
+{
+	index = absindex(L, index);
+	luaL_checktype(L, index, LUA_TTABLE);
+	Vec3f p {
+		static_cast<float>(field_number(L, index, "x")),
+		static_cast<float>(field_number(L, index, "y")),
+		static_cast<float>(field_number(L, index, "z")),
+	};
+	if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) {
+		luaL_error(L, LERR_FIELD_OUT_OF_RANGE, "vector");
+	}
+	return p;
+}
+
+Vec3f check_named_vec3f(lua_State* L, int table, const char* name)
+{
+	table = absindex(L, table);
+	lua_getfield(L, table, name);
+	if (!lua_istable(L, -1)) {
+		luaL_error(L, LERR_EXPECTED_FIELD, name);
+	}
+	const Vec3f pos = check_vec3f(L, -1);
+	lua_pop(L, 1);
+	return pos;
+}
+
 bool optional_bool(lua_State* L, int table, const char* name, bool def)
 {
 	table = absindex(L, table);

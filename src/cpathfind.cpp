@@ -17,6 +17,7 @@ extern "C" {
 #include "find_nodes_adjacent.hpp"
 #include "find_nodes_under_air.hpp"
 #include "find_walkable_surfaces.hpp"
+#include "find_visible_from.hpp"
 #include "map_manager.hpp"
 #include "vmanip.hpp"
 #include "worker.hpp"
@@ -85,7 +86,7 @@ static int l_poll_results(lua_State* L)
 int luaopen_cpathfind(lua_State* L)
 {
 	using cpp::lua::set_cfunction;
-	lua_createtable(L, 0, 23);
+	lua_createtable(L, 0, 24);
 	set_cfunction(L, "initialize", l_initialize);
 	set_cfunction(L, "shutdown", l_shutdown);
 	set_cfunction(L, "poll_results", l_poll_results);
@@ -103,6 +104,7 @@ int luaopen_cpathfind(lua_State* L)
 	cpp::register_find_nodes_adjacent(L);
 	cpp::register_find_walkable_surfaces(L);
 	cpp::register_find_clusters(L);
+	cpp::register_find_visible_from(L);
 	return 1;
 }
 

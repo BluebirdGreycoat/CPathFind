@@ -12,6 +12,8 @@ Except where noted, all APIs are non-blocking.
   body space above them.
 - `cpathfind.find_clusters`: Find face-adjacent clusters of named nodes
   in an area.
+- `cpathfind.find_visible_from`: Find named nodes in an area that have a
+  clear line of sight to a target.
 - `cpathfind.push_blocks`: Copy a VoxelManip's mapblocks into the process
   map cache. This function blocks until the copy is complete.
 - `cpathfind.evict_blocks`: Drop map-cache entries unused longer than
@@ -21,7 +23,7 @@ Except where noted, all APIs are non-blocking.
 
 # Jobs
 
-The six `find_*` functions are jobs: they return immediately and call
+The seven `find_*` functions are jobs: they return immediately and call
 you back later. Map-cache helpers are not jobs (see Map cache).
 
 ```lua
@@ -34,6 +36,7 @@ mutated. Unknown fields are ignored. Omit anything you do not need.
 
 Positions are tables with numeric `x`, `y`, `z` from `-32768` to
 `32767`. Use integer coordinates. Fractional parts truncate toward.
+`find_visible_from`'s `target` keeps its fractional parts.
 
 ## Immediate returns
 
@@ -71,7 +74,8 @@ Called __once__, when the job is finished.
 ## Scan jobs
 
 `find_nodes_in_area`, `find_nodes_in_area_under_air`,
-`find_nodes_adjacent`, `find_walkable_surfaces`, and `find_clusters`
+`find_nodes_adjacent`, `find_walkable_surfaces`, `find_clusters`, and
+`find_visible_from`
 share a box (`minp`, `maxp`, either corner first). Both corners are
 included. The box may contain at most 150000000 nodes (the engine
 working-volume limit). Over that, the callback gets `nil` with
@@ -117,8 +121,9 @@ __Scan Jobs__:
 | Field | Meaning |
 | --- | --- |
 | `scanned` | nodes visited |
-| `matches` | nodes that matched (`find_walkable_surfaces`: floors that passed walkable plus body space; `find_clusters`: matches before dropping small clusters) |
+| `matches` | nodes that matched (`find_walkable_surfaces`: floors that passed walkable plus body space; `find_clusters`: matches before dropping small clusters; `find_visible_from`: nodes that passed the raycast) |
 | `clusters` | `find_clusters` only: clusters left after `min_size` |
+| `candidates` | `find_visible_from` only: named nodes before the raycast |
 | `error` | set when the job failed (`"API misuse"`); omitted on success |
 
 # cpathfind.find_path
@@ -568,6 +573,55 @@ Required: `minp`, `maxp`, `nodenames`. Everything else may be omitted
 | `nodenames` | required | a string, or a list of strings. Mix of `"mod:node"` and `"group:foo"`. Unknown names/groups are skipped. |
 | `counts_only` | `false` | if true, omit `result.positions` and cluster member lists; each cluster still has `count` and `centroid`. |
 | `min_size` | `1` | drop clusters with fewer members than this. Integer `1..2^32-1`. |
+
+# cpathfind.find_visible_from
+
+Signature: `job_id, err = cpathfind.find_visible_from(args, on_done, userdata)`
+
+```lua
+local job_id, err = cpathfind.find_visible_from({
+	minp = {x = 0, y = 0, z = 0},
+	maxp = {x = 15, y = 15, z = 15},
+	nodenames = {"mod:radioactive"},
+	target = player:get_pos(),
+}, function(result, user, stats)
+	if not result then
+		-- stats.error
+		return
+	end
+	-- result.positions[1] .. result.positions[#result.positions]
+end, userdata)
+```
+
+Find named nodes in an area that have a clear collision line to
+`target`. This is not `core.raycast`: no objects, no selection boxes.
+Walkable nodes block. Non-walkable nodes (air, plants, liquids) do not.
+Custom collision boxes only block if the ray hits a box; a miss passes
+through. Connected nodeboxes use the post (`fixed`) only. The matched
+node is not tested against itself.
+
+`target` keeps fractional coordinates (player eye or feet). `minp` and
+`maxp` are whole-node corners.
+
+`result` is `nil` on API misuse (bad `nodenames`, area too large),
+otherwise:
+
+- `positions`: matching nodes that can see `target`, in scan order.
+  Whole-node coordinates. Empty if nothing matched.
+
+Extra `stats` fields: `scanned`, `matches`, `candidates`, and `error`
+when `result` is `nil`.
+
+## Options (`args`)
+
+Required: `minp`, `maxp`, `nodenames`, `target`.
+
+| Field | Default | Notes |
+| --- | --- | --- |
+| `minp` | required | `{x, y, z}` |
+| `maxp` | required | `{x, y, z}` |
+| `nodenames` | required | a string, or a list of strings. Mix of `"mod:node"` and `"group:foo"`. Unknown names/groups are skipped. |
+| `target` | required | `{x, y, z}` float world position |
 
 # Map cache
 
