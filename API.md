@@ -123,6 +123,25 @@ __Scan Jobs__:
 
 # cpathfind.find_path
 
+## Example
+
+```lua
+local job_id, err = cpathfind.find_path({
+	start = startpos,
+	goal = goalpos,
+	algorithm = "A*",
+	max_jump = 1,
+	max_drop = 2,
+	path_height = 2,
+}, function(result, user, stats)
+	if result then
+		-- walk result.path[1] .. result.path[#result.path]
+	else
+		-- no path
+	end
+end, userdata)
+```
+
 Find a path from start to goal. This is not `core.find_path`: it does
 not block the server, and it has no `"A*_noprefetch"` algorithm.
 
@@ -306,26 +325,26 @@ Do not put `start` or `goal` in the set: the search then fails and the
 callback gets `nil`. When pathing _to_ an entity, omit that entity's
 cells or use an adjacent goal.
 
+# cpathfind.find_nodes_in_area
+
 ## Example
 
 ```lua
-local job_id, err = cpathfind.find_path({
-	start = startpos,
-	goal = goalpos,
-	algorithm = "A*",
-	max_jump = 1,
-	max_drop = 2,
-	path_height = 2,
+local job_id, err = cpathfind.find_nodes_in_area({
+	minp = {x = 0, y = 0, z = 0},
+	maxp = {x = 15, y = 15, z = 15},
+	nodenames = {"default:stone", "group:tree"},
+	all_positions = true,
 }, function(result, user, stats)
-	if result then
-		-- walk result.path[1] .. result.path[#result.path]
-	else
-		-- no path
+	if not result then
+		-- stats.error
+		return
 	end
+	-- #result.nodes["default:stone"]
+	-- result.groups["group:tree"]
+	-- result.positions[1] == result.nodes["default:stone"][1]
 end, userdata)
 ```
-
-# cpathfind.find_nodes_in_area
 
 Find matching nodes in an area. This is not `core.find_nodes_in_area`:
 it always returns positions grouped by nodename (no `grouped` flag), it
@@ -363,39 +382,7 @@ Required: `minp`, `maxp`, `nodenames`. Everything else may be omitted
 | `all_positions` | `false` | if true, `result.positions` is a flat list of every hit. Each entry is the same table already stored under `result.nodes`. Ignored when `counts_only` is true. |
 | `counts_only` | `false` | if true, the callback gets counts only: `result.nodes[name]` is a number, `groups` is unchanged, and no position tables are stored or returned. |
 
-## Example
-
-```lua
-local job_id, err = cpathfind.find_nodes_in_area({
-	minp = {x = 0, y = 0, z = 0},
-	maxp = {x = 15, y = 15, z = 15},
-	nodenames = {"default:stone", "group:tree"},
-	all_positions = true,
-}, function(result, user, stats)
-	if not result then
-		-- stats.error
-		return
-	end
-	-- #result.nodes["default:stone"]
-	-- result.groups["group:tree"]
-	-- result.positions[1] == result.nodes["default:stone"][1]
-end, userdata)
-```
-
 # cpathfind.find_nodes_in_area_under_air
-
-Same as `find_nodes_in_area`, except a wanted node counts only when the
-node at `(x, y+1, z)` is air. That node one above is read even when it
-sits above `maxp`; the size limit is still the node box, not the extra
-row.
-
-This is not `core.find_nodes_in_area_under_air`: it returns grouped
-`nodes` / `groups` / optional `positions` (not a flat position list), it
-supports `counts_only`, and missing mapblocks are loaded through the map
-cache. The engine also skips nodes that **are** air; this API does not —
-if `"air"` is in `nodenames`, stacked air matches.
-
-Same options and extra `stats` fields as `find_nodes_in_area`.
 
 ## Example
 
@@ -415,23 +402,20 @@ local job_id, err = cpathfind.find_nodes_in_area_under_air({
 end, userdata)
 ```
 
+Same as `find_nodes_in_area`, except a wanted node counts only when the
+node at `(x, y+1, z)` is air. That node one above is read even when it
+sits above `maxp`; the size limit is still the node box, not the extra
+row.
+
+This is not `core.find_nodes_in_area_under_air`: it returns grouped
+`nodes` / `groups` / optional `positions` (not a flat position list), it
+supports `counts_only`, and missing mapblocks are loaded through the map
+cache. The engine also skips nodes that **are** air; this API does not —
+if `"air"` is in `nodenames`, stacked air matches.
+
+Same options and extra `stats` fields as `find_nodes_in_area`.
+
 # cpathfind.find_nodes_adjacent
-
-Same as `find_nodes_in_area`, except a wanted node counts only when
-**any** of its six face neighbors (east/west, up/down, north/south, no
-diagonals) matches `nearby`. One matching neighbor is enough. Neighbors
-are read even when they sit outside `minp`/`maxp`; the size limit is
-still the node box, not the extra layer around it.
-
-`result.groups` is keyed from `nodenames` only. Nearby `group:` queries
-are a yes/no test, not counted groups.
-
-`nearby` is required (same type as `nodenames`: a string or list of
-strings with no gaps, including `group:`). Missing or wrong-type
-`nearby` is API misuse. An empty `nearby` list (or all unknown names)
-still yields the result table with no hits, not `nil`.
-
-Same extra `stats` fields as `find_nodes_in_area`.
 
 ## Example
 
@@ -452,7 +436,40 @@ local job_id, err = cpathfind.find_nodes_adjacent({
 end, userdata)
 ```
 
+Same as `find_nodes_in_area`, except a wanted node counts only when
+**any** of its six face neighbors (east/west, up/down, north/south, no
+diagonals) matches `nearby`. One matching neighbor is enough. Neighbors
+are read even when they sit outside `minp`/`maxp`; the size limit is
+still the node box, not the extra layer around it.
+
+`result.groups` is keyed from `nodenames` only. Nearby `group:` queries
+are a yes/no test, not counted groups.
+
+`nearby` is required (same type as `nodenames`: a string or list of
+strings with no gaps, including `group:`). Missing or wrong-type
+`nearby` is API misuse. An empty `nearby` list (or all unknown names)
+still yields the result table with no hits, not `nil`.
+
+Same extra `stats` fields as `find_nodes_in_area`.
+
 # cpathfind.find_walkable_surfaces
+
+## Example
+
+```lua
+local job_id, err = cpathfind.find_walkable_surfaces({
+	minp = {x = 0, y = 0, z = 0},
+	maxp = {x = 15, y = 15, z = 15},
+	path_height = 2,
+	path_xz = 1,
+}, function(result, user, stats)
+	if not result then
+		-- stats.error
+		return
+	end
+	-- result.positions[1] .. result.positions[#result.positions]
+end, userdata)
+```
 
 Find walkable floors that have valid body space above them. This is not
 a find-nodes job: there is no `nodenames` filter and the callback is not
@@ -489,24 +506,27 @@ Required: `minp`, `maxp`. Everything else may be omitted (`nil`).
 | `path_xz` | `1` | footprint width/depth, integer `1..16` |
 | `dangerous_paths` | `false` | allow liquid / hurt as floor or body |
 
+# cpathfind.find_clusters
+
 ## Example
 
 ```lua
-local job_id, err = cpathfind.find_walkable_surfaces({
+local job_id, err = cpathfind.find_clusters({
 	minp = {x = 0, y = 0, z = 0},
 	maxp = {x = 15, y = 15, z = 15},
-	path_height = 2,
-	path_xz = 1,
+	nodenames = {"default:stone", "group:tree"},
+	min_size = 2,
 }, function(result, user, stats)
 	if not result then
 		-- stats.error
 		return
 	end
-	-- result.positions[1] .. result.positions[#result.positions]
+	-- #result.positions
+	-- result.clusters[1].count
+	-- result.clusters[1].centroid
+	-- result.clusters[1][1] == a table in result.positions
 end, userdata)
 ```
-
-# cpathfind.find_clusters
 
 Group named nodes in an area into clusters of nodes that touch on a face
 (not only a corner or edge), then filter (for example by minimum size).
@@ -550,27 +570,19 @@ Required: `minp`, `maxp`, `nodenames`. Everything else may be omitted
 | `counts_only` | `false` | if true, omit `result.positions` and cluster member lists; each cluster still has `count` and `centroid`. |
 | `min_size` | `1` | drop clusters with fewer members than this. Integer `1..2^32-1`. |
 
+# Map cache
+
 ## Example
 
 ```lua
-local job_id, err = cpathfind.find_clusters({
-	minp = {x = 0, y = 0, z = 0},
-	maxp = {x = 15, y = 15, z = 15},
-	nodenames = {"default:stone", "group:tree"},
-	min_size = 2,
-}, function(result, user, stats)
-	if not result then
-		-- stats.error
-		return
-	end
-	-- #result.positions
-	-- result.clusters[1].count
-	-- result.clusters[1].centroid
-	-- result.clusters[1][1] == a table in result.positions
-end, userdata)
-```
+local vm = minetest.get_voxel_manip()
+vm:read_from_map(minp, maxp)
+cpathfind.push_blocks(vm)
 
-# Map cache
+cpathfind.drop_blocks({
+	{x = 0, y = 0, z = 0},
+})
+```
 
 A cache of 16×16×16 mapblock snapshots that lasts until the server
 stops. Jobs read this cache and pause whenever a block they need is
@@ -649,15 +661,3 @@ The mod already drops dirty blocks from the engine's
 - `nil, "cpathfind: not loaded"` — compiled library missing.
 
 Bad types or out-of-range values __throw a Lua error__.
-
-## Example
-
-```lua
-local vm = minetest.get_voxel_manip()
-vm:read_from_map(minp, maxp)
-cpathfind.push_blocks(vm)
-
-cpathfind.drop_blocks({
-	{x = 0, y = 0, z = 0},
-})
-```
