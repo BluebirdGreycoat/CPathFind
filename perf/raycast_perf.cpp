@@ -165,6 +165,76 @@ public:
 		}
 	}
 
+	// Deterministic 1-voxel clutter. Skips y == 0 (ground) and keep_air
+	// so dest stays in open space.
+	void scatter(WorldPos minp, WorldPos maxp, WorldPos keep_air,
+		std::uint32_t seed)
+	{
+		std::uint32_t rng = seed;
+		auto next = [&rng]() {
+			rng = rng * 1664525u + 1013904223u;
+			return rng;
+		};
+		const BlockPos b0 = world_to_block(minp);
+		const BlockPos b1 = world_to_block(maxp);
+		for (int bz = b0.z; bz <= b1.z; ++bz) {
+			for (int by = b0.y; by <= b1.y; ++by) {
+				for (int bx = b0.x; bx <= b1.x; ++bx) {
+					const BlockPos bp {
+						static_cast<MapInt>(bx),
+						static_cast<MapInt>(by),
+						static_cast<MapInt>(bz),
+					};
+					std::array<MapNode, kMapBlockNodes> nodes {};
+					if (const auto it = blocks_.find(bp);
+							it != blocks_.end()) {
+						nodes = it->second->data();
+					}
+					const int x0 = bx * kMapBlockSize;
+					const int y0 = by * kMapBlockSize;
+					const int z0 = bz * kMapBlockSize;
+					for (int lz = 0; lz < kMapBlockSize; ++lz) {
+						const int z = z0 + lz;
+						if (z < minp.z || z > maxp.z) {
+							continue;
+						}
+						for (int ly = 0; ly < kMapBlockSize; ++ly) {
+							const int y = y0 + ly;
+							if (y < minp.y || y > maxp.y || y == 0) {
+								continue;
+							}
+							for (int lx = 0; lx < kMapBlockSize; ++lx) {
+								const int x = x0 + lx;
+								if (x < minp.x || x > maxp.x) {
+									continue;
+								}
+								if (x == keep_air.x && y == keep_air.y
+										&& z == keep_air.z) {
+									continue;
+								}
+								const std::uint32_t r = next() % 100u;
+								std::uint16_t cid = kAir;
+								if (r < 2) {
+									cid = kSolid;
+								} else if (r < 3) {
+									cid = kSlab;
+								} else {
+									continue;
+								}
+								const std::size_t i = static_cast<std::size_t>(
+									(lz * kMapBlockSize + ly)
+									* kMapBlockSize + lx);
+								nodes[i].param0 = cid;
+							}
+						}
+					}
+					blocks_[bp] = std::make_unique<MapBlock>(
+						std::move(nodes));
+				}
+			}
+		}
+	}
+
 private:
 	std::unordered_map<BlockPos, std::unique_ptr<MapBlock>, BlockPosHash>
 		blocks_;
@@ -350,6 +420,59 @@ Scenario make_two_sides(int scale)
 	return s;
 }
 
+// 8×3×8 mapblocks (grows in +z with scale). Ground floor, hollow
+// buildings with doors and roofs, open streets, and a fixed-seed
+// scatter of solids and slabs. Sources stand on the ground (plus a
+// sparse upper layer) and look inward so rays cross several mapblocks.
+Scenario make_large_mixed(int scale)
+{
+	const int x1 = 127;
+	const int y1 = 47;
+	const int z1 = 127 + (scale - 1) * kMapBlockSize;
+	Scenario s;
+	s.name = "large_mixed";
+	s.world.fill_blocks(world_to_block(P(0, 0, 0)),
+		world_to_block(P(x1, y1, z1)), kAir);
+	s.world.fill_aabb(P(0, 0, 0), P(x1, 0, z1), kSolid);
+	const WorldPos dest_node = P(64, 8, 64);
+	auto building = [&](int x0, int z0, int x1b, int z1b, int top) {
+		s.world.fill_aabb(P(x0, 1, z0), P(x1b, top, z0), kSolid);
+		s.world.fill_aabb(P(x0, 1, z1b), P(x1b, top, z1b), kSolid);
+		s.world.fill_aabb(P(x0, 1, z0), P(x0, top, z1b), kSolid);
+		s.world.fill_aabb(P(x1b, 1, z0), P(x1b, top, z1b), kSolid);
+		s.world.fill_aabb(P(x0, top, z0), P(x1b, top, z1b), kSolid);
+		const int zd = z0 + 2;
+		if (zd + 1 <= z1b) {
+			s.world.fill_aabb(P(x0, 1, zd), P(x0, 3, zd + 1), kAir);
+		}
+	};
+	building(8, 8, 24, 24, 8);
+	building(40, 8, 56, 28, 10);
+	building(80, 12, 108, 36, 14);
+	building(8, 48, 32, 72, 8);
+	building(88, 48, 116, 80, 12);
+	building(16, 88, 48, 116, 9);
+	building(56, 96, 80, 120, 22);
+	building(96, 96, 120, 120, 8);
+	s.world.fill_aabb(P(60, 16, 100), P(76, 16, 116), kSolid);
+	s.world.scatter(P(0, 0, 0), P(x1, y1, z1), dest_node, 1u);
+	s.world.fill_aabb(dest_node, dest_node, kAir);
+	s.sources.reserve(static_cast<std::size_t>(
+		(x1 / 2 + 1) * (z1 / 2 + 1) + (x1 / 4 + 1) * (z1 / 4 + 1)));
+	for (int z = 0; z <= z1; z += 2) {
+		for (int x = 0; x <= x1; x += 2) {
+			s.sources.push_back(P(x, 1, z));
+		}
+	}
+	for (int z = 0; z <= z1; z += 4) {
+		for (int x = 0; x <= x1; x += 4) {
+			s.sources.push_back(P(x, 17, z));
+		}
+	}
+	s.dest = Vec3f { 64.f, 8.25f, 64.f };
+	return s;
+}
+
 void usage()
 {
 	std::fprintf(stderr,
@@ -430,5 +553,6 @@ int main(int argc, char** argv)
 	run_one(make_full_wall(scale));
 	run_one(make_slabs(scale));
 	run_one(make_two_sides(scale));
+	run_one(make_large_mixed(scale));
 	return rc;
 }
