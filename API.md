@@ -591,7 +591,7 @@ through. Connected nodeboxes use the post (`fixed`) only. The matched
 node is not tested against itself.
 
 `target` keeps fractional coordinates (player eye or feet). `minp` and
-`maxp` are whole-node corners.
+`maxp` are integer node positions.
 
 `result` is `nil` on API misuse (bad `nodenames`, area too large),
 otherwise:
