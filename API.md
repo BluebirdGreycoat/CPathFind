@@ -83,8 +83,8 @@ working-volume limit). Over that, the callback gets `nil` with
 worker with other jobs; a maximum-size scan keeps a worker until it
 finishes (they still pause if mapblocks are missing).
 
-When the job takes `nodenames`, it is a string or a list of strings
-(`"mod:node"` and `"group:foo"`). Unknown names and groups
+When the job takes `nodenames`, it is a node/group name, or a list of such
+(`"mod:node"` or `"group:foo"`). Unknown names and groups
 are skipped. A missing or non-string value is API misuse. An empty list
 still calls back with an empty result table, not `nil`.
 
@@ -377,7 +377,7 @@ Extra `stats` fields: `scanned`, `matches`, and `error` when `result` is
 | --- | --- | --- |
 | `minp` | required | `{x, y, z}` |
 | `maxp` | required | `{x, y, z}` |
-| `nodenames` | required | a string, or a list of strings. |
+| `nodenames` | required | a node/group name, or a list of such. |
 | `all_positions` | `false` | if true, `result.positions` is a flat list of every hit. Each entry is the same table already stored under `result.nodes`. Ignored when `counts_only` is true. |
 | `counts_only` | `false` | if true, the callback gets counts only: `result.nodes[name]` is a number, `groups` is unchanged, and no position tables are stored or returned. |
 
@@ -444,8 +444,8 @@ still the node box, not the extra layer around it.
 `result.groups` is keyed from `nodenames` only. Nearby `group:` queries
 are a yes/no test, not counted groups.
 
-`nearby` is required (same type as `nodenames`: a string or list of
-strings with no gaps, including `group:`). Missing or wrong-type
+`nearby` is required (same type as `nodenames`: a node/group name or list of
+such names). Missing or wrong-type
 `nearby` is API misuse. An empty `nearby` list (or all unknown names)
 still yields the result table with no hits, not `nil`.
 
@@ -559,7 +559,7 @@ Extra `stats` fields: `scanned`, `matches`, `clusters`, and `error` when
 | --- | --- | --- |
 | `minp` | required | `{x, y, z}` |
 | `maxp` | required | `{x, y, z}` |
-| `nodenames` | required | a string, or a list of strings. |
+| `nodenames` | required | a node/group name, or a list of such. |
 | `counts_only` | `false` | if true, omit `result.positions` and cluster member lists; each cluster still has `count` and `centroid`. |
 | `min_size` | `1` | drop clusters with fewer members than this. Integer `1..2^32-1`. |
 
@@ -607,7 +607,7 @@ when `result` is `nil`.
 | --- | --- | --- |
 | `minp` | required | `{x, y, z}` |
 | `maxp` | required | `{x, y, z}` |
-| `nodenames` | required | a string, or a list of strings. |
+| `nodenames` | required | a node/group name, or a list of such. |
 | `target` | required | `{x, y, z}` float world position |
 
 # Map cache
