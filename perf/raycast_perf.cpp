@@ -1,0 +1,422 @@
+// Microbench for ray_clear_many scalar vs AVX2. Builds a FakeBlocks-style
+// world from whole MapBlocks (not per-voxel copy-on-write) and times
+// both backends on the same sources/dest.
+
+#include "raycast_bulk.hpp"
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <memory>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+using cpp::Aabb;
+using cpp::BlockPos;
+using cpp::BlockPosHash;
+using cpp::MapBlock;
+using cpp::MapInt;
+using cpp::MapNode;
+using cpp::RaycastSimd;
+using cpp::Vec3f;
+using cpp::WorldPos;
+using cpp::kMapBlockNodes;
+using cpp::kMapBlockSize;
+using cpp::ray_clear_many;
+using cpp::raycast_avx2_supported;
+using cpp::world_to_block;
+
+namespace {
+
+constexpr std::uint16_t kAir = 0;
+constexpr std::uint16_t kSolid = 1;
+constexpr std::uint16_t kSlab = 2;
+
+WorldPos P(int x, int y, int z)
+{
+	return WorldPos {
+		static_cast<MapInt>(x),
+		static_cast<MapInt>(y),
+		static_cast<MapInt>(z),
+	};
+}
+
+struct Occ {
+	int operator()(WorldPos, const MapNode& node, Aabb* out, int cap) const
+	{
+		if (node.param0 == kAir) {
+			return 0;
+		}
+		if (node.param0 == kSolid) {
+			return -1;
+		}
+		if (node.param0 == kSlab) {
+			if (cap < 1) {
+				return 0;
+			}
+			out[0] = Aabb {
+				Vec3f { -0.5f, -0.5f, -0.5f },
+				Vec3f { 0.5f, 0.f, 0.5f },
+			};
+			return 1;
+		}
+		return 0;
+	}
+};
+
+class World {
+public:
+	const MapBlock* get(BlockPos bp) const
+	{
+		const auto it = blocks_.find(bp);
+		if (it == blocks_.end()) {
+			return nullptr;
+		}
+		return it->second.get();
+	}
+
+	void fill_blocks(BlockPos bmin, BlockPos bmax, std::uint16_t cid)
+	{
+		std::array<MapNode, kMapBlockNodes> proto {};
+		for (auto& n : proto) {
+			n.param0 = cid;
+		}
+		for (int z = bmin.z; z <= bmax.z; ++z) {
+			for (int y = bmin.y; y <= bmax.y; ++y) {
+				for (int x = bmin.x; x <= bmax.x; ++x) {
+					const BlockPos bp {
+						static_cast<MapInt>(x),
+						static_cast<MapInt>(y),
+						static_cast<MapInt>(z),
+					};
+					blocks_[bp] = std::make_unique<MapBlock>(proto);
+				}
+			}
+		}
+	}
+
+	void fill_aabb(WorldPos minp, WorldPos maxp, std::uint16_t cid)
+	{
+		const BlockPos b0 = world_to_block(minp);
+		const BlockPos b1 = world_to_block(maxp);
+		for (int bz = b0.z; bz <= b1.z; ++bz) {
+			for (int by = b0.y; by <= b1.y; ++by) {
+				for (int bx = b0.x; bx <= b1.x; ++bx) {
+					const BlockPos bp {
+						static_cast<MapInt>(bx),
+						static_cast<MapInt>(by),
+						static_cast<MapInt>(bz),
+					};
+					std::array<MapNode, kMapBlockNodes> nodes {};
+					if (const auto it = blocks_.find(bp);
+							it != blocks_.end()) {
+						nodes = it->second->data();
+					}
+					const int x0 = bx * kMapBlockSize;
+					const int y0 = by * kMapBlockSize;
+					const int z0 = bz * kMapBlockSize;
+					for (int lz = 0; lz < kMapBlockSize; ++lz) {
+						const int z = z0 + lz;
+						if (z < minp.z || z > maxp.z) {
+							continue;
+						}
+						for (int ly = 0; ly < kMapBlockSize; ++ly) {
+							const int y = y0 + ly;
+							if (y < minp.y || y > maxp.y) {
+								continue;
+							}
+							for (int lx = 0; lx < kMapBlockSize; ++lx) {
+								const int x = x0 + lx;
+								if (x < minp.x || x > maxp.x) {
+									continue;
+								}
+								const std::size_t i = static_cast<std::size_t>(
+									(lz * kMapBlockSize + ly)
+									* kMapBlockSize + lx);
+								nodes[i].param0 = cid;
+							}
+						}
+					}
+					blocks_[bp] = std::make_unique<MapBlock>(
+						std::move(nodes));
+				}
+			}
+		}
+	}
+
+private:
+	std::unordered_map<BlockPos, std::unique_ptr<MapBlock>, BlockPosHash>
+		blocks_;
+};
+
+std::vector<WorldPos> grid(int x0, int x1, int y0, int y1, int z0, int z1)
+{
+	std::vector<WorldPos> s;
+	s.reserve(static_cast<std::size_t>(
+		(x1 - x0 + 1) * (y1 - y0 + 1) * (z1 - z0 + 1)));
+	for (int z = z0; z <= z1; ++z) {
+		for (int y = y0; y <= y1; ++y) {
+			for (int x = x0; x <= x1; ++x) {
+				s.push_back(P(x, y, z));
+			}
+		}
+	}
+	return s;
+}
+
+struct Timed {
+	double min_ms = 0;
+	double med_ms = 0;
+	std::size_t vis_n = 0;
+	std::vector<char> vis;
+};
+
+Timed bench(World& world, const std::vector<WorldPos>& sources, Vec3f dest,
+	RaycastSimd simd, int warmup, int repeats)
+{
+	auto get = [&world](BlockPos bp) { return world.get(bp); };
+	std::vector<char> vis;
+	for (int i = 0; i < warmup; ++i) {
+		ray_clear_many(sources, dest, get, Occ {}, &vis, simd);
+	}
+	std::vector<double> ms;
+	ms.reserve(static_cast<std::size_t>(repeats));
+	for (int i = 0; i < repeats; ++i) {
+		const auto t0 = std::chrono::steady_clock::now();
+		ray_clear_many(sources, dest, get, Occ {}, &vis, simd);
+		const auto t1 = std::chrono::steady_clock::now();
+		const auto ns = std::chrono::duration_cast<
+			std::chrono::nanoseconds>(t1 - t0).count();
+		ms.push_back(static_cast<double>(ns) / 1e6);
+	}
+	Timed out;
+	out.vis = vis;
+	out.vis_n = 0;
+	for (char c : vis) {
+		out.vis_n += static_cast<std::size_t>(c != 0);
+	}
+	std::sort(ms.begin(), ms.end());
+	out.min_ms = ms.front();
+	out.med_ms = ms[ms.size() / 2];
+	return out;
+}
+
+const char* backend_name(RaycastSimd simd)
+{
+	switch (simd) {
+	case RaycastSimd::Scalar:
+		return "scalar";
+	case RaycastSimd::Avx2:
+		return "avx2";
+	default:
+		return "auto";
+	}
+}
+
+void print_row(const char* scenario, RaycastSimd simd, std::size_t rays,
+	const Timed& t)
+{
+	const double rps = t.med_ms > 0.0
+		? static_cast<double>(rays) * 1000.0 / t.med_ms
+		: 0.0;
+	std::printf("%-16s %-8s %8zu %8zu %8.3f %8.3f %10.0f\n",
+		scenario, backend_name(simd), rays, t.vis_n, t.min_ms, t.med_ms, rps);
+}
+
+void print_speedup(const char* scenario, const Timed& scalar, const Timed& avx)
+{
+	const auto ratio = [](double a, double b) {
+		return b > 0.0 ? a / b : 0.0;
+	};
+	std::printf("%-16s %-8s %8s %8s %8.2fx %8.2fx %10s\n",
+		scenario, "speedup", "", "",
+		ratio(scalar.min_ms, avx.min_ms),
+		ratio(scalar.med_ms, avx.med_ms), "");
+}
+
+std::string cpu_model()
+{
+	std::ifstream in("/proc/cpuinfo");
+	std::string line;
+	while (std::getline(in, line)) {
+		if (!line.starts_with("model name")) {
+			continue;
+		}
+		const auto colon = line.find(':');
+		if (colon == std::string::npos) {
+			continue;
+		}
+		std::string s = line.substr(colon + 1);
+		while (!s.empty() && s.front() == ' ') {
+			s.erase(s.begin());
+		}
+		return s;
+	}
+	return "unknown";
+}
+
+struct Scenario {
+	const char* name = "";
+	World world;
+	std::vector<WorldPos> sources;
+	Vec3f dest {};
+};
+
+Scenario make_air(int scale, int dest_x)
+{
+	const int z1 = 15 + (scale - 1) * 16;
+	Scenario s;
+	s.name = dest_x >= 128 ? "air_far" : "air_near";
+	s.world.fill_blocks(world_to_block(P(0, 0, 0)),
+		world_to_block(P(dest_x, 15, z1)), kAir);
+	s.sources = grid(0, 15, 0, 15, 0, z1);
+	s.dest = Vec3f {
+		static_cast<float>(dest_x), 8.f, 8.f,
+	};
+	return s;
+}
+
+Scenario make_half_wall(int scale)
+{
+	const int z1 = 15 + (scale - 1) * 16;
+	Scenario s;
+	s.name = "half_wall";
+	s.world.fill_blocks(world_to_block(P(0, 0, 0)),
+		world_to_block(P(64, 15, z1)), kAir);
+	s.world.fill_aabb(P(32, 8, 0), P(32, 15, z1), kSolid);
+	s.sources = grid(0, 15, 0, 15, 0, z1);
+	s.dest = Vec3f { 64.f, 8.f, 8.f };
+	return s;
+}
+
+Scenario make_full_wall(int scale)
+{
+	const int z1 = 15 + (scale - 1) * 16;
+	Scenario s;
+	s.name = "full_wall";
+	s.world.fill_blocks(world_to_block(P(0, 0, 0)),
+		world_to_block(P(64, 15, z1)), kAir);
+	s.world.fill_aabb(P(32, 0, 0), P(32, 15, z1), kSolid);
+	s.sources = grid(0, 15, 0, 15, 0, z1);
+	s.dest = Vec3f { 64.f, 8.f, 8.f };
+	return s;
+}
+
+Scenario make_slabs(int scale)
+{
+	const int z1 = 15 + (scale - 1) * 16;
+	Scenario s;
+	s.name = "slabs_over";
+	s.world.fill_blocks(world_to_block(P(0, 0, 0)),
+		world_to_block(P(64, 15, z1)), kAir);
+	s.world.fill_aabb(P(32, 0, 0), P(32, 15, z1), kSlab);
+	s.sources = grid(0, 15, 0, 15, 0, z1);
+	s.dest = Vec3f { 64.f, 0.25f, 8.f };
+	return s;
+}
+
+Scenario make_two_sides(int scale)
+{
+	const int z1 = 15 + (scale - 1) * 16;
+	Scenario s;
+	s.name = "two_sides";
+	s.world.fill_blocks(world_to_block(P(0, 0, 0)),
+		world_to_block(P(80, 15, z1)), kAir);
+	s.sources = grid(0, 15, 0, 15, 0, z1);
+	auto other = grid(64, 79, 0, 15, 0, z1);
+	s.sources.insert(s.sources.end(), other.begin(), other.end());
+	s.dest = Vec3f { 40.f, 8.f, 8.f };
+	return s;
+}
+
+void usage()
+{
+	std::fprintf(stderr,
+		"Usage: raycast_perf [--repeats N] [--warmup N] [--scale N]\n"
+		"  --repeats  timed iterations per backend (default 40)\n"
+		"  --warmup   untimed iterations first (default 5)\n"
+		"  --scale    extra source mapblocks along +z (default 1)\n");
+}
+
+} // namespace
+
+int main(int argc, char** argv)
+{
+	int repeats = 40;
+	int warmup = 5;
+	int scale = 1;
+	for (int i = 1; i < argc; ++i) {
+		const char* a = argv[i];
+		auto need = [&](int* dst) {
+			if (i + 1 >= argc) {
+				usage();
+				std::exit(2);
+			}
+			*dst = std::atoi(argv[++i]);
+		};
+		if (std::strcmp(a, "--repeats") == 0) {
+			need(&repeats);
+		} else if (std::strcmp(a, "--warmup") == 0) {
+			need(&warmup);
+		} else if (std::strcmp(a, "--scale") == 0) {
+			need(&scale);
+		} else if (std::strcmp(a, "-h") == 0 || std::strcmp(a, "--help") == 0) {
+			usage();
+			return 0;
+		} else {
+			std::fprintf(stderr, "unknown argument: %s\n", a);
+			usage();
+			return 2;
+		}
+	}
+	if (repeats < 1 || warmup < 0 || scale < 1) {
+		std::fprintf(stderr, "repeats >= 1, warmup >= 0, scale >= 1\n");
+		return 2;
+	}
+
+	const bool have_avx = raycast_avx2_supported();
+	std::printf("cpu: %s\n", cpu_model().c_str());
+	std::printf("avx2: %s\n", have_avx ? "yes" : "no (scalar only)");
+	std::printf("repeats: %d  warmup: %d  scale: %d\n\n", repeats, warmup,
+		scale);
+	std::printf("speedup > 1 means AVX2 is faster (scalar_ms / avx2_ms); "
+		"rays/s uses median\n\n");
+	std::printf("%-16s %-8s %8s %8s %8s %8s %10s\n",
+		"scenario", "backend", "rays", "vis", "min_ms", "med_ms", "rays/s");
+
+	int rc = 0;
+	auto run_one = [&](Scenario sc) {
+		const std::size_t rays = sc.sources.size();
+		const Timed scalar = bench(sc.world, sc.sources, sc.dest,
+			RaycastSimd::Scalar, warmup, repeats);
+		print_row(sc.name, RaycastSimd::Scalar, rays, scalar);
+		if (!have_avx) {
+			return;
+		}
+		const Timed avx = bench(sc.world, sc.sources, sc.dest,
+			RaycastSimd::Avx2, warmup, repeats);
+		print_row(sc.name, RaycastSimd::Avx2, rays, avx);
+		if (avx.vis != scalar.vis) {
+			std::fprintf(stderr,
+				"error: %s vis mismatch scalar=%zu avx2=%zu\n",
+				sc.name, scalar.vis_n, avx.vis_n);
+			rc = 1;
+			return;
+		}
+		print_speedup(sc.name, scalar, avx);
+	};
+
+	run_one(make_air(scale, 64));
+	run_one(make_air(scale, 128));
+	run_one(make_half_wall(scale));
+	run_one(make_full_wall(scale));
+	run_one(make_slabs(scale));
+	run_one(make_two_sides(scale));
+	return rc;
+}

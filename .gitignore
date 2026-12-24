@@ -28,3 +28,4 @@ Makefile~
 host_probe
 vmanip_layout.hpp
 unit/unit_tests
+perf/raycast_perf
