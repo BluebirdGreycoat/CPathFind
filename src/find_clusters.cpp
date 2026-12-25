@@ -60,6 +60,7 @@ struct FindClustersParams : public MapJob {
 		MapJob::fill_stats(t);
 		t.set("scanned", metrics.scanned());
 		t.set("matches", metrics.matches());
+		t.set("skipped", metrics.skipped());
 		t.set("clusters", cluster_n);
 		if (!error.empty()) {
 			t.set("error", error);

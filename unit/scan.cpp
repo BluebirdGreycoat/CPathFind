@@ -75,6 +75,7 @@ BOOST_AUTO_TEST_CASE(one_wanted_voxel)
 	s.run(P(0, 0, 0), P(15, 15, 15), AlwaysHit {});
 	BOOST_TEST(s.metrics.scanned() == 4096);
 	BOOST_TEST(s.metrics.matches() == 1);
+	BOOST_TEST(s.metrics.skipped() == 0);
 	BOOST_REQUIRE_EQUAL(s.hits.size(), 1);
 	BOOST_TEST(s.hits[0].cid == kStone);
 	BOOST_TEST(s.hits[0].pos == P(3, 4, 5));
@@ -87,6 +88,7 @@ BOOST_AUTO_TEST_CASE(missing_block_scanned_zero)
 	s.run(P(0, 0, 0), P(15, 15, 15), AlwaysHit {});
 	BOOST_TEST(s.metrics.scanned() == 0);
 	BOOST_TEST(s.metrics.matches() == 0);
+	BOOST_TEST(s.metrics.skipped() == 0);
 	BOOST_TEST(s.hits.empty());
 }
 
@@ -278,7 +280,28 @@ BOOST_AUTO_TEST_CASE(extra_miss_skips_block)
 	s.run(P(0, 0, 0), P(15, 15, 15), AlwaysHit {});
 	BOOST_TEST(s.metrics.scanned() == 0);
 	BOOST_TEST(s.metrics.matches() == 0);
+	BOOST_TEST(s.metrics.skipped() == 1);
 	BOOST_TEST(s.hits.empty());
+}
+
+BOOST_AUTO_TEST_CASE(extra_skip_counts_one_of_two_blocks)
+{
+	Scan s;
+	s.blocks.set(P(3, 4, 5), kStone);
+	s.blocks.set(P(19, 4, 5), kStone);
+	cpp::MapBlockExtra miss;
+	miss.cids.push_back(kDirt);
+	s.blocks.set_extra(cpp::world_to_block(P(3, 4, 5)), std::move(miss));
+	cpp::MapBlockExtra hit;
+	hit.cids.push_back(kStone);
+	s.blocks.set_extra(cpp::world_to_block(P(19, 4, 5)), std::move(hit));
+	s.wanted = compact_wanted({ kStone });
+	s.run(P(0, 0, 0), P(31, 15, 15), AlwaysHit {});
+	BOOST_TEST(s.metrics.scanned() == 4096);
+	BOOST_TEST(s.metrics.matches() == 1);
+	BOOST_TEST(s.metrics.skipped() == 1);
+	BOOST_REQUIRE_EQUAL(s.hits.size(), 1);
+	BOOST_TEST(s.hits[0].pos == P(19, 4, 5));
 }
 
 BOOST_AUTO_TEST_CASE(empty_extra_does_not_skip)
@@ -290,6 +313,7 @@ BOOST_AUTO_TEST_CASE(empty_extra_does_not_skip)
 	s.run(P(0, 0, 0), P(15, 15, 15), AlwaysHit {});
 	BOOST_TEST(s.metrics.scanned() == 4096);
 	BOOST_TEST(s.metrics.matches() == 1);
+	BOOST_TEST(s.metrics.skipped() == 0);
 	BOOST_REQUIRE_EQUAL(s.hits.size(), 1);
 	BOOST_TEST(s.hits[0].pos == P(3, 4, 5));
 }
@@ -305,6 +329,7 @@ BOOST_AUTO_TEST_CASE(extra_hit_still_scans)
 	s.run(P(0, 0, 0), P(15, 15, 15), AlwaysHit {});
 	BOOST_TEST(s.metrics.scanned() == 4096);
 	BOOST_TEST(s.metrics.matches() == 1);
+	BOOST_TEST(s.metrics.skipped() == 0);
 	BOOST_REQUIRE_EQUAL(s.hits.size(), 1);
 	BOOST_TEST(s.hits[0].pos == P(3, 4, 5));
 }
@@ -318,6 +343,7 @@ BOOST_AUTO_TEST_CASE(overflow_empty_does_not_skip)
 	s.run(P(0, 0, 0), P(15, 15, 15), AlwaysHit {});
 	BOOST_TEST(s.metrics.scanned() == 4096);
 	BOOST_TEST(s.metrics.matches() == 1);
+	BOOST_TEST(s.metrics.skipped() == 0);
 }
 
 BOOST_AUTO_TEST_CASE(scan_hits_two_diagonal_clusters)

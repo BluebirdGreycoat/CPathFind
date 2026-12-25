@@ -94,7 +94,8 @@ inline bool clip_local(std::int32_t origin, int minp, int maxp, int& lo,
 // still runs. BlockGetter is get(BlockPos) -> MapBlockSnap; null block
 // means the block is not in the view. Extra skip is only for this
 // covering block as a source; NeighborPredicate still looks up present
-// neighbors through the same getter.
+// neighbors through the same getter. A shortlist miss calls
+// metrics.add_skip and does not walk voxels.
 template<bool CountsOnly, typename BlockGetter, typename Metrics,
 	typename Match, typename NeighborPredicate, typename OnHit>
 void scan_block(BlockGetter get, WorldPos minp, WorldPos maxp, BlockPos bp,
@@ -119,6 +120,7 @@ void scan_block(BlockGetter get, WorldPos minp, WorldPos maxp, BlockPos bp,
 		return;
 	}
 	if (!match.may_contain(snap.extra)) {
+		metrics.add_skip();
 		return;
 	}
 	const MapBlock* blk = snap.block;

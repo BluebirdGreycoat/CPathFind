@@ -78,6 +78,7 @@ struct FindVisibleFromParams : public MapJob {
 		MapJob::fill_stats(t);
 		t.set("scanned", metrics.scanned());
 		t.set("matches", match_n);
+		t.set("skipped", metrics.skipped());
 		t.set("candidates", candidate_n);
 		if (!error.empty()) {
 			t.set("error", error);
