@@ -122,7 +122,7 @@ void scan_area(FindWalkableSurfacesParams& p)
 	auto on_hit = [&](std::uint16_t, WorldPos pos) {
 		p.hits.push_back(pos);
 	};
-	auto get = [&p](BlockPos bp) { return block_lookup(p, bp); };
+	auto get = [&p](BlockPos bp) { return snap_lookup(p, bp); };
 	scan_area(get, p.minp, p.maxp, MatchWalkable {}, p.metrics,
 		false, WalkableSurface { &p.opts }, on_hit);
 }

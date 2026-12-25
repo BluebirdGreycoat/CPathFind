@@ -97,7 +97,7 @@ void scan_area(FindNodesParams& p)
 	auto on_hit = [&](std::uint16_t cid, WorldPos pos) {
 		p.hits.push_back(FindHit { cid, pos });
 	};
-	auto get = [&p](BlockPos bp) { return block_lookup(p, bp); };
+	auto get = [&p](BlockPos bp) { return snap_lookup(p, bp); };
 	scan_area(get, p.minp, p.maxp, p.wanted, p.metrics,
 		p.counts_only, AlwaysHit {}, on_hit);
 }

@@ -4,6 +4,7 @@
 #include "common.hpp"
 #include "fake_blocks.hpp"
 #include "find_common.hpp"
+#include "mapblock_extra.hpp"
 #include "metrics_recorder.hpp"
 #include "neighbor_predicates.hpp"
 
@@ -44,7 +45,7 @@ struct Scan {
 	void run(WorldPos minp, WorldPos maxp, Pred pred)
 	{
 		auto get = [this](cpp::BlockPos bp) {
-			return blocks.get(bp);
+			return blocks.snap(bp);
 		};
 		auto on_hit = [this](std::uint16_t cid, WorldPos pos) {
 			hits.push_back(FindHit { cid, pos });
@@ -264,6 +265,59 @@ BOOST_AUTO_TEST_CASE(scan_hits_one_cluster)
 	const auto cs = cluster_hits(pos);
 	BOOST_REQUIRE_EQUAL(cs.size(), 1);
 	BOOST_REQUIRE_EQUAL(cs[0].nodes.size(), 2);
+}
+
+BOOST_AUTO_TEST_CASE(extra_miss_skips_block)
+{
+	Scan s;
+	s.blocks.set(P(3, 4, 5), kStone);
+	cpp::MapBlockExtra extra;
+	extra.cids.push_back(kDirt);
+	s.blocks.set_extra(cpp::world_to_block(P(3, 4, 5)), std::move(extra));
+	s.wanted = compact_wanted({ kStone });
+	s.run(P(0, 0, 0), P(15, 15, 15), AlwaysHit {});
+	BOOST_TEST(s.metrics.scanned() == 0);
+	BOOST_TEST(s.metrics.matches() == 0);
+	BOOST_TEST(s.hits.empty());
+}
+
+BOOST_AUTO_TEST_CASE(empty_extra_does_not_skip)
+{
+	Scan s;
+	s.blocks.set(P(3, 4, 5), kStone);
+	s.blocks.set_extra(cpp::world_to_block(P(3, 4, 5)), cpp::MapBlockExtra {});
+	s.wanted = compact_wanted({ kStone });
+	s.run(P(0, 0, 0), P(15, 15, 15), AlwaysHit {});
+	BOOST_TEST(s.metrics.scanned() == 4096);
+	BOOST_TEST(s.metrics.matches() == 1);
+	BOOST_REQUIRE_EQUAL(s.hits.size(), 1);
+	BOOST_TEST(s.hits[0].pos == P(3, 4, 5));
+}
+
+BOOST_AUTO_TEST_CASE(extra_hit_still_scans)
+{
+	Scan s;
+	s.blocks.set(P(3, 4, 5), kStone);
+	cpp::MapBlockExtra extra;
+	extra.cids.push_back(kStone);
+	s.blocks.set_extra(cpp::world_to_block(P(3, 4, 5)), std::move(extra));
+	s.wanted = compact_wanted({ kStone });
+	s.run(P(0, 0, 0), P(15, 15, 15), AlwaysHit {});
+	BOOST_TEST(s.metrics.scanned() == 4096);
+	BOOST_TEST(s.metrics.matches() == 1);
+	BOOST_REQUIRE_EQUAL(s.hits.size(), 1);
+	BOOST_TEST(s.hits[0].pos == P(3, 4, 5));
+}
+
+BOOST_AUTO_TEST_CASE(overflow_empty_does_not_skip)
+{
+	Scan s;
+	s.blocks.set(P(3, 4, 5), kStone);
+	s.blocks.set_extra(cpp::world_to_block(P(3, 4, 5)), cpp::MapBlockExtra {});
+	s.wanted = compact_wanted({ kStone });
+	s.run(P(0, 0, 0), P(15, 15, 15), AlwaysHit {});
+	BOOST_TEST(s.metrics.scanned() == 4096);
+	BOOST_TEST(s.metrics.matches() == 1);
 }
 
 BOOST_AUTO_TEST_CASE(scan_hits_two_diagonal_clusters)

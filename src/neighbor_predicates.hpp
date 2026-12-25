@@ -23,7 +23,7 @@ struct AlwaysHit {
 
 // Match only if the node at (x, y+1, z) is air. y+1 may sit outside the
 // AABB (and in the next mapblock). Missing blocks and MapInt max y are
-// not air; do not wrap. BlockGetter is get(BlockPos) -> const MapBlock*.
+// not air; do not wrap. BlockGetter is get(BlockPos) -> MapBlockSnap.
 struct UnderAir {
 	template<typename BlockGetter>
 	bool operator()(WorldPos pos, std::uint16_t, BlockGetter&& get) const
@@ -37,7 +37,7 @@ struct UnderAir {
 				static_cast<std::int32_t>(pos.y) + 1),
 			pos.z,
 		};
-		const MapBlock* blk = get(world_to_block(above));
+		const MapBlock* blk = get(world_to_block(above)).block;
 		if (!blk) {
 			return false;
 		}
@@ -50,7 +50,7 @@ struct UnderAir {
 // may sit outside the AABB. Missing blocks and MapInt overflow are not
 // matches; do not wrap. NeighborPredicate is per wanted hit, so compact vs dense
 // nearby is a runtime pick (not a scan-loop instantiation).
-// BlockGetter is get(BlockPos) -> const MapBlock*.
+// BlockGetter is get(BlockPos) -> MapBlockSnap.
 template<bool Compact>
 struct Adjacent {
 	const ContentIDList* nearby = nullptr;
@@ -81,7 +81,7 @@ struct Adjacent {
 				static_cast<MapInt>(ny),
 				static_cast<MapInt>(nz),
 			};
-			const MapBlock* blk = get(world_to_block(npos));
+			const MapBlock* blk = get(world_to_block(npos)).block;
 			if (!blk) {
 				continue;
 			}

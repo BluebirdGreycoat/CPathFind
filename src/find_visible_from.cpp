@@ -141,7 +141,7 @@ void scan_area(FindVisibleFromParams& p)
 			p.hit_cids.push_back(cid);
 		}
 	};
-	auto get = [&p](BlockPos bp) { return block_lookup(p, bp); };
+	auto get = [&p](BlockPos bp) { return snap_lookup(p, bp); };
 	scan_area(get, p.minp, p.maxp, p.wanted, p.metrics,
 		false, AlwaysHit {}, on_hit);
 }
