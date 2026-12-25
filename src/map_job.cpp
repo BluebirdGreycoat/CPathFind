@@ -11,10 +11,12 @@ extern "C" {
 
 #include <cstdint>
 #include <cstddef>
+#include <span>
 #include <vector>
 #include <utility>
 #include <memory>
 
+#include <boost/container/small_vector.hpp>
 #include <boost/coroutine2/coroutine.hpp>
 #include <boost/scope_exit.hpp>
 
@@ -39,10 +41,12 @@ namespace detail {
 
 void ensure_need_blocks(MapJob& p)
 {
+	const MapBlockPtrs pulled = p.view.ensure(p.need_blocks);
 	std::vector<BlockPos> still;
-	for (BlockPos bp : p.need_blocks) {
-		if (!p.view.ensure(bp)) {
-			still.push_back(bp);
+	still.reserve(p.need_blocks.size());
+	for (std::size_t i = 0; i < p.need_blocks.size(); ++i) {
+		if (!pulled[i]) {
+			still.push_back(p.need_blocks[i]);
 		}
 	}
 	p.need_blocks = std::move(still);
@@ -111,27 +115,21 @@ void mark_block_missing(MapJob& p, BlockPos bp)
 
 void ensure_block_cuboid(MapJob& p, WorldPos wmin, WorldPos wmax)
 {
-	BlockPos bmin = world_to_block(wmin);
-	BlockPos bmax = world_to_block(wmax);
-	p.need_blocks.clear();
-	p.need_seen.clear();
-	for_each_block_cuboid(bmin, bmax, [&](BlockPos bp) {
-		if (!p.view.ensure(bp)) {
-			if (p.need_seen.insert(bp).second) {
-				p.need_blocks.push_back(bp);
-			}
-		}
-	});
+	boost::container::small_vector<BlockPos, kMapBlockPullInline> positions;
+	for_each_block_cuboid(world_to_block(wmin), world_to_block(wmax),
+		[&](BlockPos bp) { positions.push_back(bp); });
+	ensure_block_list(p, positions);
 }
 
-void ensure_block_list(MapJob& p, const std::vector<BlockPos>& blocks)
+void ensure_block_list(MapJob& p, std::span<const BlockPos> blocks)
 {
 	p.need_blocks.clear();
 	p.need_seen.clear();
-	for (BlockPos bp : blocks) {
-		if (!p.view.ensure(bp)) {
-			if (p.need_seen.insert(bp).second) {
-				p.need_blocks.push_back(bp);
+	const MapBlockPtrs pulled = p.view.ensure(blocks);
+	for (std::size_t i = 0; i < blocks.size(); ++i) {
+		if (!pulled[i]) {
+			if (p.need_seen.insert(blocks[i]).second) {
+				p.need_blocks.push_back(blocks[i]);
 			}
 		}
 	}

@@ -5,11 +5,13 @@
 
 #include "cid.hpp"
 #include "mapblock.hpp"
+#include "map_manager.hpp"
 #include "stats_table.hpp"
 
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <unordered_map>
 
 namespace cpp {
@@ -64,6 +66,10 @@ public:
 	// Pull from MapManager if this view does not already hold pos.
 	// Returns false when the cache has no snapshot yet (job should park).
 	bool ensure(BlockPos pos);
+
+	// Same, for many BlockPos. One MapManager lock. Result[i] is empty
+	// when positions[i] is not in this view and not in the cache.
+	MapBlockPtrs ensure(std::span<const BlockPos> positions);
 
 	// Local lookup only. Empty means the block is not in this view;
 	// call ensure, then index again. A present CONTENT_IGNORE node is

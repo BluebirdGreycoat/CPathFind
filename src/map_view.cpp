@@ -3,6 +3,11 @@
 #include "map_view.hpp"
 #include "map_manager.hpp"
 
+#include <cstddef>
+#include <span>
+
+#include <boost/container/small_vector.hpp>
+
 namespace cpp {
 
 // Job-local MapBlock window.
@@ -16,13 +21,14 @@ namespace cpp {
 // What: blocks_ is the job's map of BlockPos to read-only MapBlock.
 // last_pos_/last_block_ skip the hash when a job stays in one 16^3.
 // add_block ignores null and does not replace. ensure pulls from
-// MapManager on a local miss. index and block only read the view.
+// MapManager on a local miss. The span overload pulls every miss
+// under one lock. index and block only read the view.
 //
 // How: work() on a given job is never concurrent with itself
 // (WorkerManager in_flight_). Parked params are untouched. pull_block
-// takes MapManager's mutex; voxel reads and CidLibrary::get happen
-// after that lock is dropped. last_block_ is a pointer into a
-// map-owned shared_ptr; the view never erases entries.
+// and pull_blocks take MapManager's mutex; voxel reads and
+// CidLibrary::get happen after that lock is dropped. last_block_ is a
+// pointer into a map-owned shared_ptr; the view never erases entries.
 
 void MapView::add_block(BlockPos pos, std::shared_ptr<const MapBlock> block)
 {
@@ -51,6 +57,44 @@ bool MapView::ensure(BlockPos pos)
 	++cache_stats_.cache_hits;
 	add_block(pos, std::move(pulled));
 	return true;
+}
+
+MapBlockPtrs MapView::ensure(std::span<const BlockPos> positions)
+{
+	MapBlockPtrs out;
+	out.resize(positions.size());
+	boost::container::small_vector<BlockPos, kMapBlockPullInline> need;
+	boost::container::small_vector<std::size_t, kMapBlockPullInline> need_i;
+	for (std::size_t i = 0; i < positions.size(); ++i) {
+		const BlockPos pos = positions[i];
+		const auto it = blocks_.find(pos);
+		if (it != blocks_.end()) {
+			if (last_block_ && last_pos_ == pos) {
+				++cache_stats_.last_hits;
+			} else {
+				last_pos_ = pos;
+				last_block_ = it->second.get();
+			}
+			out[i] = it->second;
+			continue;
+		}
+		need.push_back(pos);
+		need_i.push_back(i);
+	}
+	if (need.empty()) {
+		return out;
+	}
+	MapBlockPtrs pulled = MapManager::instance().pull_blocks(need);
+	for (std::size_t j = 0; j < need.size(); ++j) {
+		if (!pulled[j]) {
+			++cache_stats_.cache_misses;
+			continue;
+		}
+		++cache_stats_.cache_hits;
+		add_block(need[j], pulled[j]);
+		out[need_i[j]] = std::move(pulled[j]);
+	}
+	return out;
 }
 
 std::optional<NodeInfo> MapView::index(WorldPos pos)
