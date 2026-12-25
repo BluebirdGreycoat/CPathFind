@@ -5,8 +5,11 @@
 #include <chrono>
 #include <memory>
 #include <mutex>
+#include <span>
 #include <unordered_map>
 #include <vector>
+
+#include <boost/container/small_vector.hpp>
 
 struct lua_State;
 
@@ -15,6 +18,15 @@ namespace cpp {
 // Default when Lua omits cpathfind.MAPCACHE_TIMEOUT or the value is invalid.
 constexpr auto kDefaultEvictAge = std::chrono::minutes(30);
 constexpr auto kMinEvictAge = std::chrono::seconds(60);
+
+// Inline capacity for a batch pull/ensure. Typical scan AABBs fit;
+// larger cuboids spill to the heap.
+constexpr std::size_t kMapBlockPullInline = 256;
+
+using BlockPosList = boost::container::small_vector<
+	BlockPos, kMapBlockPullInline>;
+using MapBlockPtrs = boost::container::small_vector<
+	std::shared_ptr<const MapBlock>, kMapBlockPullInline>;
 
 struct MapBlockPush {
 	BlockPos pos;
@@ -34,6 +46,8 @@ public:
 
 	void push_blocks(std::vector<MapBlockPush> blocks);
 	std::shared_ptr<const MapBlock> pull_block(BlockPos pos);
+	// One lock for the whole span. Result[i] is empty when pos[i] is missing.
+	MapBlockPtrs pull_blocks(std::span<const BlockPos> pos);
 	void evict_blocks();
 	void drop_blocks(std::vector<BlockPos> pos);
 

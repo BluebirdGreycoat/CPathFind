@@ -164,7 +164,7 @@ void ensure_ray_blocks(FindVisibleFromParams& p)
 			need.insert(bp);
 		});
 	}
-	std::vector<BlockPos> list;
+	BlockPosList list;
 	list.reserve(need.size());
 	for (BlockPos bp : need) {
 		list.push_back(bp);

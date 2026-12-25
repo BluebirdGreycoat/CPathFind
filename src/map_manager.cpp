@@ -14,8 +14,10 @@ extern "C" {
 
 #include <array>
 #include <chrono>
+#include <cstddef>
 #include <cstring>
 #include <memory>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -108,14 +110,15 @@ MapManager::MapManager(std::chrono::seconds evict_age)
 //
 // What: mu_ guards only blocks_ insert/replace/find/erase. push_blocks
 // replaces existing entries (cache refresh) and stamps last_pull to now.
-// pull copies the shared_ptr, updates last_pull, or returns null on miss.
-// evict_blocks drops entries whose last_pull is older than evict_age_
+// pull_block copies one shared_ptr. pull_blocks copies many under the
+// same lock. Both update last_pull or return null on miss. evict_blocks
+// drops entries whose last_pull is older than evict_age_
 // (cpathfind.MAPCACHE_TIMEOUT, default 30 minutes, minimum 60 seconds).
 // drop_blocks erases listed BlockPos keys (engine dirty-block hook).
 //
 // How: unique_ptr in is converted to shared_ptr<const MapBlock> under the
 // lock, stored in MapBlockEntry beside last_pull. Callers of pull_block
-// drop the lock before reading.
+// and pull_blocks drop the lock before reading.
 //
 // TODO: skip-if-present would not save VoxelManip I/O; Lua already
 // called read_from_map. Duplicate same-poll requests should be unioned
@@ -147,6 +150,26 @@ std::shared_ptr<const MapBlock> MapManager::pull_block(BlockPos pos)
 	}
 	it->second.last_pull = std::chrono::steady_clock::now();
 	return it->second.block;
+}
+
+MapBlockPtrs MapManager::pull_blocks(std::span<const BlockPos> pos)
+{
+	MapBlockPtrs out;
+	out.resize(pos.size());
+	if (pos.empty()) {
+		return out;
+	}
+	const auto now = std::chrono::steady_clock::now();
+	std::lock_guard<std::mutex> lock(mu_);
+	for (std::size_t i = 0; i < pos.size(); ++i) {
+		const auto it = blocks_.find(pos[i]);
+		if (it == blocks_.end()) {
+			continue;
+		}
+		it->second.last_pull = now;
+		out[i] = it->second.block;
+	}
+	return out;
 }
 
 void MapManager::evict_blocks()
