@@ -408,7 +408,7 @@ With `host_layout=true`, a successful run means:
   or mapgen VoxelManips. One loaded mapblock is all it copies.
 - That the layout stays valid after an engine rebuild, a different
   compiler, or copying the library from another machine.
-- A reasonable failure mode if offsets are wildly wrong. You can still crash
+- A reasonable failure mode if offsets are wrong. You can still crash
   the process, or release nasal demons into your house.
 
 `host_layout=false` with an OK line means the slow Lua `vm:get_data`
