@@ -1,8 +1,10 @@
 #pragma once
 
 #include "mapblock.hpp"
+#include "mapblock_extra.hpp"
 
 #include <chrono>
+#include <cstdint>
 #include <memory>
 #include <mutex>
 #include <span>
@@ -26,7 +28,7 @@ constexpr std::size_t kMapBlockPullInline = 256;
 using BlockPosList = boost::container::small_vector<
 	BlockPos, kMapBlockPullInline>;
 using MapBlockPtrs = boost::container::small_vector<
-	std::shared_ptr<const MapBlock>, kMapBlockPullInline>;
+	MapBlockRef, kMapBlockPullInline>;
 using BlockPresent = boost::container::small_vector<
 	bool, kMapBlockPullInline>;
 
@@ -35,9 +37,21 @@ struct MapBlockPush {
 	std::unique_ptr<MapBlock> block;
 };
 
+struct JanitorItem {
+	BlockPos pos {};
+	std::shared_ptr<const MapBlock> block;
+};
+
+struct MapBlockExtraInstall {
+	BlockPos pos {};
+	std::uint64_t generation = 0;
+	std::shared_ptr<const MapBlockExtra> extra;
+};
+
 // Cache of read-only MapBlocks. Lives until the session unique_ptr is
 // reset. Server thread pushes snapshots; worker threads pull
-// shared_ptr copies and read after the lock.
+// MapBlockRef copies and read after the lock. Extra is a sidecar
+// installed by the janitor, not by push_blocks.
 class MapManager {
 public:
 	static MapManager& instance();
@@ -50,20 +64,32 @@ public:
 	bool has_block(BlockPos pos) const;
 	// One lock for the whole span. Result[i] is true when pos[i] is cached.
 	BlockPresent has_blocks(std::span<const BlockPos> pos) const;
-	std::shared_ptr<const MapBlock> pull_block(BlockPos pos);
+	MapBlockRef pull_block(BlockPos pos);
 	// One lock for the whole span. Result[i] is empty when pos[i] is missing.
 	MapBlockPtrs pull_blocks(std::span<const BlockPos> pos);
 	void evict_blocks();
 	void drop_blocks(std::vector<BlockPos> pos);
 
+	// Steal pending janitor work. Empty if a janitor is already in
+	// flight or the queue is empty. Sets inflight when it returns items.
+	std::vector<JanitorItem> take_janitor_batch();
+	// Attach Extra when entry.block->generation() still matches.
+	void install_extras(std::span<const MapBlockExtraInstall> extras);
+	// Clear inflight. True if more pending work should kick a follow-up.
+	bool janitor_finished();
+
 private:
 	struct MapBlockEntry {
 		std::shared_ptr<const MapBlock> block;
+		std::shared_ptr<const MapBlockExtra> extra;
 		std::chrono::steady_clock::time_point last_pull {};
 	};
 
 	mutable std::mutex mu_;
 	std::unordered_map<BlockPos, MapBlockEntry, BlockPosHash> blocks_;
+	std::vector<JanitorItem> janitor_pending_;
+	bool janitor_inflight_ = false;
+	std::uint64_t next_generation_ = 1;
 	std::chrono::steady_clock::duration evict_age_ {kDefaultEvictAge};
 };
 

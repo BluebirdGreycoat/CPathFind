@@ -7,6 +7,7 @@
 #include "cid.hpp"
 #include "content_id_list.hpp"
 #include "mapblock.hpp"
+#include "mapblock_extra.hpp"
 
 #include <array>
 #include <cstdint>
@@ -40,6 +41,8 @@ inline void set_world(std::array<cpp::MapNode, cpp::kMapBlockNodes>& nodes,
 struct FakeBlocks {
 	std::unordered_map<cpp::BlockPos, std::shared_ptr<const cpp::MapBlock>,
 		cpp::BlockPosHash> blocks;
+	std::unordered_map<cpp::BlockPos, std::shared_ptr<const cpp::MapBlockExtra>,
+		cpp::BlockPosHash> extras;
 
 	void set(cpp::WorldPos p, std::uint16_t cid, std::uint8_t param2 = 0)
 	{
@@ -50,6 +53,13 @@ struct FakeBlocks {
 		}
 		set_world(nodes, p, cid, param2);
 		blocks[bp] = std::make_shared<cpp::MapBlock>(std::move(nodes));
+		extras.erase(bp);
+	}
+
+	void set_extra(cpp::BlockPos bp, cpp::MapBlockExtra extra)
+	{
+		extras[bp] = std::make_shared<const cpp::MapBlockExtra>(
+			std::move(extra));
 	}
 
 	const cpp::MapBlock* get(cpp::BlockPos bp) const
@@ -59,6 +69,16 @@ struct FakeBlocks {
 			return nullptr;
 		}
 		return it->second.get();
+	}
+
+	cpp::MapBlockSnap snap(cpp::BlockPos bp) const
+	{
+		cpp::MapBlockSnap out;
+		out.block = get(bp);
+		if (const auto it = extras.find(bp); it != extras.end()) {
+			out.extra = it->second.get();
+		}
+		return out;
 	}
 };
 

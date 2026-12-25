@@ -119,6 +119,17 @@ public:
 	{
 	}
 
+	std::uint64_t generation() const
+	{
+		return generation_;
+	}
+
+	// MapManager only, on unique_ptr before shared_ptr publish.
+	void set_generation(std::uint64_t generation)
+	{
+		generation_ = generation;
+	}
+
 	std::uint16_t cid(int lx, int ly, int lz) const
 	{
 		return node(lx, ly, lz).param0;
@@ -136,6 +147,8 @@ public:
 	}
 
 private:
+	// Before nodes_ so a generation load does not touch the 16 KiB array.
+	std::uint64_t generation_ = 0;
 	std::array<MapNode, kMapBlockNodes> nodes_ {};
 };
 

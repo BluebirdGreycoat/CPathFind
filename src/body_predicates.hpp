@@ -18,7 +18,7 @@ namespace neighbor_predicates {
 // path_height are 1, that bodyspace is a single valid_bodycell of
 // the node above; do not special-case that scan. Missing blocks and
 // MapInt overflow are not matches; do not wrap. BlockGetter is
-// get(BlockPos) -> const MapBlock*.
+// get(BlockPos) -> MapBlockSnap.
 struct WalkableSurface {
 	const PathOpts* opts = nullptr;
 
@@ -55,7 +55,7 @@ struct WalkableSurface {
 		};
 
 		auto lookup = [&](WorldPos p) -> std::optional<NodeInfo> {
-			const MapBlock* blk = get(world_to_block(p));
+			const MapBlock* blk = get(world_to_block(p)).block;
 			if (!blk) {
 				return std::nullopt;
 			}

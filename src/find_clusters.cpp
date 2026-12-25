@@ -154,7 +154,7 @@ void scan_area(FindClustersParams& p)
 	auto on_hit = [&](std::uint16_t cid, WorldPos pos) {
 		p.hits.push_back(FindHit { cid, pos });
 	};
-	auto get = [&p](BlockPos bp) { return block_lookup(p, bp); };
+	auto get = [&p](BlockPos bp) { return snap_lookup(p, bp); };
 	// Always collect hits: stage 2 needs the set. counts_only only
 	// drops member positions in to_lua.
 	scan_area(get, p.minp, p.maxp, p.wanted, p.metrics,

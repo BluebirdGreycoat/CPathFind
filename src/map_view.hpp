@@ -5,6 +5,7 @@
 
 #include "cid.hpp"
 #include "mapblock.hpp"
+#include "mapblock_extra.hpp"
 #include "map_manager.hpp"
 #include "stats_table.hpp"
 
@@ -61,7 +62,7 @@ struct NodeInfo {
 
 class MapView {
 public:
-	void add_block(BlockPos pos, std::shared_ptr<const MapBlock> block);
+	void add_block(BlockPos pos, MapBlockRef ref);
 
 	// Pull from MapManager if this view does not already hold pos.
 	// Returns false when the cache has no snapshot yet (job should park).
@@ -81,11 +82,17 @@ public:
 	// index). Use this for CID-only scans of MapBlock::data().
 	const MapBlock* block(BlockPos pos);
 
+	const MapBlockExtra* extra(BlockPos pos);
+
+	MapBlockSnap snap(BlockPos pos);
+
 private:
 	friend void fill_stats(const MapView&, StatsTable&);
 
+	void remember(BlockPos pos, const MapBlockRef& ref);
+
 	// hits/misses are index(); cache_hits/cache_misses are ensure() vs
-	// MapManager; last_hits is the in-block shortcut inside block().
+	// MapManager; last_hits is the in-block shortcut inside snap().
 	struct CacheStats {
 		std::uint32_t hits = 0;
 		std::uint32_t misses = 0;
@@ -94,10 +101,10 @@ private:
 		std::uint32_t last_hits = 0;
 	};
 
-	std::unordered_map<BlockPos, std::shared_ptr<const MapBlock>, BlockPosHash>
-		blocks_;
+	std::unordered_map<BlockPos, MapBlockRef, BlockPosHash> blocks_;
 	BlockPos last_pos_ {};
 	const MapBlock* last_block_ = nullptr;
+	const MapBlockExtra* last_extra_ = nullptr;
 	CacheStats cache_stats_ {};
 };
 

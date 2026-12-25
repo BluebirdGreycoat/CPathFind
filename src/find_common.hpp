@@ -6,6 +6,7 @@
 
 #include "content_id_list.hpp"
 #include "mapblock.hpp"
+#include "mapblock_extra.hpp"
 #include "voxel_common.hpp"
 #include "common.hpp"
 #include "worker.hpp"
@@ -90,8 +91,10 @@ inline bool clip_local(std::int32_t origin, int minp, int maxp, int& lo,
 // MapInt early. Match is membership plus tally (MatchCid wraps
 // match_cid; the compact index stays in the functor). NeighborPredicate
 // is a later-job hook (under air). CountsOnly skips OnHit; Match.tally
-// still runs. BlockGetter is get(BlockPos) -> const MapBlock*; nullptr
-// means the block is not in the view.
+// still runs. BlockGetter is get(BlockPos) -> MapBlockSnap; null block
+// means the block is not in the view. Extra skip is only for this
+// covering block as a source; NeighborPredicate still looks up present
+// neighbors through the same getter.
 template<bool CountsOnly, typename BlockGetter, typename Metrics,
 	typename Match, typename NeighborPredicate, typename OnHit>
 void scan_block(BlockGetter get, WorldPos minp, WorldPos maxp, BlockPos bp,
@@ -111,10 +114,14 @@ void scan_block(BlockGetter get, WorldPos minp, WorldPos maxp, BlockPos bp,
 		|| !clip_local(oz, minp.z, maxp.z, lz0, lz1)) {
 		return;
 	}
-	const MapBlock* blk = get(bp);
-	if (!blk) {
+	const MapBlockSnap snap = get(bp);
+	if (!snap.block) {
 		return;
 	}
+	if (!match.may_contain(snap.extra)) {
+		return;
+	}
+	const MapBlock* blk = snap.block;
 	const auto& data = blk->data();
 	for (int lz = lz0; lz <= lz1; ++lz) {
 		for (int ly = ly0; ly <= ly1; ++ly) {

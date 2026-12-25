@@ -5,6 +5,8 @@
 // worker. match_cid, MatchCid, and copy_wanted_counts read the compiled
 // set.
 
+#include "mapblock_extra.hpp"
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -112,6 +114,21 @@ struct MatchCid {
 		} else {
 			++wanted.counts[cid];
 		}
+	}
+
+	// Null extra or empty cids cannot skip (janitor pending or overflow).
+	bool may_contain(const MapBlockExtra* extra) const
+	{
+		if (!extra || extra->cids.empty()) {
+			return true;
+		}
+		std::size_t wi = 0;
+		for (std::uint16_t cid : extra->cids) {
+			if (match_cid<Compact>(wanted, cid, &wi)) {
+				return true;
+			}
+		}
+		return false;
 	}
 };
 

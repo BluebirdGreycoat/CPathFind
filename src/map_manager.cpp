@@ -9,6 +9,7 @@ extern "C" {
 
 #include "map_manager.hpp"
 #include "map_ingest.hpp"
+#include "map_janitor.hpp"
 #include "l_utils.hpp"
 #include "macro_common.hpp"
 #include "vmanip.hpp"
@@ -106,23 +107,25 @@ MapManager::MapManager(std::chrono::seconds evict_age)
 // Why: the server thread publishes VoxelManip snapshots while a worker
 // (later several) looks up blocks mid-search. Voxel bytes are immutable
 // after MapBlock construction, so readers must not hold this lock while
-// walking cids. Eviction erases map entries; in-flight shared_ptr copies
-// keep the object alive.
+// walking cids. Extra is a sidecar installed later; in-flight MapBlockRef
+// copies freeze the extra pointer they pulled. Eviction erases map
+// entries; in-flight shared_ptr copies keep the objects alive.
 //
-// What: mu_ guards only blocks_ insert/replace/find/erase. push_blocks
-// replaces existing entries (cache refresh) and stamps last_pull to now.
-// pull_block copies one shared_ptr. pull_blocks copies many under the
-// same lock. Both update last_pull or return null on miss. has_block
-// tests one key. has_blocks tests many under the same lock. Neither
-// touches last_pull. evict_blocks drops entries whose last_pull is
-// older than evict_age_ (cpathfind.MAPCACHE_TIMEOUT, default 30
-// minutes, minimum 60 seconds). drop_blocks erases listed BlockPos
-// keys (engine dirty-block hook).
+// What: mu_ guards blocks_ insert/replace/find/erase, Extra install,
+// generation assign, and the janitor pending/inflight flags.
+// push_blocks replaces existing entries (cache refresh), stamps
+// last_pull, assigns a process-global generation, and queues janitor
+// work with extra null. pull copies MapBlockRef (block + extra).
+// install_extras stores Extra only when generation still matches.
+// has_block / has_blocks do not touch last_pull. evict_blocks drops
+// entries whose last_pull is older than evict_age_
+// (cpathfind.MAPCACHE_TIMEOUT, default 30 minutes, minimum 60 seconds).
+// drop_blocks erases listed BlockPos keys (engine dirty-block hook).
 //
-// How: unique_ptr in is converted to shared_ptr<const MapBlock> under the
-// lock, stored in MapBlockEntry beside last_pull. Callers of pull_block
-// and pull_blocks drop the lock before reading. After the lock drops,
-// MapIngest is notified of the stored BlockPos so it can resume waiters.
+// How: unique_ptr in is set_generation then converted to
+// shared_ptr<const MapBlock> under the lock. Callers of pull drop the
+// lock before reading. After the lock drops, MapIngest is notified so
+// it can resume waiters, then kick_map_janitor may post a one-shot job.
 void MapManager::push_blocks(std::vector<MapBlockPush> blocks)
 {
 	if (blocks.empty()) {
@@ -137,17 +140,21 @@ void MapManager::push_blocks(std::vector<MapBlockPush> blocks)
 			if (!item.block) {
 				continue;
 			}
+			item.block->set_generation(next_generation_++);
 			pushed.push_back(item.pos);
 			MapBlockEntry entry;
 			entry.block = std::shared_ptr<const MapBlock>(
 				std::move(item.block));
 			entry.last_pull = now;
+			janitor_pending_.push_back(JanitorItem {
+				item.pos, entry.block });
 			blocks_[item.pos] = std::move(entry);
 		}
 	}
 	if (MapIngest* ingest = MapIngest::try_instance()) {
 		ingest->on_pushed(pushed);
 	}
+	kick_map_janitor();
 }
 
 bool MapManager::has_block(BlockPos pos) const
@@ -170,7 +177,7 @@ BlockPresent MapManager::has_blocks(std::span<const BlockPos> pos) const
 	return out;
 }
 
-std::shared_ptr<const MapBlock> MapManager::pull_block(BlockPos pos)
+MapBlockRef MapManager::pull_block(BlockPos pos)
 {
 	std::lock_guard<std::mutex> lock(mu_);
 	const auto it = blocks_.find(pos);
@@ -178,7 +185,7 @@ std::shared_ptr<const MapBlock> MapManager::pull_block(BlockPos pos)
 		return {};
 	}
 	it->second.last_pull = std::chrono::steady_clock::now();
-	return it->second.block;
+	return MapBlockRef { it->second.block, it->second.extra };
 }
 
 MapBlockPtrs MapManager::pull_blocks(std::span<const BlockPos> pos)
@@ -196,9 +203,49 @@ MapBlockPtrs MapManager::pull_blocks(std::span<const BlockPos> pos)
 			continue;
 		}
 		it->second.last_pull = now;
-		out[i] = it->second.block;
+		out[i] = MapBlockRef { it->second.block, it->second.extra };
 	}
 	return out;
+}
+
+std::vector<JanitorItem> MapManager::take_janitor_batch()
+{
+	std::lock_guard<std::mutex> lock(mu_);
+	if (janitor_inflight_ || janitor_pending_.empty()) {
+		return {};
+	}
+	janitor_inflight_ = true;
+	std::vector<JanitorItem> batch;
+	batch.swap(janitor_pending_);
+	return batch;
+}
+
+void MapManager::install_extras(std::span<const MapBlockExtraInstall> extras)
+{
+	if (extras.empty()) {
+		return;
+	}
+	std::lock_guard<std::mutex> lock(mu_);
+	for (const auto& item : extras) {
+		if (!item.extra) {
+			continue;
+		}
+		const auto it = blocks_.find(item.pos);
+		if (it == blocks_.end()) {
+			continue;
+		}
+		if (it->second.block->generation() != item.generation) {
+			continue;
+		}
+		it->second.extra = item.extra;
+	}
+}
+
+bool MapManager::janitor_finished()
+{
+	std::lock_guard<std::mutex> lock(mu_);
+	janitor_inflight_ = false;
+	return !janitor_pending_.empty();
 }
 
 void MapManager::evict_blocks()

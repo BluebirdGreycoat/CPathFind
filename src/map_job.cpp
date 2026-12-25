@@ -166,4 +166,9 @@ const MapBlock* block_lookup(MapJob& p, BlockPos bp)
 	return p.view.block(bp);
 }
 
+MapBlockSnap snap_lookup(MapJob& p, BlockPos bp)
+{
+	return p.view.snap(bp);
+}
+
 } // namespace cpp
