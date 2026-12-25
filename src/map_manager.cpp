@@ -112,10 +112,12 @@ MapManager::MapManager(std::chrono::seconds evict_age)
 // What: mu_ guards only blocks_ insert/replace/find/erase. push_blocks
 // replaces existing entries (cache refresh) and stamps last_pull to now.
 // pull_block copies one shared_ptr. pull_blocks copies many under the
-// same lock. Both update last_pull or return null on miss. evict_blocks
-// drops entries whose last_pull is older than evict_age_
-// (cpathfind.MAPCACHE_TIMEOUT, default 30 minutes, minimum 60 seconds).
-// drop_blocks erases listed BlockPos keys (engine dirty-block hook).
+// same lock. Both update last_pull or return null on miss. has_block
+// tests one key. has_blocks tests many under the same lock. Neither
+// touches last_pull. evict_blocks drops entries whose last_pull is
+// older than evict_age_ (cpathfind.MAPCACHE_TIMEOUT, default 30
+// minutes, minimum 60 seconds). drop_blocks erases listed BlockPos
+// keys (engine dirty-block hook).
 //
 // How: unique_ptr in is converted to shared_ptr<const MapBlock> under the
 // lock, stored in MapBlockEntry beside last_pull. Callers of pull_block
@@ -152,6 +154,20 @@ bool MapManager::has_block(BlockPos pos) const
 {
 	std::lock_guard<std::mutex> lock(mu_);
 	return blocks_.contains(pos);
+}
+
+BlockPresent MapManager::has_blocks(std::span<const BlockPos> pos) const
+{
+	BlockPresent out;
+	out.resize(pos.size());
+	if (pos.empty()) {
+		return out;
+	}
+	std::lock_guard<std::mutex> lock(mu_);
+	for (std::size_t i = 0; i < pos.size(); ++i) {
+		out[i] = blocks_.contains(pos[i]);
+	}
+	return out;
 }
 
 std::shared_ptr<const MapBlock> MapManager::pull_block(BlockPos pos)

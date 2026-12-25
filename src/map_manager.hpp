@@ -27,6 +27,8 @@ using BlockPosList = boost::container::small_vector<
 	BlockPos, kMapBlockPullInline>;
 using MapBlockPtrs = boost::container::small_vector<
 	std::shared_ptr<const MapBlock>, kMapBlockPullInline>;
+using BlockPresent = boost::container::small_vector<
+	bool, kMapBlockPullInline>;
 
 struct MapBlockPush {
 	BlockPos pos;
@@ -46,6 +48,8 @@ public:
 
 	void push_blocks(std::vector<MapBlockPush> blocks);
 	bool has_block(BlockPos pos) const;
+	// One lock for the whole span. Result[i] is true when pos[i] is cached.
+	BlockPresent has_blocks(std::span<const BlockPos> pos) const;
 	std::shared_ptr<const MapBlock> pull_block(BlockPos pos);
 	// One lock for the whole span. Result[i] is empty when pos[i] is missing.
 	MapBlockPtrs pull_blocks(std::span<const BlockPos> pos);
