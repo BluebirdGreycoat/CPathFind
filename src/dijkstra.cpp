@@ -253,7 +253,7 @@ void dijkstra_main(DijkstraParams& p)
 		++p.expansions;
 		++slice;
 		if (slice >= p.opts.expansions_per_slice) {
-			yield_for_blocks(p);
+			yield_slice(p);
 			slice = 0;
 		}
 	}

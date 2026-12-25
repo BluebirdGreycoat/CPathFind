@@ -112,7 +112,7 @@ struct PathOpts {
 	// Hard cap on fully resolved closes. Omit is 50000.
 	std::uint32_t max_expansions = kDefaultMaxExpansions;
 	// Expansions before yielding the pool thread. Omit is 4096.
-	// Lua resumes immediately if need_blocks is empty.
+	// yield_slice requeues inside WorkerManager; Lua is not involved.
 	std::uint32_t expansions_per_slice = kDefaultExpansionsPerSlice;
 	// Luanti searchdistance: padding around AABB(start, goal).
 	// Omit / 0: unlimited (no cuboid prune). 1: box is the AABB.

@@ -152,19 +152,20 @@ PostStatus WorkerManager::resume_job(JobId id)
 
 // Resume-race mailbox.
 //
-// Why: Lua can poll a need-data result and call resume_job before this
-// thread has parked the JobItem. That is allowed (Lua may delay, or it
-// may fulfill in the same globalstep). A resume that only looked in
+// Why: MapIngest (or Lua echo) can call resume_job before this thread
+// has parked the JobItem. That is allowed. A resume that only looked in
 // parked_ would miss and fail.
 //
 // What: After work() returns, either drop the job, park it until a later
-// resume_job, or requeue immediately if resume_job already ran.
+// resume_job, requeue a time-slice immediately, or requeue if resume_job
+// already ran.
 //
 // How: in_flight_ holds ids currently in work() on any pool thread, so
 // resume_job records the id in pending_resume_ instead of failing. This
 // helper, under jobs_mu_, consumes that id or parks, then erases only this
-// job's in_flight_ entry. closed_ or !suspend drops the job (in-flight
-// post_result is a no-op once the worker is shut down).
+// job's in_flight_ entry. closed_ or !suspend drops the job. suspend
+// without park is a time-slice: back onto jobs_ with no Lua. See
+// yield_for_blocks / yield_slice.
 void WorkerManager::settle_after_work(JobItem job, JobReturn jr)
 {
 	std::lock_guard<std::mutex> lock(jobs_mu_);
@@ -173,7 +174,11 @@ void WorkerManager::settle_after_work(JobItem job, JobReturn jr)
 		pending_resume_.erase(job.id);
 	} else {
 		++job.runtime.parks;
-		if (pending_resume_.erase(job.id)) {
+		if (!jr.park) {
+			pending_resume_.erase(job.id);
+			jobs_.push(std::move(job));
+			jobs_cv_.notify_one();
+		} else if (pending_resume_.erase(job.id)) {
 			jobs_.push(std::move(job));
 			jobs_cv_.notify_one();
 		} else {

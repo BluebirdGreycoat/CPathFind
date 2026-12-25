@@ -28,6 +28,7 @@ constexpr std::size_t kWorkerThreadCount = 2;
 
 struct JobReturn {
 	bool suspend = false;
+	bool park = false;
 };
 
 struct PostStatus {

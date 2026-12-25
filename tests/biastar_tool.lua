@@ -3,15 +3,11 @@ local waypoint_from_under = cpathfind.waypoint_from_under
 local chat_pos = cpathfind.chat_pos
 local format_stats = cpathfind.format_stats
 
--- on_done owns resume. The worker globalstep must not.
 -- This is a test function used only by the test tool.
 local function on_result(r, pname)
 	if pname and r.stats then
 		chat_msg(pname, ("BiA* job %s: %s"):format(
 			tostring(r.id), format_stats(r.stats)))
-	end
-	if cpathfind.finish_or_resume(r) then
-		return
 	end
 	if r.path and #r.path > 0 then
 		cpathfind.highlight_path(r.path, pname)

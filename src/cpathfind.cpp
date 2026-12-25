@@ -19,6 +19,7 @@ extern "C" {
 #include "find_walkable_surfaces.hpp"
 #include "find_visible_from.hpp"
 #include "library.hpp"
+#include "map_ingest.hpp"
 #include "map_manager.hpp"
 #include "vmanip.hpp"
 #include "worker.hpp"
@@ -29,7 +30,9 @@ extern "C" {
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <memory>
 #include <utility>
+#include <vector>
 
 extern "C" {
 
@@ -68,23 +71,14 @@ static int l_shutdown(lua_State* L)
 	return 1;
 }
 
-// TODO: drain_results sees every park from this poll, but this cannot
-// coalesce fetches. WorkerManager must not parse need_blocks, and the
-// library cannot call VoxelManip:read_from_map. A union of requests
-// belongs in Lua globalstep_poll, which already has the result array
-// and can talk to the engine, if duplicate ingest is ever a bottleneck.
-static int l_poll_results(lua_State* L)
+static void push_poll_results(lua_State* L,
+	std::vector<std::unique_ptr<cpp::JobResult>> results)
 {
 	using cpp::lua::set_number_field;
-	if (!cpp::library_ready()) {
-		lua_createtable(L, 0, 0);
-		return 1;
-	}
-	auto results = cpp::WorkerManager::instance().drain_results();
 	lua_createtable(L, static_cast<int>(results.size()), 0);
 	int i = 1;
 	for (auto& r : results) {
-		lua_createtable(L, 0, 0); // TODO: preallocate table size?
+		lua_createtable(L, 0, 0);
 		r->to_lua(L);
 		cpp::detail::to_lua(L, *r);
 		lua_setfield(L, -2, "stats");
@@ -93,6 +87,34 @@ static int l_poll_results(lua_State* L)
 		lua_rawseti(L, -2, i);
 		++i;
 	}
+}
+
+static int l_poll(lua_State* L)
+{
+	using cpp::lua::set_pos_field;
+	lua_createtable(L, 0, 2);
+	if (!cpp::library_ready()) {
+		lua_createtable(L, 0, 0);
+		lua_setfield(L, -2, "need_blocks");
+		lua_createtable(L, 0, 0);
+		lua_setfield(L, -2, "results");
+		return 1;
+	}
+	const std::vector<cpp::NeedRegion> regions =
+		cpp::MapIngest::instance().regions();
+	lua_createtable(L, static_cast<int>(regions.size()), 0);
+	int i = 1;
+	for (const cpp::NeedRegion& region : regions) {
+		lua_createtable(L, 0, 2);
+		set_pos_field(L, "minp", region.minp);
+		set_pos_field(L, "maxp", region.maxp);
+		lua_rawseti(L, -2, i);
+		++i;
+	}
+	lua_setfield(L, -2, "need_blocks");
+	push_poll_results(L,
+		cpp::WorkerManager::instance().drain_results());
+	lua_setfield(L, -2, "results");
 	return 1;
 }
 
@@ -103,7 +125,7 @@ int luaopen_cpathfind(lua_State* L)
 	lua_createtable(L, 0, 23);
 	set_cfunction(L, "initialize", l_initialize);
 	set_cfunction(L, "shutdown", l_shutdown);
-	set_cfunction(L, "poll_results", l_poll_results);
+	set_cfunction(L, "poll", l_poll);
 	cpp::register_worker(L);
 	cpp::register_echo(L);
 	cpp::register_echo_coro(L);

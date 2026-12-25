@@ -3,12 +3,12 @@
 cpathfind.job_callbacks = cpathfind.job_callbacks or {}
 local JOBS = cpathfind.job_callbacks -- Localize.
 
-function cpathfind.poll_results()
+function cpathfind.poll()
 	local E = cpathfind.native
 	if not E then
-		return {}
+		return {need_blocks = {}, results = {}}
 	end
-	return E.poll_results()
+	return E.poll()
 end
 
 function cpathfind.resume_job(job_id)
@@ -26,20 +26,16 @@ function cpathfind.record_job_callback(job_id, on_done, userdata)
 	JOBS[job_id] = {func=on_done, user=userdata}
 end
 
--- TODO: parked jobs in this drain each load need_blocks from their own
--- callback via finish_or_resume, so two jobs that miss the same mapblock
--- VoxelManip it twice. This loop is the only place that has the whole
--- batch and can call read_from_map. We could union need_blocks here,
--- load once, then let finish_or_resume skip the load and only resume,
--- if duplicate ingest is ever a bottleneck. The library cannot fetch:
--- there is no C API for the engine map, and WorkerManager must not
--- parse result payloads.
 function cpathfind.globalstep_poll()
 	-- We have to poll to get async results from the C++ binary.
 	-- This involves locking a mutex. Cheap unless there is lots of contention.
-	-- Each result table includes the ID of the job that it came from.
-	local results = cpathfind.poll_results()
-	for _, r in ipairs(results) do
+	local batch = cpathfind.poll()
+	for _, region in ipairs(batch.need_blocks or {}) do
+		local vm = minetest.get_voxel_manip()
+		vm:read_from_map(region.minp, region.maxp)
+		cpathfind.push_blocks(vm)
+	end
+	for _, r in ipairs(batch.results or {}) do
 		local J = JOBS[r.id]
 		local fn = J.func
 		local userdata = J.user

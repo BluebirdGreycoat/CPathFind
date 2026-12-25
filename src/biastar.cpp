@@ -93,8 +93,6 @@ struct BiAStarParams : public MapJob {
 struct BiAStarResult : JobResult {
 	WorldPos start;
 	WorldPos goal;
-	bool suspended = false;
-	std::vector<BlockPos> need_blocks;
 	std::vector<WorldPos> path;
 	std::string fail;
 	HeuristicKind heuristic = HeuristicKind::Default;
@@ -449,7 +447,7 @@ void biastar_main(BiAStarParams& p)
 		p.next_side = side == Side::Fwd ? Side::Bwd : Side::Fwd;
 		++slice;
 		if (slice >= p.opts.expansions_per_slice) {
-			yield_for_blocks(p);
+			yield_slice(p);
 			slice = 0;
 		}
 	}
