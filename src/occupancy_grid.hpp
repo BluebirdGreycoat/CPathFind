@@ -1,8 +1,9 @@
 #pragma once
 
 // 16³ skip/solid/custom class bytes. Janitor stores them on
-// MapBlockExtra; fill_occupancy_grid is the job-local fallback when
-// Extra is null. DDA reads class bytes.
+// MapBlockExtra. occupancy_index maps a world voxel into that
+// array. fill_occupancy_grid is for Extra-vs-fill tests, not a
+// DDA fallback.
 
 #include "mapblock.hpp"
 #include "raycast.hpp"

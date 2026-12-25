@@ -1,4 +1,4 @@
-// Microbench for ray_clear_many scalar vs grid lockstep (raycast::Simd::Avx2).
+// Microbench for ray_clear_many Extra occupancy vs live occ().
 // Builds a FakeBlocks-style
 // world from whole MapBlocks (not per-voxel copy-on-write) and times
 // both backends on the same sources/dest.
@@ -31,9 +31,7 @@ using cpp::WorldPos;
 using cpp::fill_mapblock_extra;
 using cpp::kMapBlockNodes;
 using cpp::kMapBlockSize;
-using cpp::raycast::Simd;
 using cpp::raycast::VoxelClass;
-using cpp::raycast::avx2_supported;
 using cpp::raycast::ray_clear_many;
 using cpp::world_to_block;
 
@@ -392,18 +390,18 @@ struct Timed {
 };
 
 Timed bench(World& world, const std::vector<WorldPos>& sources, Vec3f dest,
-	Simd simd, int warmup, int repeats)
+	int warmup, int repeats)
 {
 	auto get = [&world](BlockPos bp) { return world.snap(bp); };
 	std::vector<char> vis;
 	for (int i = 0; i < warmup; ++i) {
-		ray_clear_many(sources, dest, get, Occ {}, &vis, simd);
+		ray_clear_many(sources, dest, get, Occ {}, &vis);
 	}
 	std::vector<double> ms;
 	ms.reserve(static_cast<std::size_t>(repeats));
 	for (int i = 0; i < repeats; ++i) {
 		const auto t0 = std::chrono::steady_clock::now();
-		ray_clear_many(sources, dest, get, Occ {}, &vis, simd);
+		ray_clear_many(sources, dest, get, Occ {}, &vis);
 		const auto t1 = std::chrono::steady_clock::now();
 		const auto ns = std::chrono::duration_cast<
 			std::chrono::nanoseconds>(t1 - t0).count();
@@ -421,37 +419,25 @@ Timed bench(World& world, const std::vector<WorldPos>& sources, Vec3f dest,
 	return out;
 }
 
-const char* backend_name(Simd simd)
-{
-	switch (simd) {
-	case Simd::Scalar:
-		return "scalar";
-	case Simd::Avx2:
-		return "avx2";
-	default:
-		return "auto";
-	}
-}
-
-void print_row(const char* scenario, Simd simd, std::size_t rays,
+void print_row(const char* scenario, const char* backend, std::size_t rays,
 	const Timed& t)
 {
 	const double rps = t.med_ms > 0.0
 		? static_cast<double>(rays) * 1000.0 / t.med_ms
 		: 0.0;
 	std::printf("%-16s %-8s %8zu %8zu %8.3f %8.3f %10.0f\n",
-		scenario, backend_name(simd), rays, t.vis_n, t.min_ms, t.med_ms, rps);
+		scenario, backend, rays, t.vis_n, t.min_ms, t.med_ms, rps);
 }
 
-void print_speedup(const char* scenario, const Timed& scalar, const Timed& avx)
+void print_speedup(const char* scenario, const Timed& live, const Timed& extra)
 {
 	const auto ratio = [](double a, double b) {
 		return b > 0.0 ? a / b : 0.0;
 	};
 	std::printf("%-16s %-8s %8s %8s %8.2fx %8.2fx %10s\n",
 		scenario, "speedup", "", "",
-		ratio(scalar.min_ms, avx.min_ms),
-		ratio(scalar.med_ms, avx.med_ms), "");
+		ratio(live.min_ms, extra.min_ms),
+		ratio(live.med_ms, extra.med_ms), "");
 }
 
 std::string cpu_model()
@@ -701,7 +687,7 @@ void usage()
 		"  --repeats   timed iterations per backend (default 40)\n"
 		"  --warmup    untimed iterations first (default 5)\n"
 		"  --scale     extra source mapblocks along +z (default 1)\n"
-		"  --live-grid classify occupancy each timed run (skip Extra)\n");
+		"  --live-grid skip Extra (occ() only; no Extra-vs-live pair)\n");
 }
 
 } // namespace
@@ -743,49 +729,36 @@ int main(int argc, char** argv)
 		return 2;
 	}
 
-	const bool have_avx = avx2_supported();
 	std::printf("cpu: %s\n", cpu_model().c_str());
-	std::printf("avx2: %s\n", have_avx ? "yes" : "no");
 	std::printf("repeats: %d  warmup: %d  scale: %d  grid: %s\n\n", repeats,
 		warmup, scale, live_grid ? "live" : "extra");
-	std::printf("speedup > 1 means AVX2 is faster (scalar_ms / avx2_ms); "
+	std::printf("speedup > 1 means Extra is faster (live_ms / extra_ms); "
 		"rays/s uses median\n\n");
 	std::printf("%-16s %-8s %8s %8s %8s %8s %10s\n",
 		"scenario", "backend", "rays", "vis", "min_ms", "med_ms", "rays/s");
 
 	int rc = 0;
-	auto run_one = [&](Scenario sc, bool also_auto = false) {
-		if (!live_grid) {
-			sc.world.install_occupancy();
-		}
+	auto run_one = [&](Scenario sc) {
 		const char* name = sc.name.c_str();
 		const std::size_t rays = sc.sources.size();
-		const Timed scalar = bench(sc.world, sc.sources, sc.dest,
-			Simd::Scalar, warmup, repeats);
-		print_row(name, Simd::Scalar, rays, scalar);
-		const Timed avx = bench(sc.world, sc.sources, sc.dest,
-			Simd::Avx2, warmup, repeats);
-		print_row(name, Simd::Avx2, rays, avx);
-		if (avx.vis != scalar.vis) {
+		const Timed live = bench(sc.world, sc.sources, sc.dest,
+			warmup, repeats);
+		print_row(name, "live", rays, live);
+		if (live_grid) {
+			return;
+		}
+		sc.world.install_occupancy();
+		const Timed extra = bench(sc.world, sc.sources, sc.dest,
+			warmup, repeats);
+		print_row(name, "extra", rays, extra);
+		if (extra.vis != live.vis) {
 			std::fprintf(stderr,
-				"error: %s vis mismatch scalar=%zu avx2=%zu\n",
-				name, scalar.vis_n, avx.vis_n);
+				"error: %s vis mismatch live=%zu extra=%zu\n",
+				name, live.vis_n, extra.vis_n);
 			rc = 1;
 			return;
 		}
-		print_speedup(name, scalar, avx);
-		if (!also_auto) {
-			return;
-		}
-		const Timed autov = bench(sc.world, sc.sources, sc.dest,
-			Simd::Auto, warmup, repeats);
-		print_row(name, Simd::Auto, rays, autov);
-		if (autov.vis != scalar.vis) {
-			std::fprintf(stderr,
-				"error: %s vis mismatch scalar=%zu auto=%zu\n",
-				name, scalar.vis_n, autov.vis_n);
-			rc = 1;
-		}
+		print_speedup(name, live, extra);
 	};
 
 	run_one(make_air(scale, 64));
@@ -795,10 +768,10 @@ int main(int argc, char** argv)
 	run_one(make_slabs(scale));
 	run_one(make_two_sides(scale));
 	run_one(make_large_mixed(scale));
-	run_one(make_lava_spot(), true);
-	run_one(make_lava_river(), true);
-	run_one(make_lava_ocean(), true);
-	run_one(make_lava_fall(), true);
+	run_one(make_lava_spot());
+	run_one(make_lava_river());
+	run_one(make_lava_ocean());
+	run_one(make_lava_fall());
 	const int ns[] = { 32, 64, 128, 256, 512, 1024, 2048 };
 	for (int n : ns) {
 		run_one(make_n_air(n));

@@ -22,9 +22,7 @@ using cpp::ParamType2;
 using cpp::Vec3f;
 using cpp::WorldPos;
 using cpp::node_center;
-using cpp::raycast::Simd;
 using cpp::raycast::VoxelClass;
-using cpp::raycast::avx2_supported;
 using cpp::raycast::emit_face_rays;
 using cpp::raycast::fold_ray_vis;
 using cpp::raycast::for_each_block_on_segment;
@@ -118,34 +116,21 @@ bool clear_from(FakeBlocks& b, WorldPos src, Vec3f dest)
 }
 
 std::vector<char> vis_many(FakeBlocks& b, const std::vector<WorldPos>& sources,
-	Vec3f dest, Simd simd)
+	Vec3f dest)
 {
 	std::vector<char> vis;
 	auto get = [&](cpp::BlockPos bp) { return b.snap(bp); };
-	ray_clear_many(sources, dest, get, TestOcc {}, &vis, simd);
+	ray_clear_many(sources, dest, get, TestOcc {}, &vis);
 	return vis;
 }
 
-void check_simd_matches_scalar(FakeBlocks& b,
-	const std::vector<WorldPos>& sources, Vec3f dest)
-{
-	const auto scalar = vis_many(b, sources, dest, Simd::Scalar);
-	const auto auto_v = vis_many(b, sources, dest, Simd::Auto);
-	BOOST_TEST(auto_v == scalar);
-	if (!avx2_supported()) {
-		return;
-	}
-	const auto avx = vis_many(b, sources, dest, Simd::Avx2);
-	BOOST_TEST(avx == scalar);
-}
-
 std::vector<char> vis_many_orig(FakeBlocks& b,
-	const std::vector<Vec3f>& origins, Vec3f dest, Simd simd,
+	const std::vector<Vec3f>& origins, Vec3f dest,
 	const std::vector<WorldPos>* skip = nullptr)
 {
 	std::vector<char> vis;
 	auto get = [&](cpp::BlockPos bp) { return b.snap(bp); };
-	ray_clear_many(origins, dest, get, TestOcc {}, &vis, skip, simd);
+	ray_clear_many(origins, dest, get, TestOcc {}, &vis, skip);
 	return vis;
 }
 
@@ -158,20 +143,25 @@ void install_test_occupancy(FakeBlocks& b)
 	}
 }
 
-void check_simd_matches_scalar_orig(FakeBlocks& b,
+void check_extra_matches_live(FakeBlocks& b,
+	const std::vector<WorldPos>& sources, Vec3f dest)
+{
+	b.extras.clear();
+	const auto live = vis_many(b, sources, dest);
+	install_test_occupancy(b);
+	const auto extra = vis_many(b, sources, dest);
+	BOOST_TEST(extra == live);
+}
+
+void check_extra_matches_live_orig(FakeBlocks& b,
 	const std::vector<Vec3f>& origins, Vec3f dest,
 	const std::vector<WorldPos>* skip = nullptr)
 {
-	const auto scalar = vis_many_orig(b, origins, dest, Simd::Scalar,
-		skip);
-	const auto auto_v = vis_many_orig(b, origins, dest, Simd::Auto,
-		skip);
-	BOOST_TEST(auto_v == scalar);
-	if (!avx2_supported()) {
-		return;
-	}
-	const auto avx = vis_many_orig(b, origins, dest, Simd::Avx2, skip);
-	BOOST_TEST(avx == scalar);
+	b.extras.clear();
+	const auto live = vis_many_orig(b, origins, dest, skip);
+	install_test_occupancy(b);
+	const auto extra = vis_many_orig(b, origins, dest, skip);
+	BOOST_TEST(extra == live);
 }
 
 } // namespace
@@ -286,7 +276,7 @@ BOOST_AUTO_TEST_CASE(wavefront_two_sources_one_blocked)
 	BOOST_REQUIRE_EQUAL(vis.size(), 2);
 	BOOST_TEST(vis[0] != 0);
 	BOOST_TEST(vis[1] == 0);
-	check_simd_matches_scalar(b, sources, Vec3f { 8.f, 0.f, 0.f });
+	check_extra_matches_live(b, sources, Vec3f { 8.f, 0.f, 0.f });
 }
 
 BOOST_AUTO_TEST_CASE(wavefront_packet8_mixed_occlusion)
@@ -300,7 +290,7 @@ BOOST_AUTO_TEST_CASE(wavefront_packet8_mixed_occlusion)
 		sources.push_back(P(x, 0, 0));
 	}
 	const Vec3f dest { 8.f, 0.f, 0.f };
-	const auto vis = vis_many(b, sources, dest, Simd::Scalar);
+	const auto vis = vis_many(b, sources, dest);
 	BOOST_REQUIRE_EQUAL(vis.size(), 8);
 	BOOST_TEST(vis[0] == 0);
 	BOOST_TEST(vis[1] == 0);
@@ -310,7 +300,7 @@ BOOST_AUTO_TEST_CASE(wavefront_packet8_mixed_occlusion)
 	BOOST_TEST(vis[5] != 0);
 	BOOST_TEST(vis[6] != 0);
 	BOOST_TEST(vis[7] != 0);
-	check_simd_matches_scalar(b, sources, dest);
+	check_extra_matches_live(b, sources, dest);
 }
 
 BOOST_AUTO_TEST_CASE(wavefront_packet9_remainder_matches_scalar)
@@ -322,7 +312,7 @@ BOOST_AUTO_TEST_CASE(wavefront_packet9_remainder_matches_scalar)
 	for (int x = 0; x < 9; ++x) {
 		sources.push_back(P(x, 0, 0));
 	}
-	check_simd_matches_scalar(b, sources, Vec3f { 8.f, 0.f, 0.f });
+	check_extra_matches_live(b, sources, Vec3f { 8.f, 0.f, 0.f });
 }
 
 BOOST_AUTO_TEST_CASE(wavefront_packet_custom_boxes_match_scalar)
@@ -336,8 +326,8 @@ BOOST_AUTO_TEST_CASE(wavefront_packet_custom_boxes_match_scalar)
 			sources.push_back(P(0, y, z));
 		}
 	}
-	check_simd_matches_scalar(b, sources, Vec3f { 4.f, 0.25f, 0.f });
-	check_simd_matches_scalar(b, sources, Vec3f { 4.f, -0.25f, 0.f });
+	check_extra_matches_live(b, sources, Vec3f { 4.f, 0.25f, 0.f });
+	check_extra_matches_live(b, sources, Vec3f { 4.f, -0.25f, 0.f });
 }
 
 BOOST_AUTO_TEST_CASE(wavefront_packet_cross_block_matches_scalar)
@@ -351,7 +341,7 @@ BOOST_AUTO_TEST_CASE(wavefront_packet_cross_block_matches_scalar)
 			sources.push_back(P(0, y, z));
 		}
 	}
-	check_simd_matches_scalar(b, sources, Vec3f { 20.f, 0.f, 0.f });
+	check_extra_matches_live(b, sources, Vec3f { 20.f, 0.f, 0.f });
 }
 
 BOOST_AUTO_TEST_CASE(wavefront_opposite_directions_in_one_packet)
@@ -363,24 +353,7 @@ BOOST_AUTO_TEST_CASE(wavefront_opposite_directions_in_one_packet)
 		P(0, 0, 0), P(1, 0, 0), P(2, 0, 0), P(3, 0, 0),
 		P(16, 0, 0), P(15, 0, 0), P(14, 0, 0), P(13, 0, 0),
 	};
-	check_simd_matches_scalar(b, sources, Vec3f { 8.f, 0.f, 0.f });
-}
-
-BOOST_AUTO_TEST_CASE(wavefront_avx2_forced_when_supported)
-{
-	if (!avx2_supported()) {
-		BOOST_TEST_MESSAGE("AVX2 not supported; scalar fallback only");
-		return;
-	}
-	FakeBlocks b;
-	fill_air(b, P(0, 0, 0), P(5, 0, 0));
-	b.set(P(2, 0, 0), kSolid);
-	const std::vector<WorldPos> sources { P(0, 0, 0), P(5, 0, 0) };
-	const auto vis = vis_many(b, sources, Vec3f { 3.f, 0.f, 0.f },
-		Simd::Avx2);
-	BOOST_REQUIRE_EQUAL(vis.size(), 2);
-	BOOST_TEST(vis[0] == 0);
-	BOOST_TEST(vis[1] != 0);
+	check_extra_matches_live(b, sources, Vec3f { 8.f, 0.f, 0.f });
 }
 
 BOOST_AUTO_TEST_CASE(face_cull_inside_emits_nothing)
@@ -436,10 +409,10 @@ BOOST_AUTO_TEST_CASE(vec3f_start_skip_on_clears_solid_origin)
 	const std::vector<Vec3f> origins { node_center(0, 0, 0) };
 	const std::vector<WorldPos> skip { P(0, 0, 0) };
 	const auto vis = vis_many_orig(b, origins, Vec3f { 3.f, 0.f, 0.f },
-		Simd::Scalar, &skip);
+		&skip);
 	BOOST_REQUIRE_EQUAL(vis.size(), 1);
 	BOOST_TEST(vis[0] != 0);
-	check_simd_matches_scalar_orig(b, origins, Vec3f { 3.f, 0.f, 0.f },
+	check_extra_matches_live_orig(b, origins, Vec3f { 3.f, 0.f, 0.f },
 		&skip);
 }
 
@@ -449,11 +422,10 @@ BOOST_AUTO_TEST_CASE(vec3f_start_skip_off_tests_solid_origin)
 	fill_air(b, P(0, 0, 0), P(3, 0, 0));
 	b.set(P(0, 0, 0), kSolid);
 	const std::vector<Vec3f> origins { node_center(0, 0, 0) };
-	const auto vis = vis_many_orig(b, origins, Vec3f { 3.f, 0.f, 0.f },
-		Simd::Scalar, nullptr);
+	const auto vis = vis_many_orig(b, origins, Vec3f { 3.f, 0.f, 0.f });
 	BOOST_REQUIRE_EQUAL(vis.size(), 1);
 	BOOST_TEST(vis[0] == 0);
-	check_simd_matches_scalar_orig(b, origins, Vec3f { 3.f, 0.f, 0.f });
+	check_extra_matches_live_orig(b, origins, Vec3f { 3.f, 0.f, 0.f });
 }
 
 BOOST_AUTO_TEST_CASE(vec3f_fractional_start_is_not_node_center)
@@ -461,11 +433,10 @@ BOOST_AUTO_TEST_CASE(vec3f_fractional_start_is_not_node_center)
 	FakeBlocks b;
 	fill_air(b, P(0, 0, 0), P(4, 0, 0));
 	const std::vector<Vec3f> origins { Vec3f { 0.2f, 0.f, 0.f } };
-	const auto vis = vis_many_orig(b, origins, Vec3f { 4.f, 0.f, 0.f },
-		Simd::Scalar);
+	const auto vis = vis_many_orig(b, origins, Vec3f { 4.f, 0.f, 0.f });
 	BOOST_REQUIRE_EQUAL(vis.size(), 1);
 	BOOST_TEST(vis[0] != 0);
-	check_simd_matches_scalar_orig(b, origins, Vec3f { 4.f, 0.f, 0.f });
+	check_extra_matches_live_orig(b, origins, Vec3f { 4.f, 0.f, 0.f });
 }
 
 BOOST_AUTO_TEST_CASE(skip_off_front_face_through_source_dies)
@@ -476,11 +447,10 @@ BOOST_AUTO_TEST_CASE(skip_off_front_face_through_source_dies)
 	const std::vector<Vec3f> origins {
 		Vec3f { 0.5f + kFaceRayOutset, 0.f, 0.f },
 	};
-	const auto vis = vis_many_orig(b, origins, Vec3f { -3.f, 0.f, 0.f },
-		Simd::Scalar, nullptr);
+	const auto vis = vis_many_orig(b, origins, Vec3f { -3.f, 0.f, 0.f });
 	BOOST_REQUIRE_EQUAL(vis.size(), 1);
 	BOOST_TEST(vis[0] == 0);
-	check_simd_matches_scalar_orig(b, origins, Vec3f { -3.f, 0.f, 0.f });
+	check_extra_matches_live_orig(b, origins, Vec3f { -3.f, 0.f, 0.f });
 }
 
 BOOST_AUTO_TEST_CASE(shallow_sea_center_blocked_top_face_clear)
@@ -513,7 +483,7 @@ BOOST_AUTO_TEST_CASE(shallow_sea_center_blocked_top_face_clear)
 	BOOST_TEST(has_minus_x);
 	BOOST_TEST(has_plus_y);
 
-	const auto vis = vis_many_orig(b, origins, dest, Simd::Scalar);
+	const auto vis = vis_many_orig(b, origins, dest);
 	BOOST_REQUIRE_EQUAL(vis.size(), 2);
 	char any = 0;
 	char minus_x_vis = 0;
@@ -530,10 +500,10 @@ BOOST_AUTO_TEST_CASE(shallow_sea_center_blocked_top_face_clear)
 	BOOST_TEST(minus_x_vis == 0);
 	BOOST_TEST(plus_y_vis != 0);
 	BOOST_TEST(any != 0);
-	check_simd_matches_scalar_orig(b, origins, dest);
+	check_extra_matches_live_orig(b, origins, dest);
 }
 
-BOOST_AUTO_TEST_CASE(extra_occupancy_avx2_matches_live_fill)
+BOOST_AUTO_TEST_CASE(extra_occupancy_matches_live_occ)
 {
 	FakeBlocks b;
 	fill_air(b, P(0, 0, 0), P(16, 0, 0));
@@ -541,10 +511,8 @@ BOOST_AUTO_TEST_CASE(extra_occupancy_avx2_matches_live_fill)
 	b.set(P(8, 0, 0), kSlab);
 	std::vector<WorldPos> sources { P(0, 0, 0), P(16, 0, 0) };
 	const Vec3f dest { 8.f, 0.25f, 0.f };
-	const auto live_avx = vis_many(b, sources, dest, Simd::Avx2);
-	const auto scalar = vis_many(b, sources, dest, Simd::Scalar);
+	const auto live = vis_many(b, sources, dest);
 	install_test_occupancy(b);
-	const auto extra_avx = vis_many(b, sources, dest, Simd::Avx2);
-	BOOST_TEST(extra_avx == live_avx);
-	BOOST_TEST(extra_avx == scalar);
+	const auto extra = vis_many(b, sources, dest);
+	BOOST_TEST(extra == live);
 }
