@@ -22,6 +22,7 @@ using cpp::ParamType2;
 using cpp::Vec3f;
 using cpp::WorldPos;
 using cpp::node_center;
+using cpp::raycast::OccupancyGrid;
 using cpp::raycast::VoxelClass;
 using cpp::raycast::emit_face_rays;
 using cpp::raycast::fold_ray_vis;
@@ -116,21 +117,22 @@ bool clear_from(FakeBlocks& b, WorldPos src, Vec3f dest)
 }
 
 std::vector<char> vis_many(FakeBlocks& b, const std::vector<WorldPos>& sources,
-	Vec3f dest)
+	Vec3f dest, OccupancyGrid grid = OccupancyGrid::On)
 {
 	std::vector<char> vis;
 	auto get = [&](cpp::BlockPos bp) { return b.snap(bp); };
-	ray_clear_many(sources, dest, get, TestOcc {}, &vis);
+	ray_clear_many(sources, dest, get, TestOcc {}, &vis, grid);
 	return vis;
 }
 
 std::vector<char> vis_many_orig(FakeBlocks& b,
 	const std::vector<Vec3f>& origins, Vec3f dest,
-	const std::vector<WorldPos>* skip = nullptr)
+	const std::vector<WorldPos>* skip = nullptr,
+	OccupancyGrid grid = OccupancyGrid::On)
 {
 	std::vector<char> vis;
 	auto get = [&](cpp::BlockPos bp) { return b.snap(bp); };
-	ray_clear_many(origins, dest, get, TestOcc {}, &vis, skip);
+	ray_clear_many(origins, dest, get, TestOcc {}, &vis, skip, grid);
 	return vis;
 }
 
@@ -146,10 +148,9 @@ void install_test_occupancy(FakeBlocks& b)
 void check_extra_matches_live(FakeBlocks& b,
 	const std::vector<WorldPos>& sources, Vec3f dest)
 {
-	b.extras.clear();
-	const auto live = vis_many(b, sources, dest);
 	install_test_occupancy(b);
-	const auto extra = vis_many(b, sources, dest);
+	const auto live = vis_many(b, sources, dest, OccupancyGrid::Off);
+	const auto extra = vis_many(b, sources, dest, OccupancyGrid::On);
 	BOOST_TEST(extra == live);
 }
 
@@ -157,10 +158,11 @@ void check_extra_matches_live_orig(FakeBlocks& b,
 	const std::vector<Vec3f>& origins, Vec3f dest,
 	const std::vector<WorldPos>* skip = nullptr)
 {
-	b.extras.clear();
-	const auto live = vis_many_orig(b, origins, dest, skip);
 	install_test_occupancy(b);
-	const auto extra = vis_many_orig(b, origins, dest, skip);
+	const auto live = vis_many_orig(b, origins, dest, skip,
+		OccupancyGrid::Off);
+	const auto extra = vis_many_orig(b, origins, dest, skip,
+		OccupancyGrid::On);
 	BOOST_TEST(extra == live);
 }
 
@@ -511,8 +513,8 @@ BOOST_AUTO_TEST_CASE(extra_occupancy_matches_live_occ)
 	b.set(P(8, 0, 0), kSlab);
 	std::vector<WorldPos> sources { P(0, 0, 0), P(16, 0, 0) };
 	const Vec3f dest { 8.f, 0.25f, 0.f };
-	const auto live = vis_many(b, sources, dest);
 	install_test_occupancy(b);
-	const auto extra = vis_many(b, sources, dest);
+	const auto live = vis_many(b, sources, dest, OccupancyGrid::Off);
+	const auto extra = vis_many(b, sources, dest, OccupancyGrid::On);
 	BOOST_TEST(extra == live);
 }
