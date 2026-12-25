@@ -1,40 +1,18 @@
 
 #include "map_job.hpp"
+#include "map_ingest.hpp"
 #include "stats_table.hpp"
-#include "worker.hpp"
-#include "l_utils.hpp"
 #include "voxel_common.hpp"
-
-extern "C" {
-#include <lua.h>
-}
 
 #include <cstdint>
 #include <cstddef>
 #include <span>
 #include <vector>
 #include <utility>
-#include <memory>
 
 #include <boost/coroutine2/coroutine.hpp>
-#include <boost/scope_exit.hpp>
 
 namespace cpp {
-namespace {
-
-struct MapJobResult : JobResult {
-	bool suspended = false;
-	std::vector<BlockPos> need_blocks;
-
-	void to_lua(lua_State* L) override
-	{
-		using namespace lua;
-		set_bool_field(L, "suspended", suspended);
-		set_block_array_field(L, "need_blocks", need_blocks);
-	}
-};
-
-} // namespace
 
 namespace detail {
 
@@ -55,51 +33,43 @@ void ensure_need_blocks(MapJob& p)
 	}
 }
 
-// Post need_blocks before the coroutine yields. Lua may resume before
-// this job is parked; that is safe, not a race.
-//
-// Why: post_result runs mid-work(), so poll_results can see the payload
-// and call resume_job in the same globalstep, before work() returns and
-// settle_after_work parks. A resume that only looked in parked_ would
-// indeed miss.
-//
-// What: This posts suspended=true and need_blocks. Park is JobReturn
-// after yield(), a separate channel from the Lua payload.
-//
-// However: loop() inserts the id into in_flight_ before work(). resume_job
-// stashes into pending_resume_ while the id is in-flight.
-// settle_after_work consumes that stash or parks, then erases
-// in_flight_ under jobs_mu_. See WorkerManager::settle_after_work.
-//
-// Result: if Lua resumes before the job was actually parked, we do not
-// have a problem: the resume will be noticed and handled.
-//
-// TODO: need_seen only dedups inside this job. Two workers that miss
-// the same mapblock in one poll each post it. A shared "already
-// requested" set so the second parks without listing it would break
-// resume: empty need_blocks means time-slice, Lua resumes immediately,
-// and the job spins. Union the lists in Lua globalstep_poll instead,
-// if duplicate ingest is ever a bottleneck.
-void report_need_blocks(MapJob& p)
-{
-	auto out = std::make_unique<MapJobResult>();
-	out->need_blocks = p.need_blocks;
-	out->suspended = true;
-	post_job_result(std::move(out));
-}
-
 } // namespace detail
 
+// Park until MapIngest has the missing mapblocks.
+//
+// Why: workers cannot fetch from the engine. The wait list goes to
+// MapIngest so overlapping jobs share one VoxelManip; Lua never sees
+// a suspended job result.
+//
+// What: request() skips already-cached BlockPos. If nothing remains,
+// return without yielding. Otherwise park_map so settle_after_work
+// parks until resume_job. After resume, ensure leftover misses and
+// loop if a drop raced the push.
+//
+// How: MapIngest::on_pushed / regions call WorkerManager::resume_job.
+// pending_resume_ covers resume-before-park. See settle_after_work.
 void yield_for_blocks(MapJob& p)
 {
 	for (;;) {
-		detail::report_need_blocks(p);
-		(*p.yield)(); // Job should suspend.
+		if (p.need_blocks.empty()) {
+			return;
+		}
+		if (!MapIngest::instance().request(p.job_id, p.need_blocks)) {
+			return;
+		}
+		p.park_map = true;
+		(*p.yield)();
 		detail::ensure_need_blocks(p);
 		if (p.need_blocks.empty()) {
 			return;
 		}
 	}
+}
+
+void yield_slice(MapJob& p)
+{
+	p.park_map = false;
+	(*p.yield)();
 }
 
 bool have_missing_blocks(MapJob& p)
@@ -144,21 +114,22 @@ void MapJob::fill_stats(StatsTable& t) const
 	t.set("need", static_cast<std::uint32_t>(need_blocks.size()));
 }
 
-// Lua `suspended` vs WorkerManager JobReturn.suspend.
+// Map-wait park vs time-slice requeue.
 //
-// Why: Lua must not learn park/resume from C++ internals or job type; the
-// WorkerManager must not parse result payloads. post_result runs mid-work();
-// JobReturn is the function's return, so neither layer can derive the other.
+// Why: need-block waits must park until MapIngest resume_job; time-slices
+// should yield the pool thread without Lua. Completions still post their
+// own JobResult; parks do not.
 //
-// What: post_result payloads carry Lua `suspended`; JobReturn.suspend tells
-// the WorkerManager whether to park. They are independent channels, set in
-// the same work() call.
+// What: park_map is set by yield_for_blocks and cleared at the start of
+// this slice and by yield_slice. JobReturn.suspend means the coroutine
+// is still alive; park means wait for resume_job.
 //
-// How: The coroutine posts with suspended=true then yield()s; work() returns
-// {suspend=true} because the coroutine is still alive. On the final slice the
-// coroutine posts suspended=false and returns; work() returns {}.
-JobReturn mapjob_worker(MapJob& p, JobId)
+// How: yield_for_blocks registers with MapIngest then yield()s;
+// yield_slice only yield()s. settle_after_work requeues !park.
+JobReturn mapjob_worker(MapJob& p, JobId id)
 {
+	p.job_id = id;
+	p.park_map = false;
 	StatsScope view_scope(p.view);
 	StatsScope job_scope(p);
 	if (!p.coroutine) {
@@ -171,7 +142,10 @@ JobReturn mapjob_worker(MapJob& p, JobId)
 		});
 	}
 	(*p.coroutine)(); // Run coroutine until finish or yield.
-	return {.suspend = static_cast<bool>(*p.coroutine)};
+	if (!*p.coroutine) {
+		return {};
+	}
+	return {.suspend = true, .park = p.park_map};
 }
 
 std::optional<NodeInfo> map_lookup(MapJob& p, WorldPos pos)

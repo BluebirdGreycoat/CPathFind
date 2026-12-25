@@ -8,13 +8,10 @@ function cpathfind.begin_find_clusters(opts, on_done, userdata)
 	return job_id, err
 end
 
--- Parks and resume stay inside this mod. Client callback sees the
--- final result table, or nil on API misuse. Pass native tables through
--- so cluster member {x,y,z} aliases result.positions.
+-- Client callback sees the final result table, or nil on API misuse.
+-- Pass native tables through so cluster member {x,y,z} aliases
+-- result.positions.
 local function find_clusters_callback(status, params)
-	if cpathfind.finish_or_resume(status) then
-		return
-	end
 	local stats = status.stats
 	if stats and stats.error then
 		params.finisher(nil, params.userdata, stats)

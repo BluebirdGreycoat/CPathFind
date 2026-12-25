@@ -8,6 +8,7 @@ extern "C" {
 }
 
 #include "map_manager.hpp"
+#include "map_ingest.hpp"
 #include "l_utils.hpp"
 #include "macro_common.hpp"
 #include "vmanip.hpp"
@@ -118,27 +119,39 @@ MapManager::MapManager(std::chrono::seconds evict_age)
 //
 // How: unique_ptr in is converted to shared_ptr<const MapBlock> under the
 // lock, stored in MapBlockEntry beside last_pull. Callers of pull_block
-// and pull_blocks drop the lock before reading.
-//
-// TODO: skip-if-present would not save VoxelManip I/O; Lua already
-// called read_from_map. Duplicate same-poll requests should be unioned
-// in Lua globalstep_poll, if duplicate ingest is ever a bottleneck.
+// and pull_blocks drop the lock before reading. After the lock drops,
+// MapIngest is notified of the stored BlockPos so it can resume waiters.
 void MapManager::push_blocks(std::vector<MapBlockPush> blocks)
 {
 	if (blocks.empty()) {
 		return;
 	}
+	std::vector<BlockPos> pushed;
+	pushed.reserve(blocks.size());
 	const auto now = std::chrono::steady_clock::now();
-	std::lock_guard<std::mutex> lock(mu_);
-	for (MapBlockPush& item : blocks) {
-		if (!item.block) {
-			continue;
+	{
+		std::lock_guard<std::mutex> lock(mu_);
+		for (MapBlockPush& item : blocks) {
+			if (!item.block) {
+				continue;
+			}
+			pushed.push_back(item.pos);
+			MapBlockEntry entry;
+			entry.block = std::shared_ptr<const MapBlock>(
+				std::move(item.block));
+			entry.last_pull = now;
+			blocks_[item.pos] = std::move(entry);
 		}
-		MapBlockEntry entry;
-		entry.block = std::shared_ptr<const MapBlock>(std::move(item.block));
-		entry.last_pull = now;
-		blocks_[item.pos] = std::move(entry);
 	}
+	if (MapIngest* ingest = MapIngest::try_instance()) {
+		ingest->on_pushed(pushed);
+	}
+}
+
+bool MapManager::has_block(BlockPos pos) const
+{
+	std::lock_guard<std::mutex> lock(mu_);
+	return blocks_.contains(pos);
 }
 
 std::shared_ptr<const MapBlock> MapManager::pull_block(BlockPos pos)

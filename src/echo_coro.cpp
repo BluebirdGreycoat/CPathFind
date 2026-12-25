@@ -89,8 +89,9 @@ void echo_coro_main(EchoCoroParams& self, coro_t::pull_type& yield)
 // the same work() call.
 //
 // How: The coroutine posts with suspended=true then yield()s; work() returns
-// {suspend=true} because the coroutine is still alive. On the final slice the
-// coroutine posts suspended=false and returns; work() returns {}.
+// {suspend=true, park=true} because the coroutine is still alive. On the
+// final slice both flags are false. park=true so a time-slice requeue does
+// not skip Lua resume.
 JobReturn echo_coro_job(EchoCoroParams& p, JobId)
 {
 	if (!p.coroutine) {
@@ -103,7 +104,7 @@ JobReturn echo_coro_job(EchoCoroParams& p, JobId)
 	}
 	(*p.coroutine)(); // Run coroutine until finish or yield.
 	bool done = !static_cast<bool>(*p.coroutine);
-	return {.suspend = !done};
+	return {.suspend = !done, .park = !done};
 }
 
 PostStatus post_echo_coro(std::string text, std::string player)

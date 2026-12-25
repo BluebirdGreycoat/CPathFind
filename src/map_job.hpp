@@ -24,7 +24,6 @@ struct MapJob;
 
 namespace detail {
 
-void report_need_blocks(MapJob& p);
 void ensure_need_blocks(MapJob& p);
 
 } // namespace detail
@@ -42,8 +41,8 @@ private:
 	friend std::optional<NodeInfo> map_lookup(MapJob&, WorldPos);
 	friend const MapBlock* block_lookup(MapJob&, BlockPos);
 	friend void detail::ensure_need_blocks(MapJob&);
-	friend void detail::report_need_blocks(MapJob&);
 	friend void yield_for_blocks(MapJob&);
+	friend void yield_slice(MapJob&);
 	friend JobReturn mapjob_worker(MapJob&, JobId);
 	friend bool have_missing_blocks(MapJob&);
 	friend void mark_block_missing(MapJob&, BlockPos);
@@ -60,6 +59,8 @@ private:
 	std::optional<coro_t::push_type> coroutine;
 	coro_t::pull_type* yield = nullptr;
 	std::function<void(MapJob&)> worker;
+	JobId job_id = 0;
+	bool park_map = false;
 };
 
 void fill_stats(const MapJob& p, StatsTable& t);
@@ -70,6 +71,7 @@ void ensure_block_cuboid(MapJob& p, WorldPos wmin, WorldPos wmax);
 void ensure_block_list(MapJob& p, std::span<const BlockPos> blocks);
 bool have_missing_blocks(MapJob& p);
 void yield_for_blocks(MapJob& p);
+void yield_slice(MapJob& p);
 JobReturn mapjob_worker(MapJob& p, JobId);
 
 template<class Derived>

@@ -45,6 +45,7 @@ public:
 	MapManager& operator=(const MapManager&) = delete;
 
 	void push_blocks(std::vector<MapBlockPush> blocks);
+	bool has_block(BlockPos pos) const;
 	std::shared_ptr<const MapBlock> pull_block(BlockPos pos);
 	// One lock for the whole span. Result[i] is empty when pos[i] is missing.
 	MapBlockPtrs pull_blocks(std::span<const BlockPos> pos);
@@ -57,7 +58,7 @@ private:
 		std::chrono::steady_clock::time_point last_pull {};
 	};
 
-	std::mutex mu_;
+	mutable std::mutex mu_;
 	std::unordered_map<BlockPos, MapBlockEntry, BlockPosHash> blocks_;
 	std::chrono::steady_clock::duration evict_age_ {kDefaultEvictAge};
 };

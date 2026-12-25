@@ -56,7 +56,7 @@ JobReturn echo_post(EchoParams& p, bool park)
 	out->suspends = p.suspends;
 	out->suspended = park;
 	post_job_result(std::move(out));
-	return {.suspend = park};
+	return {.suspend = park, .park = park};
 }
 
 // Lua `suspended` vs WorkerManager JobReturn.suspend.
@@ -70,8 +70,9 @@ JobReturn echo_post(EchoParams& p, bool park)
 // the same work() call.
 //
 // How: Copy params into a result (do not move: the JobItem still owns them).
-// On each park, suspended=true then return {suspend=true}. On the final run,
-// suspended=false and return {}. echo_post keeps those two in lockstep.
+// On each park, suspended=true then return {suspend=true, park=true}. On
+// the final run, both flags false. echo_post keeps Lua and JobReturn in
+// lockstep. park=true so a time-slice requeue does not skip Lua resume.
 JobReturn echo_work(EchoParams& p, JobId)
 {
 	std::this_thread::sleep_for(kEchoWork);

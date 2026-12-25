@@ -1,5 +1,5 @@
 -- High-level non-blocking find_path. Client callback sees a result
--- table (or nil). Parks and resume stay inside this mod.
+-- table (or nil). Map parks resume inside C++.
 
 local function offset_path_xz(path, dx)
 	for i = 1, #path do
@@ -10,9 +10,6 @@ local function offset_path_xz(path, dx)
 end
 
 local function find_path_callback(status, params)
-	if cpathfind.finish_or_resume(status) then
-		return
-	end
 	local finisher = params.finisher
 	local userdata = params.userdata
 	if status.path and #status.path > 0 then

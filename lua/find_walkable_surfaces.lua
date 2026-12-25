@@ -8,12 +8,8 @@ function cpathfind.begin_find_walkable_surfaces(opts, on_done, userdata)
 	return job_id, err
 end
 
--- Parks and resume stay inside this mod. Client callback sees the
--- final envelope table, or nil on API misuse.
+-- Client callback sees the final envelope table, or nil on API misuse.
 local function walkable_surfaces_callback(status, params)
-	if cpathfind.finish_or_resume(status) then
-		return
-	end
 	local stats = status.stats
 	if stats and stats.error then
 		params.finisher(nil, params.userdata, stats)
