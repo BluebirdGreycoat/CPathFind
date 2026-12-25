@@ -63,7 +63,7 @@ MapBlockPtrs MapView::ensure(std::span<const BlockPos> positions)
 {
 	MapBlockPtrs out;
 	out.resize(positions.size());
-	boost::container::small_vector<BlockPos, kMapBlockPullInline> need;
+	BlockPosList need;
 	boost::container::small_vector<std::size_t, kMapBlockPullInline> need_i;
 	for (std::size_t i = 0; i < positions.size(); ++i) {
 		const BlockPos pos = positions[i];

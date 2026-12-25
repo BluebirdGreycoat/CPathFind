@@ -41,8 +41,6 @@ extern "C" {
 #include <utility>
 #include <vector>
 
-#include <boost/container/small_vector.hpp>
-
 namespace cpp {
 namespace {
 
@@ -166,7 +164,7 @@ void ensure_ray_blocks(FindVisibleFromParams& p)
 			need.insert(bp);
 		});
 	}
-	boost::container::small_vector<BlockPos, kMapBlockPullInline> list;
+	BlockPosList list;
 	list.reserve(need.size());
 	for (BlockPos bp : need) {
 		list.push_back(bp);

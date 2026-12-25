@@ -23,6 +23,8 @@ constexpr auto kMinEvictAge = std::chrono::seconds(60);
 // larger cuboids spill to the heap.
 constexpr std::size_t kMapBlockPullInline = 256;
 
+using BlockPosList = boost::container::small_vector<
+	BlockPos, kMapBlockPullInline>;
 using MapBlockPtrs = boost::container::small_vector<
 	std::shared_ptr<const MapBlock>, kMapBlockPullInline>;
 

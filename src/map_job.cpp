@@ -16,7 +16,6 @@ extern "C" {
 #include <utility>
 #include <memory>
 
-#include <boost/container/small_vector.hpp>
 #include <boost/coroutine2/coroutine.hpp>
 #include <boost/scope_exit.hpp>
 
@@ -115,7 +114,7 @@ void mark_block_missing(MapJob& p, BlockPos bp)
 
 void ensure_block_cuboid(MapJob& p, WorldPos wmin, WorldPos wmax)
 {
-	boost::container::small_vector<BlockPos, kMapBlockPullInline> positions;
+	BlockPosList positions;
 	for_each_block_cuboid(world_to_block(wmin), world_to_block(wmax),
 		[&](BlockPos bp) { positions.push_back(bp); });
 	ensure_block_list(p, positions);
