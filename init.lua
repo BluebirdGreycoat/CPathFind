@@ -3,6 +3,10 @@
 -- A library for async map operations: pathfinding, scans, raycasts, etc.
 -- Author: BluebirdGreycoat
 -- License: MIT
+--
+-- Developed in tandem with the Enyekala server, and released to the public in
+-- the hope that it might prove useful; but as the line often goes: there is no
+-- warranty of fitness.
 --------------------------------------------------------------------------------
 
 if not minetest.global_exists("cpathfind") then cpathfind = {} end
