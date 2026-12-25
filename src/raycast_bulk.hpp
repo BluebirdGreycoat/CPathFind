@@ -1,12 +1,13 @@
 #pragma once
 
 // Mapblock wavefront over many origins → one dest. Ray state is SoA.
-// One MapBlock* is pinned while live rays in that block are stepped.
-// Large buckets classify the 16³ then lockstep DDA in place on RaySoA
-// (dead mask; compact vis/leavers at block end). Tiny buckets and
-// Scalar keep per-voxel occupancy.
+// One MapBlockSnap is pinned while live rays in that block are stepped.
+// Large buckets use Extra occupancy (or classify the 16³) then lockstep
+// DDA in place on RaySoA (dead mask; compact vis/leavers at block end).
+// Tiny buckets and Scalar keep per-voxel occupancy.
 
 #include "mapblock.hpp"
+#include "mapblock_extra.hpp"
 #include "occupancy_grid.hpp"
 #include "raycast.hpp"
 #include "walkable_boxes.hpp"
@@ -325,10 +326,11 @@ void lockstep_grid_advance(RaySoA& soa, const std::vector<std::size_t>& ids,
 } // namespace detail
 
 // visible->size() == origins.size(); visible[i] != 0 iff origins[i] can
-// see dest. Missing mapblocks occlude. simd=Auto uses the occupancy
-// grid and lockstep DDA when the bucket is large enough. skip is
-// optional per-ray voxels that are not occupancy-tested (null tests
-// every voxel, including the DDA start).
+// see dest. Missing mapblocks occlude. BlockGetter returns MapBlockSnap.
+// simd=Auto uses Extra occupancy or a job-local grid fill and lockstep
+// DDA when the bucket is large enough. skip is optional per-ray voxels
+// that are not occupancy-tested (null tests every voxel, including the
+// DDA start).
 template<typename BlockGetter, typename Occupancy>
 void ray_clear_many(const std::vector<Vec3f>& origins, Vec3f dest,
 	BlockGetter get, Occupancy occ, std::vector<char>* visible,
@@ -370,16 +372,23 @@ void ray_clear_many(const std::vector<Vec3f>& origins, Vec3f dest,
 		}
 		std::vector<std::size_t> ids = std::move(it->second);
 		buckets.erase(it);
-		const MapBlock* blk = get(bp);
+		const MapBlockSnap snap = get(bp);
+		const MapBlock* blk = snap.block;
 		const bool use_grid = blk != nullptr
 			&& (simd == Simd::Avx2
 				|| (simd != Simd::Scalar
 					&& ids.size() >= kGridMinRays));
 		if (use_grid) {
-			const std::uint8_t class_bits =
-				fill_occupancy_grid(*blk, occ, grid.data());
+			const std::uint8_t* grid_ptr = grid.data();
+			std::uint8_t class_bits = 0;
+			if (snap.extra != nullptr) {
+				grid_ptr = snap.extra->occupancy.data();
+				class_bits = snap.extra->class_bits;
+			} else {
+				class_bits = fill_occupancy_grid(*blk, occ, grid.data());
+			}
 			std::vector<std::size_t> leavers;
-			detail::lockstep_grid_advance(soa, ids, bp, blk, grid.data(),
+			detail::lockstep_grid_advance(soa, ids, bp, blk, grid_ptr,
 				class_bits, occ, &scratch, &leavers);
 			for (const std::size_t i : leavers) {
 				if (!soa.alive[i]) {

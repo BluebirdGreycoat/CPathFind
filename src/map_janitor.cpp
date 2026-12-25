@@ -5,6 +5,7 @@
 #include "map_janitor.hpp"
 #include "map_manager.hpp"
 #include "mapblock_extra.hpp"
+#include "walkable_boxes.hpp"
 #include "worker.hpp"
 
 #include <memory>
@@ -18,31 +19,6 @@ struct JanitorParams {
 	std::vector<JanitorItem> items;
 };
 
-MapBlockExtra uniquify_cids(const MapBlock& block)
-{
-	MapBlockExtra extra;
-	const auto& data = block.data();
-	for (int i = 0; i < kMapBlockNodes; ++i) {
-		const std::uint16_t cid = data[static_cast<std::size_t>(i)].param0;
-		bool seen = false;
-		for (std::uint16_t have : extra.cids) {
-			if (have == cid) {
-				seen = true;
-				break;
-			}
-		}
-		if (seen) {
-			continue;
-		}
-		if (extra.cids.size() >= kMapBlockExtraCids) {
-			extra.cids.clear();
-			return extra;
-		}
-		extra.cids.push_back(cid);
-	}
-	return extra;
-}
-
 // Extra janitor.
 //
 // Why: voxel snapshots must stay immutable after pull, so Extra is a
@@ -50,15 +26,18 @@ MapBlockExtra uniquify_cids(const MapBlock& block)
 // pushes must not spawn one job per mapblock.
 //
 // What: params hold the MapBlock shared_ptrs from take_janitor_batch.
-// uniquify walks 4096 param0s into at most kMapBlockExtraCids; a 33rd
-// unique CID clears the list (cannot skip). install_extras drops stale
-// generations. janitor_finished then kick_map_janitor drains leftovers.
+// One 4096 pass uniquifies param0s into at most kMapBlockExtraCids (a
+// 33rd unique CID clears the list; cannot skip) and classifies
+// WalkableBoxes occupancy + class_bits. Occupancy is filled even on
+// CID overflow. install_extras drops stale generations.
+// janitor_finished then kick_map_janitor drains leftovers.
 //
 // How: post_job from kick_map_janitor; work returns JobReturn{} so
 // settle_after_work completes with no Lua payload. See MapManager
 // push_blocks / install_extras.
 JobReturn janitor_work(JanitorParams& p, JobId)
 {
+	using raycast::WalkableBoxes;
 	std::vector<MapBlockExtraInstall> installs;
 	installs.reserve(p.items.size());
 	for (const auto& item : p.items) {
@@ -68,8 +47,9 @@ JobReturn janitor_work(JanitorParams& p, JobId)
 		MapBlockExtraInstall out;
 		out.pos = item.pos;
 		out.generation = item.block->generation();
-		out.extra = std::make_shared<const MapBlockExtra>(
-			uniquify_cids(*item.block));
+		auto extra = std::make_shared<MapBlockExtra>();
+		fill_mapblock_extra(*item.block, WalkableBoxes {}, extra.get());
+		out.extra = std::move(extra);
 		installs.push_back(std::move(out));
 	}
 	MapManager::instance().install_extras(installs);

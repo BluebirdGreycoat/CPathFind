@@ -9,6 +9,7 @@
 
 #include <cstdint>
 #include <cstddef>
+#include <utility>
 #include <vector>
 
 BOOST_TEST_DONT_PRINT_LOG_VALUE(cpp::WorldPos)
@@ -120,7 +121,7 @@ std::vector<char> vis_many(FakeBlocks& b, const std::vector<WorldPos>& sources,
 	Vec3f dest, Simd simd)
 {
 	std::vector<char> vis;
-	auto get = [&](cpp::BlockPos bp) { return b.get(bp); };
+	auto get = [&](cpp::BlockPos bp) { return b.snap(bp); };
 	ray_clear_many(sources, dest, get, TestOcc {}, &vis, simd);
 	return vis;
 }
@@ -143,9 +144,18 @@ std::vector<char> vis_many_orig(FakeBlocks& b,
 	const std::vector<WorldPos>* skip = nullptr)
 {
 	std::vector<char> vis;
-	auto get = [&](cpp::BlockPos bp) { return b.get(bp); };
+	auto get = [&](cpp::BlockPos bp) { return b.snap(bp); };
 	ray_clear_many(origins, dest, get, TestOcc {}, &vis, skip, simd);
 	return vis;
+}
+
+void install_test_occupancy(FakeBlocks& b)
+{
+	for (const auto& [bp, block] : b.blocks) {
+		cpp::MapBlockExtra extra;
+		cpp::fill_mapblock_extra(*block, TestOcc {}, &extra);
+		b.set_extra(bp, std::move(extra));
+	}
 }
 
 void check_simd_matches_scalar_orig(FakeBlocks& b,
@@ -271,7 +281,7 @@ BOOST_AUTO_TEST_CASE(wavefront_two_sources_one_blocked)
 	b.set(P(12, 0, 0), kSolid);
 	std::vector<WorldPos> sources { P(0, 0, 0), P(16, 0, 0) };
 	std::vector<char> vis;
-	auto get = [&](cpp::BlockPos bp) { return b.get(bp); };
+	auto get = [&](cpp::BlockPos bp) { return b.snap(bp); };
 	ray_clear_many(sources, Vec3f { 8.f, 0.f, 0.f }, get, TestOcc {}, &vis);
 	BOOST_REQUIRE_EQUAL(vis.size(), 2);
 	BOOST_TEST(vis[0] != 0);
@@ -521,4 +531,20 @@ BOOST_AUTO_TEST_CASE(shallow_sea_center_blocked_top_face_clear)
 	BOOST_TEST(plus_y_vis != 0);
 	BOOST_TEST(any != 0);
 	check_simd_matches_scalar_orig(b, origins, dest);
+}
+
+BOOST_AUTO_TEST_CASE(extra_occupancy_avx2_matches_live_fill)
+{
+	FakeBlocks b;
+	fill_air(b, P(0, 0, 0), P(16, 0, 0));
+	b.set(P(12, 0, 0), kSolid);
+	b.set(P(8, 0, 0), kSlab);
+	std::vector<WorldPos> sources { P(0, 0, 0), P(16, 0, 0) };
+	const Vec3f dest { 8.f, 0.25f, 0.f };
+	const auto live_avx = vis_many(b, sources, dest, Simd::Avx2);
+	const auto scalar = vis_many(b, sources, dest, Simd::Scalar);
+	install_test_occupancy(b);
+	const auto extra_avx = vis_many(b, sources, dest, Simd::Avx2);
+	BOOST_TEST(extra_avx == live_avx);
+	BOOST_TEST(extra_avx == scalar);
 }
