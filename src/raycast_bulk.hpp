@@ -135,22 +135,27 @@ inline BlockPos soa_block(const RaySoA& soa, std::size_t i)
 	return world_to_block(p);
 }
 
+enum class OccupancyGrid : unsigned char {
+	Off,
+	On,
+};
+
 namespace detail {
 
 template<typename Occupancy>
-bool snap_occludes(WorldPos pos, const MapBlockSnap& snap, Vec3f orig,
-	Vec3f dest, Occupancy occ)
+bool snap_occludes(WorldPos pos, const MapBlock* blk,
+	const MapBlockExtra* extra, Vec3f orig, Vec3f dest, Occupancy occ)
 {
-	if (!snap.block) {
+	if (!blk) {
 		return true;
 	}
-	if (snap.extra != nullptr) {
-		if (snap.extra->class_bits == 0) {
+	if (extra != nullptr) {
+		if (extra->class_bits == 0) {
 			return false;
 		}
 		const auto idx = static_cast<std::size_t>(
 			occupancy_index(pos.x, pos.y, pos.z));
-		const std::uint8_t c = snap.extra->occupancy[idx];
+		const std::uint8_t c = extra->occupancy[idx];
 		if (c == static_cast<std::uint8_t>(VoxelClass::Skip)) {
 			return false;
 		}
@@ -158,7 +163,7 @@ bool snap_occludes(WorldPos pos, const MapBlockSnap& snap, Vec3f orig,
 			return true;
 		}
 	}
-	const MapNode& node = snap.block->node(
+	const MapNode& node = blk->node(
 		world_local(pos.x), world_local(pos.y), world_local(pos.z));
 	return voxel_occludes(pos, node, orig, dest, occ);
 }
@@ -177,9 +182,9 @@ bool snap_occludes(WorldPos pos, const MapBlockSnap& snap, Vec3f orig,
 // large_mixed even after Extra removed classify. Coherent air
 // beams can win; this workload does not.
 //
-// What: bucket rays by MapBlock. When Extra is present, class_bits
-// == 0 skips occupancy for the pinned block; otherwise occupancy
-// bytes are Skip / Solid / Custom. Missing Extra falls back to
+// What: bucket rays by MapBlock. OccupancyGrid::On reads Extra class
+// bytes when present (class_bits == 0 skips occupancy; Skip / Solid /
+// Custom otherwise). OccupancyGrid::Off and missing Extra use
 // per-voxel occ() (do not classify all 4096). Missing MapBlock
 // occludes. skip is optional per-ray voxels that are not tested.
 //
@@ -188,7 +193,8 @@ bool snap_occludes(WorldPos pos, const MapBlockSnap& snap, Vec3f orig,
 template<typename BlockGetter, typename Occupancy>
 void ray_clear_many(const std::vector<Vec3f>& origins, Vec3f dest,
 	BlockGetter get, Occupancy occ, std::vector<char>* visible,
-	const std::vector<WorldPos>* skip = nullptr)
+	const std::vector<WorldPos>* skip = nullptr,
+	OccupancyGrid grid = OccupancyGrid::On)
 {
 	RaySoA soa;
 	soa.resize(origins.size());
@@ -223,6 +229,8 @@ void ray_clear_many(const std::vector<Vec3f>& origins, Vec3f dest,
 		std::vector<std::size_t> ids = std::move(it->second);
 		buckets.erase(it);
 		const MapBlockSnap snap = get(bp);
+		const MapBlockExtra* extra = (grid == OccupancyGrid::On)
+			? snap.extra : nullptr;
 		for (const std::size_t i : ids) {
 			if (!soa.alive[i]) {
 				continue;
@@ -246,7 +254,8 @@ void ray_clear_many(const std::vector<Vec3f>& origins, Vec3f dest,
 				const Vec3f dst { soa.dest_x[i], soa.dest_y[i],
 					soa.dest_z[i] };
 				if (!(soa.skip_on[i] && pos == soa.skip[i])) {
-					if (detail::snap_occludes(pos, snap, orig, dst, occ)) {
+					if (detail::snap_occludes(pos, snap.block, extra, orig,
+							dst, occ)) {
 						soa.alive[i] = 0;
 						soa.vis[i] = 0;
 						break;
@@ -280,14 +289,15 @@ void ray_clear_many(const std::vector<Vec3f>& origins, Vec3f dest,
 // not occlude itself.
 template<typename BlockGetter, typename Occupancy>
 void ray_clear_many(const std::vector<WorldPos>& sources, Vec3f dest,
-	BlockGetter get, Occupancy occ, std::vector<char>* visible)
+	BlockGetter get, Occupancy occ, std::vector<char>* visible,
+	OccupancyGrid grid = OccupancyGrid::On)
 {
 	std::vector<Vec3f> origins;
 	origins.reserve(sources.size());
 	for (WorldPos p : sources) {
 		origins.push_back(node_center(p.x, p.y, p.z));
 	}
-	ray_clear_many(origins, dest, get, occ, visible, &sources);
+	ray_clear_many(origins, dest, get, occ, visible, &sources, grid);
 }
 
 } // namespace raycast

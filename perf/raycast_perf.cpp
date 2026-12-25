@@ -1,7 +1,7 @@
-// Microbench for ray_clear_many Extra occupancy vs live occ().
-// Builds a FakeBlocks-style
-// world from whole MapBlocks (not per-voxel copy-on-write) and times
-// both backends on the same sources/dest.
+// Microbench for ray_clear_many Extra occupancy grid vs live occ().
+// Extra is prebuilt once per scene (out of the timed loop). Both
+// backends see the same snap; OccupancyGrid::Off ignores Extra class
+// bytes. Builds worlds from whole MapBlocks, not per-voxel COW.
 
 #include "raycast_bulk.hpp"
 
@@ -31,6 +31,7 @@ using cpp::WorldPos;
 using cpp::fill_mapblock_extra;
 using cpp::kMapBlockNodes;
 using cpp::kMapBlockSize;
+using cpp::raycast::OccupancyGrid;
 using cpp::raycast::VoxelClass;
 using cpp::raycast::ray_clear_many;
 using cpp::world_to_block;
@@ -390,18 +391,18 @@ struct Timed {
 };
 
 Timed bench(World& world, const std::vector<WorldPos>& sources, Vec3f dest,
-	int warmup, int repeats)
+	OccupancyGrid grid, int warmup, int repeats)
 {
 	auto get = [&world](BlockPos bp) { return world.snap(bp); };
 	std::vector<char> vis;
 	for (int i = 0; i < warmup; ++i) {
-		ray_clear_many(sources, dest, get, Occ {}, &vis);
+		ray_clear_many(sources, dest, get, Occ {}, &vis, grid);
 	}
 	std::vector<double> ms;
 	ms.reserve(static_cast<std::size_t>(repeats));
 	for (int i = 0; i < repeats; ++i) {
 		const auto t0 = std::chrono::steady_clock::now();
-		ray_clear_many(sources, dest, get, Occ {}, &vis);
+		ray_clear_many(sources, dest, get, Occ {}, &vis, grid);
 		const auto t1 = std::chrono::steady_clock::now();
 		const auto ns = std::chrono::duration_cast<
 			std::chrono::nanoseconds>(t1 - t0).count();
@@ -429,15 +430,15 @@ void print_row(const char* scenario, const char* backend, std::size_t rays,
 		scenario, backend, rays, t.vis_n, t.min_ms, t.med_ms, rps);
 }
 
-void print_speedup(const char* scenario, const Timed& live, const Timed& extra)
+void print_speedup(const char* scenario, const Timed& occ, const Timed& grid)
 {
 	const auto ratio = [](double a, double b) {
 		return b > 0.0 ? a / b : 0.0;
 	};
 	std::printf("%-16s %-8s %8s %8s %8.2fx %8.2fx %10s\n",
 		scenario, "speedup", "", "",
-		ratio(live.min_ms, extra.min_ms),
-		ratio(live.med_ms, extra.med_ms), "");
+		ratio(occ.min_ms, grid.min_ms),
+		ratio(occ.med_ms, grid.med_ms), "");
 }
 
 std::string cpu_model()
@@ -682,12 +683,10 @@ Scenario make_n_beam(int n)
 void usage()
 {
 	std::fprintf(stderr,
-		"Usage: raycast_perf [--repeats N] [--warmup N] [--scale N]"
-		" [--live-grid]\n"
+		"Usage: raycast_perf [--repeats N] [--warmup N] [--scale N]\n"
 		"  --repeats   timed iterations per backend (default 40)\n"
 		"  --warmup    untimed iterations first (default 5)\n"
-		"  --scale     extra source mapblocks along +z (default 1)\n"
-		"  --live-grid skip Extra (occ() only; no Extra-vs-live pair)\n");
+		"  --scale     extra source mapblocks along +z (default 1)\n");
 }
 
 } // namespace
@@ -697,7 +696,6 @@ int main(int argc, char** argv)
 	int repeats = 40;
 	int warmup = 5;
 	int scale = 1;
-	bool live_grid = false;
 	for (int i = 1; i < argc; ++i) {
 		const char* a = argv[i];
 		auto need = [&](int* dst) {
@@ -713,8 +711,6 @@ int main(int argc, char** argv)
 			need(&warmup);
 		} else if (std::strcmp(a, "--scale") == 0) {
 			need(&scale);
-		} else if (std::strcmp(a, "--live-grid") == 0) {
-			live_grid = true;
 		} else if (std::strcmp(a, "-h") == 0 || std::strcmp(a, "--help") == 0) {
 			usage();
 			return 0;
@@ -730,9 +726,10 @@ int main(int argc, char** argv)
 	}
 
 	std::printf("cpu: %s\n", cpu_model().c_str());
-	std::printf("repeats: %d  warmup: %d  scale: %d  grid: %s\n\n", repeats,
-		warmup, scale, live_grid ? "live" : "extra");
-	std::printf("speedup > 1 means Extra is faster (live_ms / extra_ms); "
+	std::printf("repeats: %d  warmup: %d  scale: %d\n\n", repeats, warmup,
+		scale);
+	std::printf("Extra occupancy is prebuilt; occ ignores it. "
+		"speedup > 1 means grid is faster (occ_ms / grid_ms); "
 		"rays/s uses median\n\n");
 	std::printf("%-16s %-8s %8s %8s %8s %8s %10s\n",
 		"scenario", "backend", "rays", "vis", "min_ms", "med_ms", "rays/s");
@@ -741,24 +738,21 @@ int main(int argc, char** argv)
 	auto run_one = [&](Scenario sc) {
 		const char* name = sc.name.c_str();
 		const std::size_t rays = sc.sources.size();
-		const Timed live = bench(sc.world, sc.sources, sc.dest,
-			warmup, repeats);
-		print_row(name, "live", rays, live);
-		if (live_grid) {
-			return;
-		}
 		sc.world.install_occupancy();
-		const Timed extra = bench(sc.world, sc.sources, sc.dest,
-			warmup, repeats);
-		print_row(name, "extra", rays, extra);
-		if (extra.vis != live.vis) {
+		const Timed occ = bench(sc.world, sc.sources, sc.dest,
+			OccupancyGrid::Off, warmup, repeats);
+		print_row(name, "occ", rays, occ);
+		const Timed grid = bench(sc.world, sc.sources, sc.dest,
+			OccupancyGrid::On, warmup, repeats);
+		print_row(name, "grid", rays, grid);
+		if (grid.vis != occ.vis) {
 			std::fprintf(stderr,
-				"error: %s vis mismatch live=%zu extra=%zu\n",
-				name, live.vis_n, extra.vis_n);
+				"error: %s vis mismatch occ=%zu grid=%zu\n",
+				name, occ.vis_n, grid.vis_n);
 			rc = 1;
 			return;
 		}
-		print_speedup(name, live, extra);
+		print_speedup(name, occ, grid);
 	};
 
 	run_one(make_air(scale, 64));
