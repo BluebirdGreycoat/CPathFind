@@ -122,6 +122,7 @@ __Scan Jobs__:
 | --- | --- |
 | `scanned` | nodes visited |
 | `matches` | nodes that matched (`find_walkable_surfaces`: floors that passed walkable plus body space; `find_clusters`: matches before the size filter; `find_visible_from`: nodes that passed the raycast) |
+| `skipped` | covering mapblocks the CID shortlist ruled out (janitor pending or overflow does not skip) |
 | `clusters` | `find_clusters` only: clusters left after `min_size` / `max_size` |
 | `candidates` | `find_visible_from` only: named nodes before the raycast |
 | `error` | set when the job failed (`"API misuse"`); omitted on success |
@@ -368,8 +369,8 @@ otherwise:
   `{x, y, z}` is the **same table** as in `result.nodes[name]`, not a
   copy.
 
-Extra `stats` fields: `scanned`, `matches`, and `error` when `result` is
-`nil`.
+Extra `stats` fields: `scanned`, `matches`, `skipped`, and `error` when
+`result` is `nil`.
 
 ## Options (`args`)
 
@@ -489,8 +490,8 @@ misses a required block. The size limit is still the node box.
 Jump, drop, climb, flying, diagonals, `avoid_positions`, and `pass_doors`
 are ignored.
 
-Extra `stats` fields: `scanned`, `matches`, and `error` when `result` is
-`nil`.
+Extra `stats` fields: `scanned`, `matches`, `skipped`, and `error` when
+`result` is `nil`.
 
 ## Options (`args`)
 
@@ -554,8 +555,8 @@ otherwise:
   - `counts_only`: no numbered members and no `result.positions`. The
     cluster table has only `count` and `centroid`.
 
-Extra `stats` fields: `scanned`, `matches`, `clusters`, and `error` when
-`result` is `nil`.
+Extra `stats` fields: `scanned`, `matches`, `skipped`, `clusters`, and
+`error` when `result` is `nil`.
 
 ## Options (`args`)
 
@@ -609,8 +610,8 @@ otherwise:
   queries still yield the node's own name, not the group string. Same
   length as `positions`.
 
-Extra `stats` fields: `scanned`, `matches`, `candidates`, and `error`
-when `result` is `nil`.
+Extra `stats` fields: `scanned`, `matches`, `skipped`, `candidates`, and
+`error` when `result` is `nil`.
 
 ## Options (`args`)
 

@@ -54,6 +54,7 @@ struct FindWalkableSurfacesParams : public MapJob {
 		MapJob::fill_stats(t);
 		t.set("scanned", metrics.scanned());
 		t.set("matches", metrics.matches());
+		t.set("skipped", metrics.skipped());
 		if (!error.empty()) {
 			t.set("error", error);
 		}
