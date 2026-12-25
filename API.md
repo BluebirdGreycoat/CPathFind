@@ -122,7 +122,7 @@ __Scan Jobs__:
 | --- | --- |
 | `scanned` | nodes visited |
 | `matches` | nodes that matched (`find_walkable_surfaces`: floors that passed walkable plus body space; `find_clusters`: matches before the size filter; `find_visible_from`: nodes that passed the raycast) |
-| `skipped` | covering mapblocks the CID shortlist ruled out (janitor pending or overflow does not skip) |
+| `skipped` | covering mapblocks the CID shortlist ruled out |
 | `clusters` | `find_clusters` only: clusters left after `min_size` / `max_size` |
 | `candidates` | `find_visible_from` only: named nodes before the raycast |
 | `error` | set when the job failed (`"API misuse"`); omitted on success |
