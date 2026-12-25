@@ -2,6 +2,7 @@
 #include "map_manager.hpp"
 #include "worker.hpp"
 
+#include <cstddef>
 #include <tuple>
 #include <utility>
 
@@ -134,7 +135,7 @@ std::vector<NeedRegion> pack_block_cuboids(
 // Why: worker threads post missing BlockPos while the server thread
 // packs regions and MapManager notifies newly stored snapshots.
 // resume_job takes WorkerManager's mutex, so this lock must not be
-// held across that call, and has_block must not run under this lock
+// held across that call, and has_blocks must not run under this lock
 // (push_blocks takes the map lock then notifies here).
 //
 // What: remaining_ is JobId to still-needed BlockPos. waiters_ is the
@@ -144,7 +145,8 @@ std::vector<NeedRegion> pack_block_cuboids(
 //
 // How: collect fulfilled ids under mu_, drop the lock, then
 // WorkerManager::resume_job. Skip already-cached BlockPos in request
-// via MapManager::has_block before taking mu_.
+// via MapManager::has_blocks before taking mu_. regions concatenates
+// remaining BlockPos and tests them under one map lock.
 void MapIngest::drop_job_locked(JobId id)
 {
 	const auto it = remaining_.find(id);
@@ -166,12 +168,12 @@ void MapIngest::drop_job_locked(JobId id)
 
 bool MapIngest::request(JobId id, const std::vector<BlockPos>& blocks)
 {
+	const BlockPresent present = MapManager::instance().has_blocks(blocks);
 	std::vector<BlockPos> missing;
 	missing.reserve(blocks.size());
-	MapManager& map = MapManager::instance();
-	for (BlockPos bp : blocks) {
-		if (!map.has_block(bp)) {
-			missing.push_back(bp);
+	for (std::size_t i = 0; i < blocks.size(); ++i) {
+		if (!present[i]) {
+			missing.push_back(blocks[i]);
 		}
 	}
 	{
@@ -229,13 +231,23 @@ std::vector<NeedRegion> MapIngest::regions()
 				std::vector<BlockPos>(kv.second.begin(), kv.second.end()));
 		}
 	}
-	MapManager& map = MapManager::instance();
+	BlockPosList all;
+	std::size_t n = 0;
+	for (const auto& kv : snapshot) {
+		n += kv.second.size();
+	}
+	all.reserve(n);
+	for (const auto& kv : snapshot) {
+		all.insert(all.end(), kv.second.begin(), kv.second.end());
+	}
+	const BlockPresent present = MapManager::instance().has_blocks(all);
 	std::vector<JobId> ready;
 	std::unordered_set<BlockPos, BlockPosHash> missing;
+	std::size_t i = 0;
 	for (const auto& kv : snapshot) {
 		bool all_cached = true;
 		for (BlockPos bp : kv.second) {
-			if (map.has_block(bp)) {
+			if (present[i++]) {
 				continue;
 			}
 			all_cached = false;
