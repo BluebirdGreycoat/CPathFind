@@ -1,5 +1,9 @@
--- Native C++ pathfinding worker.
--- Add cpathfind to secure.trusted_mods.
+
+--------------------------------------------------------------------------------
+-- A library for async map operations: pathfinding, scans, raycasts, etc.
+-- Author: BluebirdGreycoat
+-- License: MIT
+--------------------------------------------------------------------------------
 
 if not minetest.global_exists("cpathfind") then cpathfind = {} end
 cpathfind.modpath = minetest.get_modpath("cpathfind")
