@@ -1,7 +1,8 @@
 #pragma once
 
-// Job-local 16³ skip/solid/custom grid. Dense classify over
-// MapBlock::data(); DDA reads class bytes. Not stored on MapBlock.
+// 16³ skip/solid/custom class bytes. Janitor stores them on
+// MapBlockExtra; fill_occupancy_grid is the job-local fallback when
+// Extra is null. DDA reads class bytes.
 
 #include "mapblock.hpp"
 #include "raycast.hpp"

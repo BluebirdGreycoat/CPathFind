@@ -181,7 +181,7 @@ void filter_visible(FindVisibleFromParams& p)
 		p.match_n = 0;
 		return;
 	}
-	auto get = [&p](BlockPos bp) { return block_lookup(p, bp); };
+	auto get = [&p](BlockPos bp) { return snap_lookup(p, bp); };
 	std::vector<char> vis;
 	const std::vector<WorldPos>* skip = p.face_rays ? nullptr
 		: &p.ray_skip;

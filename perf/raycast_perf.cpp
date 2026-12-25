@@ -22,10 +22,13 @@ using cpp::Aabb;
 using cpp::BlockPos;
 using cpp::BlockPosHash;
 using cpp::MapBlock;
+using cpp::MapBlockExtra;
+using cpp::MapBlockSnap;
 using cpp::MapInt;
 using cpp::MapNode;
 using cpp::Vec3f;
 using cpp::WorldPos;
+using cpp::fill_mapblock_extra;
 using cpp::kMapBlockNodes;
 using cpp::kMapBlockSize;
 using cpp::raycast::Simd;
@@ -95,6 +98,26 @@ public:
 			return nullptr;
 		}
 		return it->second.get();
+	}
+
+	MapBlockSnap snap(BlockPos bp) const
+	{
+		MapBlockSnap out;
+		out.block = get(bp);
+		if (const auto it = extras_.find(bp); it != extras_.end()) {
+			out.extra = it->second.get();
+		}
+		return out;
+	}
+
+	void install_occupancy()
+	{
+		extras_.clear();
+		for (const auto& [bp, block] : blocks_) {
+			auto extra = std::make_shared<MapBlockExtra>();
+			fill_mapblock_extra(*block, Occ {}, extra.get());
+			extras_[bp] = std::move(extra);
+		}
 	}
 
 	void fill_blocks(BlockPos bmin, BlockPos bmax, std::uint16_t cid)
@@ -342,6 +365,8 @@ public:
 private:
 	std::unordered_map<BlockPos, std::unique_ptr<MapBlock>, BlockPosHash>
 		blocks_;
+	std::unordered_map<BlockPos, std::shared_ptr<const MapBlockExtra>,
+		BlockPosHash> extras_;
 };
 
 std::vector<WorldPos> grid(int x0, int x1, int y0, int y1, int z0, int z1)
@@ -369,7 +394,7 @@ struct Timed {
 Timed bench(World& world, const std::vector<WorldPos>& sources, Vec3f dest,
 	Simd simd, int warmup, int repeats)
 {
-	auto get = [&world](BlockPos bp) { return world.get(bp); };
+	auto get = [&world](BlockPos bp) { return world.snap(bp); };
 	std::vector<char> vis;
 	for (int i = 0; i < warmup; ++i) {
 		ray_clear_many(sources, dest, get, Occ {}, &vis, simd);
@@ -671,10 +696,12 @@ Scenario make_n_beam(int n)
 void usage()
 {
 	std::fprintf(stderr,
-		"Usage: raycast_perf [--repeats N] [--warmup N] [--scale N]\n"
-		"  --repeats  timed iterations per backend (default 40)\n"
-		"  --warmup   untimed iterations first (default 5)\n"
-		"  --scale    extra source mapblocks along +z (default 1)\n");
+		"Usage: raycast_perf [--repeats N] [--warmup N] [--scale N]"
+		" [--live-grid]\n"
+		"  --repeats   timed iterations per backend (default 40)\n"
+		"  --warmup    untimed iterations first (default 5)\n"
+		"  --scale     extra source mapblocks along +z (default 1)\n"
+		"  --live-grid classify occupancy each timed run (skip Extra)\n");
 }
 
 } // namespace
@@ -684,6 +711,7 @@ int main(int argc, char** argv)
 	int repeats = 40;
 	int warmup = 5;
 	int scale = 1;
+	bool live_grid = false;
 	for (int i = 1; i < argc; ++i) {
 		const char* a = argv[i];
 		auto need = [&](int* dst) {
@@ -699,6 +727,8 @@ int main(int argc, char** argv)
 			need(&warmup);
 		} else if (std::strcmp(a, "--scale") == 0) {
 			need(&scale);
+		} else if (std::strcmp(a, "--live-grid") == 0) {
+			live_grid = true;
 		} else if (std::strcmp(a, "-h") == 0 || std::strcmp(a, "--help") == 0) {
 			usage();
 			return 0;
@@ -716,8 +746,8 @@ int main(int argc, char** argv)
 	const bool have_avx = avx2_supported();
 	std::printf("cpu: %s\n", cpu_model().c_str());
 	std::printf("avx2: %s\n", have_avx ? "yes" : "no");
-	std::printf("repeats: %d  warmup: %d  scale: %d\n\n", repeats, warmup,
-		scale);
+	std::printf("repeats: %d  warmup: %d  scale: %d  grid: %s\n\n", repeats,
+		warmup, scale, live_grid ? "live" : "extra");
 	std::printf("speedup > 1 means AVX2 is faster (scalar_ms / avx2_ms); "
 		"rays/s uses median\n\n");
 	std::printf("%-16s %-8s %8s %8s %8s %8s %10s\n",
@@ -725,6 +755,9 @@ int main(int argc, char** argv)
 
 	int rc = 0;
 	auto run_one = [&](Scenario sc, bool also_auto = false) {
+		if (!live_grid) {
+			sc.world.install_occupancy();
+		}
 		const char* name = sc.name.c_str();
 		const std::size_t rays = sc.sources.size();
 		const Timed scalar = bench(sc.world, sc.sources, sc.dest,
