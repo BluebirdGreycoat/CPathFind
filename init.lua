@@ -33,6 +33,7 @@ for k, v in ipairs(LEAVES) do
 	dofile(cpathfind.modpath .. "/lua/" .. v)
 end
 
+-- Development tests, tools, chatcommands.
 local TESTS = {
 	"utils.lua",
 	"echo.lua",
