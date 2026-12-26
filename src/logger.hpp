@@ -1,0 +1,62 @@
+#pragma once
+
+// Batched health metrics. Callers post an enum plus counters; the
+// logger formats text only when flushing to the log file.
+
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <fstream>
+#include <mutex>
+#include <string>
+#include <vector>
+
+namespace cpp {
+
+constexpr std::size_t kLogFlushCount = 1024;
+constexpr auto kLogFlushInterval = std::chrono::seconds(60);
+
+enum class LogMessage : std::uint8_t {
+	BlocksIngested,
+};
+
+struct LogMetrics {
+	std::uint32_t blocks_ingested = 0;
+};
+
+class Logger {
+public:
+	static Logger& instance();
+	static Logger* try_instance();
+
+	explicit Logger(std::string path);
+	~Logger();
+	Logger(const Logger&) = delete;
+	Logger& operator=(const Logger&) = delete;
+
+	void write(LogMessage msg, const LogMetrics& metrics);
+	void maybe_flush();
+
+private:
+	struct Entry {
+		std::chrono::system_clock::time_point wall {};
+		LogMessage message {};
+		LogMetrics metrics {};
+	};
+
+	void flush_if(bool force);
+	void emit(std::vector<Entry> batch,
+		std::chrono::steady_clock::duration elapsed);
+
+	std::mutex buffer_mu_;
+	std::vector<Entry> buffer_;
+	std::chrono::steady_clock::time_point last_flush_ {};
+
+	std::mutex file_mu_;
+	std::ofstream file_;
+};
+
+void write_log(LogMessage msg, const LogMetrics& metrics);
+std::string default_log_path();
+
+} // namespace cpp

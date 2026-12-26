@@ -25,6 +25,7 @@ Makefile~
 *.so
 *.o
 *.d
+*.log
 a.out
 host_probe
 vmanip_layout.hpp
