@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <limits>
+#include <vector>
 
 namespace cpp {
 namespace raycast {
@@ -246,6 +247,30 @@ bool ray_clear_nested(Vec3f orig, Vec3f dest, const WorldPos* skip,
 		detail::dda_step(&s);
 	}
 	return true;
+}
+
+// Many independent orig→dest LOS with nested Open-cell skip.
+//
+// Why: find_visible_from is scattered origins to one dest. Nested
+// won independent-ray A/B vs node Extra DDA. Extra-null is already
+// snap_occludes leftover inside ray_clear_nested (live occ()). Do
+// not add OccupancyGrid::Nested; this is not a MapBlock wavefront.
+//
+// What: one ray_clear_nested per origin. skip[i] is that ray's skip
+// voxel; skip nullptr tests every voxel, including DDA start.
+//
+// How: loop origins; write vis bits. Missing MapBlock occludes.
+template<typename BlockGetter, typename Occupancy>
+void ray_clear_nested_many(const std::vector<Vec3f>& origins, Vec3f dest,
+	BlockGetter get, Occupancy occ, std::vector<char>* visible,
+	const std::vector<WorldPos>* skip = nullptr)
+{
+	visible->assign(origins.size(), 0);
+	for (std::size_t i = 0; i < origins.size(); ++i) {
+		const WorldPos* s = (skip != nullptr) ? &(*skip)[i] : nullptr;
+		(*visible)[i] = static_cast<char>(
+			ray_clear_nested(origins[i], dest, s, get, occ) ? 1 : 0);
+	}
 }
 
 } // namespace raycast

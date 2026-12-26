@@ -6,7 +6,8 @@
 // with the job() that sets both.
 //
 // Stage 1 reuses scan_area. Stage 2 emits center or culled face
-// origins. Stage 3 raycasts those origins to args.target and keeps
+// origins. Stage 3 nested-DDA raycasts those origins to args.target
+// (Extra mips when present; Extra-null is per-voxel occ()) and keeps
 // nodes with a clear walkable-collision line.
 
 extern "C" {
@@ -24,7 +25,7 @@ extern "C" {
 #include "neighbor_predicates.hpp"
 #include "metrics_recorder.hpp"
 #include "raycast.hpp"
-#include "raycast_bulk.hpp"
+#include "raycast_nested.hpp"
 #include "walkable_boxes.hpp"
 #include "worker.hpp"
 #include "l_utils.hpp"
@@ -50,7 +51,7 @@ using raycast::emit_center_rays;
 using raycast::emit_face_rays;
 using raycast::fold_ray_vis;
 using raycast::for_each_block_on_segment;
-using raycast::ray_clear_many;
+using raycast::ray_clear_nested_many;
 
 struct FindVisibleFromParams : public MapJob {
 	WorldPos minp {};
@@ -185,7 +186,8 @@ void filter_visible(FindVisibleFromParams& p)
 	std::vector<char> vis;
 	const std::vector<WorldPos>* skip = p.face_rays ? nullptr
 		: &p.ray_skip;
-	ray_clear_many(p.origins, p.target, get, WalkableBoxes {}, &vis, skip);
+	ray_clear_nested_many(p.origins, p.target, get, WalkableBoxes {},
+		&vis, skip);
 	std::vector<char> hit_vis;
 	fold_ray_vis(vis, p.ray_owner, p.hits.size(), &hit_vis);
 	p.visible.clear();

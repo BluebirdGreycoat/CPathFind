@@ -34,6 +34,7 @@ using cpp::raycast::ray_clear;
 using cpp::raycast::ray_clear_grid;
 using cpp::raycast::ray_clear_many;
 using cpp::raycast::ray_clear_nested;
+using cpp::raycast::ray_clear_nested_many;
 using cpp::rotate_collision_boxes;
 using test::FakeBlocks;
 using test::P;
@@ -137,6 +138,20 @@ std::vector<char> vis_many_orig(FakeBlocks& b,
 	std::vector<char> vis;
 	auto get = [&](cpp::BlockPos bp) { return b.snap(bp); };
 	ray_clear_many(origins, dest, get, TestOcc {}, &vis, skip, grid);
+	return vis;
+}
+
+std::vector<char> vis_nested_many(FakeBlocks& b,
+	const std::vector<WorldPos>& sources, Vec3f dest)
+{
+	std::vector<Vec3f> origins;
+	origins.reserve(sources.size());
+	for (WorldPos p : sources) {
+		origins.push_back(node_center(p.x, p.y, p.z));
+	}
+	std::vector<char> vis;
+	auto get = [&](cpp::BlockPos bp) { return b.snap(bp); };
+	ray_clear_nested_many(origins, dest, get, TestOcc {}, &vis, &sources);
 	return vis;
 }
 
@@ -547,6 +562,31 @@ BOOST_AUTO_TEST_CASE(extra_occupancy_matches_live_occ)
 	const auto live = vis_many(b, sources, dest, OccupancyGrid::Off);
 	const auto extra = vis_many(b, sources, dest, OccupancyGrid::On);
 	BOOST_TEST(extra == live);
+}
+
+BOOST_AUTO_TEST_CASE(nested_many_matches_extra_occupancy)
+{
+	FakeBlocks b;
+	fill_air(b, P(0, 0, 0), P(16, 0, 0));
+	b.set(P(12, 0, 0), kSolid);
+	b.set(P(8, 0, 0), kSlab);
+	std::vector<WorldPos> sources { P(0, 0, 0), P(16, 0, 0) };
+	const Vec3f dest { 8.f, 0.25f, 0.f };
+	install_test_occupancy(b);
+	BOOST_TEST(vis_nested_many(b, sources, dest)
+		== vis_many(b, sources, dest, OccupancyGrid::On));
+}
+
+BOOST_AUTO_TEST_CASE(nested_many_extra_null_matches_live)
+{
+	FakeBlocks b;
+	fill_air(b, P(0, 0, 0), P(16, 0, 0));
+	b.set(P(12, 0, 0), kSolid);
+	b.set(P(8, 0, 0), kSlab);
+	std::vector<WorldPos> sources { P(0, 0, 0), P(16, 0, 0) };
+	const Vec3f dest { 8.f, 0.25f, 0.f };
+	BOOST_TEST(vis_nested_many(b, sources, dest)
+		== vis_many(b, sources, dest, OccupancyGrid::Off));
 }
 
 BOOST_AUTO_TEST_CASE(nested_matches_live_air_and_solid)
