@@ -22,6 +22,13 @@ enum class MipClass : std::uint8_t {
 	Mixed = 2,
 };
 
+static_assert(static_cast<std::uint8_t>(VoxelClass::Skip)
+	== static_cast<std::uint8_t>(MipClass::Open));
+static_assert(static_cast<std::uint8_t>(VoxelClass::Solid)
+	== static_cast<std::uint8_t>(MipClass::Closed));
+static_assert(static_cast<std::uint8_t>(VoxelClass::Custom)
+	== static_cast<std::uint8_t>(MipClass::Mixed));
+
 inline int occupancy_index(std::int32_t x, std::int32_t y, std::int32_t z)
 {
 	const int lx = x & (kMapBlockSize - 1);
@@ -45,20 +52,7 @@ inline int mip2_index(int lx, int ly, int lz)
 	return ((lz >> 3) * kMip2Size + (ly >> 3)) * kMip2Size + (lx >> 3);
 }
 
-inline MipClass mip_from_voxels(bool any_skip, bool any_solid,
-	bool any_custom)
-{
-	if (any_custom || (any_skip && any_solid)) {
-		return MipClass::Mixed;
-	}
-	if (any_skip) {
-		return MipClass::Open;
-	}
-	return MipClass::Closed;
-}
-
-inline MipClass mip_from_children(bool any_open, bool any_closed,
-	bool any_mixed)
+inline MipClass mip_reduce(bool any_open, bool any_closed, bool any_mixed)
 {
 	if (any_mixed || (any_open && any_closed)) {
 		return MipClass::Mixed;
@@ -69,57 +63,23 @@ inline MipClass mip_from_children(bool any_open, bool any_closed,
 	return MipClass::Closed;
 }
 
-inline void fill_mip_grids(const std::uint8_t* occupancy, std::uint8_t* mip8,
-	std::uint8_t* mip4, std::uint8_t* mip2)
+inline void reduce_mip(const std::uint8_t* src, std::uint8_t* dst, int dst_n)
 {
-	const auto skip = static_cast<std::uint8_t>(VoxelClass::Skip);
-	const auto solid = static_cast<std::uint8_t>(VoxelClass::Solid);
-	for (int cz = 0; cz < kMip8Size; ++cz) {
-		for (int cy = 0; cy < kMip8Size; ++cy) {
-			for (int cx = 0; cx < kMip8Size; ++cx) {
-				bool any_skip = false;
-				bool any_solid = false;
-				bool any_custom = false;
+	const int src_n = dst_n * 2;
+	for (int cz = 0; cz < dst_n; ++cz) {
+		for (int cy = 0; cy < dst_n; ++cy) {
+			for (int cx = 0; cx < dst_n; ++cx) {
+				bool any_open = false;
+				bool any_closed = false;
+				bool any_mixed = false;
 				for (int dz = 0; dz < 2; ++dz) {
 					for (int dy = 0; dy < 2; ++dy) {
 						for (int dx = 0; dx < 2; ++dx) {
 							const int lx = cx * 2 + dx;
 							const int ly = cy * 2 + dy;
 							const int lz = cz * 2 + dz;
-							const int idx = (lz * kMapBlockSize + ly)
-								* kMapBlockSize + lx;
-							const std::uint8_t c = occupancy[idx];
-							if (c == skip) {
-								any_skip = true;
-							} else if (c == solid) {
-								any_solid = true;
-							} else {
-								any_custom = true;
-							}
-						}
-					}
-				}
-				const int i = (cz * kMip8Size + cy) * kMip8Size + cx;
-				mip8[i] = static_cast<std::uint8_t>(
-					mip_from_voxels(any_skip, any_solid, any_custom));
-			}
-		}
-	}
-	for (int cz = 0; cz < kMip4Size; ++cz) {
-		for (int cy = 0; cy < kMip4Size; ++cy) {
-			for (int cx = 0; cx < kMip4Size; ++cx) {
-				bool any_open = false;
-				bool any_closed = false;
-				bool any_mixed = false;
-				for (int dz = 0; dz < 2; ++dz) {
-					for (int dy = 0; dy < 2; ++dy) {
-						for (int dx = 0; dx < 2; ++dx) {
-							const int ix = cx * 2 + dx;
-							const int iy = cy * 2 + dy;
-							const int iz = cz * 2 + dz;
-							const int i = (iz * kMip8Size + iy)
-								* kMip8Size + ix;
-							const auto c = static_cast<MipClass>(mip8[i]);
+							const int i = (lz * src_n + ly) * src_n + lx;
+							const auto c = static_cast<MipClass>(src[i]);
 							if (c == MipClass::Open) {
 								any_open = true;
 							} else if (c == MipClass::Closed) {
@@ -130,43 +90,20 @@ inline void fill_mip_grids(const std::uint8_t* occupancy, std::uint8_t* mip8,
 						}
 					}
 				}
-				const int i = (cz * kMip4Size + cy) * kMip4Size + cx;
-				mip4[i] = static_cast<std::uint8_t>(
-					mip_from_children(any_open, any_closed, any_mixed));
+				const int i = (cz * dst_n + cy) * dst_n + cx;
+				dst[i] = static_cast<std::uint8_t>(
+					mip_reduce(any_open, any_closed, any_mixed));
 			}
 		}
 	}
-	for (int cz = 0; cz < kMip2Size; ++cz) {
-		for (int cy = 0; cy < kMip2Size; ++cy) {
-			for (int cx = 0; cx < kMip2Size; ++cx) {
-				bool any_open = false;
-				bool any_closed = false;
-				bool any_mixed = false;
-				for (int dz = 0; dz < 2; ++dz) {
-					for (int dy = 0; dy < 2; ++dy) {
-						for (int dx = 0; dx < 2; ++dx) {
-							const int ix = cx * 2 + dx;
-							const int iy = cy * 2 + dy;
-							const int iz = cz * 2 + dz;
-							const int i = (iz * kMip4Size + iy)
-								* kMip4Size + ix;
-							const auto c = static_cast<MipClass>(mip4[i]);
-							if (c == MipClass::Open) {
-								any_open = true;
-							} else if (c == MipClass::Closed) {
-								any_closed = true;
-							} else {
-								any_mixed = true;
-							}
-						}
-					}
-				}
-				const int i = (cz * kMip2Size + cy) * kMip2Size + cx;
-				mip2[i] = static_cast<std::uint8_t>(
-					mip_from_children(any_open, any_closed, any_mixed));
-			}
-		}
-	}
+}
+
+inline void fill_mip_grids(const std::uint8_t* occupancy, std::uint8_t* mip8,
+	std::uint8_t* mip4, std::uint8_t* mip2)
+{
+	reduce_mip(occupancy, mip8, kMip8Size);
+	reduce_mip(mip8, mip4, kMip4Size);
+	reduce_mip(mip4, mip2, kMip2Size);
 }
 
 template<typename Occupancy>
