@@ -17,6 +17,15 @@ constexpr int kMapBlockSize = 16;
 constexpr int kMapBlockSizeBits = 4;
 constexpr int kMapBlockNodes = kMapBlockSize * kMapBlockSize * kMapBlockSize;
 static_assert(kMapBlockSize == (1 << kMapBlockSizeBits));
+constexpr int kMip8Size = 8;
+constexpr int kMip8Cells = kMip8Size * kMip8Size * kMip8Size;
+constexpr int kMip4Size = 4;
+constexpr int kMip4Cells = kMip4Size * kMip4Size * kMip4Size;
+constexpr int kMip2Size = 2;
+constexpr int kMip2Cells = kMip2Size * kMip2Size * kMip2Size;
+static_assert(kMip8Size * 2 == kMapBlockSize);
+static_assert(kMip4Size * 4 == kMapBlockSize);
+static_assert(kMip2Size * 8 == kMapBlockSize);
 
 // Engine MapNode layout: u16 content, u8 param1, u8 param2.
 struct MapNode {

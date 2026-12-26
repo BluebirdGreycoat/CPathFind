@@ -5,7 +5,10 @@
 // the janitor has not finished; empty cids means unique CIDs overflowed
 // the compact list (cannot skip). occupancy / class_bits are
 // skip/solid/custom class bytes (VoxelClass) filled even on CID
-// overflow. Raycast bulk BlockGetter returns MapBlockSnap.
+// overflow. mip8 / mip4 / mip2 are Open/Closed/Mixed reductions of
+// occupancy (2-node, 4-node, 8-node cells).
+// Raycast bulk BlockGetter returns MapBlockSnap. fill_mapblock_extra
+// lives in occupancy_grid.hpp.
 
 #include "mapblock.hpp"
 
@@ -24,6 +27,9 @@ struct MapBlockExtra {
 	boost::container::small_vector<std::uint16_t, kMapBlockExtraCids> cids;
 	std::array<std::uint8_t, kMapBlockNodes> occupancy {};
 	std::uint8_t class_bits = 0;
+	std::array<std::uint8_t, kMip8Cells> mip8 {};
+	std::array<std::uint8_t, kMip4Cells> mip4 {};
+	std::array<std::uint8_t, kMip2Cells> mip2 {};
 };
 
 // Pulled cache pair. extra is null until the janitor installs it.
@@ -43,45 +49,5 @@ struct MapBlockSnap {
 	const MapBlock* block = nullptr;
 	const MapBlockExtra* extra = nullptr;
 };
-
-// One 4096 pass: uniquify param0s into cids (clear on a 33rd unique)
-// and Occupancy::classify into occupancy / class_bits. Build in place
-// on a heap Extra; do not return MapBlockExtra by value.
-template<typename Occupancy>
-void fill_mapblock_extra(const MapBlock& block, Occupancy occ,
-	MapBlockExtra* extra)
-{
-	extra->cids.clear();
-	extra->class_bits = 0;
-	bool overflow = false;
-	const auto& data = block.data();
-	for (int i = 0; i < kMapBlockNodes; ++i) {
-		const auto idx = static_cast<std::size_t>(i);
-		const MapNode& node = data[idx];
-		extra->occupancy[idx] = static_cast<std::uint8_t>(
-			occ.classify(node));
-		extra->class_bits |= extra->occupancy[idx];
-		if (overflow) {
-			continue;
-		}
-		const std::uint16_t cid = node.param0;
-		bool seen = false;
-		for (std::uint16_t have : extra->cids) {
-			if (have == cid) {
-				seen = true;
-				break;
-			}
-		}
-		if (seen) {
-			continue;
-		}
-		if (extra->cids.size() >= kMapBlockExtraCids) {
-			extra->cids.clear();
-			overflow = true;
-			continue;
-		}
-		extra->cids.push_back(cid);
-	}
-}
 
 } // namespace cpp

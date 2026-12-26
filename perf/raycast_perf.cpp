@@ -4,6 +4,7 @@
 // bytes. Builds worlds from whole MapBlocks, not per-voxel COW.
 
 #include "raycast_bulk.hpp"
+#include "raycast_nested.hpp"
 
 #include <algorithm>
 #include <array>
@@ -17,6 +18,9 @@
 #include <string>
 #include <unordered_map>
 #include <vector>
+
+#include <boost/random/linear_congruential.hpp>
+#include <boost/random/uniform_int.hpp>
 
 using cpp::Aabb;
 using cpp::BlockPos;
@@ -33,7 +37,11 @@ using cpp::kMapBlockNodes;
 using cpp::kMapBlockSize;
 using cpp::raycast::OccupancyGrid;
 using cpp::raycast::VoxelClass;
+using cpp::raycast::ray_clear_grid;
 using cpp::raycast::ray_clear_many;
+using cpp::raycast::ray_clear_nested;
+using cpp::node_center;
+using cpp::world_local;
 using cpp::world_to_block;
 
 namespace {
@@ -309,6 +317,16 @@ public:
 				}
 			}
 		}
+	}
+
+	std::uint16_t cid_at(WorldPos p) const
+	{
+		const MapBlock* blk = get(world_to_block(p));
+		if (!blk) {
+			return kSolid;
+		}
+		return blk->node(world_local(p.x), world_local(p.y),
+			world_local(p.z)).param0;
 	}
 
 	void gather_cid(WorldPos minp, WorldPos maxp, std::uint16_t cid,
@@ -680,13 +698,154 @@ Scenario make_n_beam(int n)
 	return s;
 }
 
+struct PairScene {
+	std::string name;
+	World world;
+	std::vector<Vec3f> orig;
+	std::vector<Vec3f> dest;
+};
+
+Timed bench_pairs(World& world, const std::vector<Vec3f>& orig,
+	const std::vector<Vec3f>& dest, bool nested, int warmup, int repeats)
+{
+	auto get = [&world](BlockPos bp) { return world.snap(bp); };
+	const std::size_t n = orig.size();
+	std::vector<char> vis(n, 0);
+	auto run = [&]() {
+		for (std::size_t i = 0; i < n; ++i) {
+			const bool ok = nested
+				? ray_clear_nested(orig[i], dest[i], nullptr, get, Occ {})
+				: ray_clear_grid(orig[i], dest[i], nullptr, get, Occ {});
+			vis[i] = static_cast<char>(ok ? 1 : 0);
+		}
+	};
+	for (int i = 0; i < warmup; ++i) {
+		run();
+	}
+	std::vector<double> ms;
+	ms.reserve(static_cast<std::size_t>(repeats));
+	for (int i = 0; i < repeats; ++i) {
+		const auto t0 = std::chrono::steady_clock::now();
+		run();
+		const auto t1 = std::chrono::steady_clock::now();
+		const auto ns = std::chrono::duration_cast<
+			std::chrono::nanoseconds>(t1 - t0).count();
+		ms.push_back(static_cast<double>(ns) / 1e6);
+	}
+	Timed out;
+	out.vis = vis;
+	out.vis_n = 0;
+	for (char c : vis) {
+		out.vis_n += static_cast<std::size_t>(c != 0);
+	}
+	std::sort(ms.begin(), ms.end());
+	out.min_ms = ms.front();
+	out.med_ms = ms[ms.size() / 2];
+	return out;
+}
+
+void sample_air_pairs(World& world, WorldPos minp, WorldPos maxp, int n,
+	int min_sep, std::uint32_t seed, std::vector<Vec3f>* orig,
+	std::vector<Vec3f>* dest)
+{
+	boost::random::minstd_rand rng(seed);
+	boost::random::uniform_int_distribution<int> dx(minp.x, maxp.x);
+	boost::random::uniform_int_distribution<int> dy(minp.y, maxp.y);
+	boost::random::uniform_int_distribution<int> dz(minp.z, maxp.z);
+	auto air_pos = [&]() {
+		for (int tries = 0; tries < 10000; ++tries) {
+			const WorldPos p {
+				static_cast<MapInt>(dx(rng)),
+				static_cast<MapInt>(dy(rng)),
+				static_cast<MapInt>(dz(rng)),
+			};
+			if (world.cid_at(p) == kAir) {
+				return p;
+			}
+		}
+		return minp;
+	};
+	orig->clear();
+	dest->clear();
+	orig->reserve(static_cast<std::size_t>(n));
+	dest->reserve(static_cast<std::size_t>(n));
+	const int min2 = min_sep * min_sep;
+	for (int i = 0; i < n; ++i) {
+		WorldPos a = air_pos();
+		WorldPos b = air_pos();
+		for (int tries = 0; tries < 10000; ++tries) {
+			const int ddx = static_cast<int>(b.x) - static_cast<int>(a.x);
+			const int ddy = static_cast<int>(b.y) - static_cast<int>(a.y);
+			const int ddz = static_cast<int>(b.z) - static_cast<int>(a.z);
+			if (ddx * ddx + ddy * ddy + ddz * ddz >= min2) {
+				break;
+			}
+			b = air_pos();
+		}
+		orig->push_back(node_center(a.x, a.y, a.z));
+		dest->push_back(node_center(b.x, b.y, b.z));
+	}
+}
+
+PairScene make_independent_air(int scale)
+{
+	const int x1 = 127;
+	const int y1 = 47;
+	const int z1 = 127 + (scale - 1) * kMapBlockSize;
+	PairScene s;
+	s.name = "indep_air";
+	s.world.fill_blocks(world_to_block(P(0, 1, 0)),
+		world_to_block(P(x1, y1, z1)), kAir);
+	sample_air_pairs(s.world, P(0, 1, 0), P(x1, y1, z1), 4096, 64, 1u,
+		&s.orig, &s.dest);
+	return s;
+}
+
+PairScene make_independent_mixed(int scale)
+{
+	const int x1 = 127;
+	const int y1 = 47;
+	const int z1 = 127 + (scale - 1) * kMapBlockSize;
+	PairScene s;
+	s.name = "indep_mixed";
+	s.world.fill_blocks(world_to_block(P(0, 0, 0)),
+		world_to_block(P(x1, y1, z1)), kAir);
+	s.world.fill_aabb(P(0, 0, 0), P(x1, 0, z1), kSolid);
+	auto building = [&](int x0, int z0, int x1b, int z1b, int top) {
+		s.world.fill_aabb(P(x0, 1, z0), P(x1b, top, z0), kSolid);
+		s.world.fill_aabb(P(x0, 1, z1b), P(x1b, top, z1b), kSolid);
+		s.world.fill_aabb(P(x0, 1, z0), P(x0, top, z1b), kSolid);
+		s.world.fill_aabb(P(x1b, 1, z0), P(x1b, top, z1b), kSolid);
+		s.world.fill_aabb(P(x0, top, z0), P(x1b, top, z1b), kSlab);
+		const int zd = z0 + 2;
+		if (zd + 1 <= z1b) {
+			s.world.fill_aabb(P(x0, 1, zd), P(x0, 3, zd + 1), kAir);
+		}
+	};
+	building(8, 8, 24, 24, 8);
+	building(40, 8, 56, 28, 10);
+	building(80, 12, 108, 36, 14);
+	building(8, 48, 32, 72, 8);
+	building(88, 48, 116, 80, 12);
+	building(16, 88, 48, 116, 9);
+	building(56, 96, 80, 120, 22);
+	building(96, 96, 120, 120, 8);
+	s.world.fill_aabb(P(32, 1, 0), P(32, 12, z1), kSolid);
+	s.world.fill_aabb(P(64, 1, 16), P(96, 8, 16), kSolid);
+	s.world.scatter(P(0, 0, 0), P(x1, y1, z1), P(64, 8, 64), 1u);
+	sample_air_pairs(s.world, P(0, 1, 0), P(x1, y1, z1), 4096, 32, 2u,
+		&s.orig, &s.dest);
+	return s;
+}
+
 void usage()
 {
 	std::fprintf(stderr,
-		"Usage: raycast_perf [--repeats N] [--warmup N] [--scale N]\n"
+		"Usage: raycast_perf [--repeats N] [--warmup N] [--scale N] [--indep]\n"
 		"  --repeats   timed iterations per backend (default 40)\n"
 		"  --warmup    untimed iterations first (default 5)\n"
-		"  --scale     extra source mapblocks along +z (default 1)\n");
+		"  --scale     extra source mapblocks along +z (default 1)\n"
+		"  --indep     only independent origin-dest nested A/B\n");
 }
 
 } // namespace
@@ -696,6 +855,7 @@ int main(int argc, char** argv)
 	int repeats = 40;
 	int warmup = 5;
 	int scale = 1;
+	bool indep_only = false;
 	for (int i = 1; i < argc; ++i) {
 		const char* a = argv[i];
 		auto need = [&](int* dst) {
@@ -711,6 +871,8 @@ int main(int argc, char** argv)
 			need(&warmup);
 		} else if (std::strcmp(a, "--scale") == 0) {
 			need(&scale);
+		} else if (std::strcmp(a, "--indep") == 0) {
+			indep_only = true;
 		} else if (std::strcmp(a, "-h") == 0 || std::strcmp(a, "--help") == 0) {
 			usage();
 			return 0;
@@ -730,7 +892,7 @@ int main(int argc, char** argv)
 		scale);
 	std::printf("Extra occupancy is prebuilt; occ ignores it. "
 		"speedup > 1 means grid is faster (occ_ms / grid_ms); "
-		"rays/s uses median\n\n");
+		"rays/s uses median. indep_* A/Bs node Extra DDA vs nested.\n\n");
 	std::printf("%-16s %-8s %8s %8s %8s %8s %10s\n",
 		"scenario", "backend", "rays", "vis", "min_ms", "med_ms", "rays/s");
 
@@ -755,6 +917,7 @@ int main(int argc, char** argv)
 		print_speedup(name, occ, grid);
 	};
 
+	if (!indep_only) {
 	run_one(make_air(scale, 64));
 	run_one(make_air(scale, 128));
 	run_one(make_half_wall(scale));
@@ -772,5 +935,43 @@ int main(int argc, char** argv)
 		run_one(make_n_lava(n));
 		run_one(make_n_beam(n));
 	}
+	}
+
+	std::printf("\nIndependent origin-dest pairs (not many-to-one). "
+		"speedup > 1 means nested is faster (grid_ms / nested_ms)\n\n");
+	auto run_pairs = [&](PairScene sc) {
+		const char* name = sc.name.c_str();
+		const std::size_t rays = sc.orig.size();
+		sc.world.install_occupancy();
+		const Timed grid = bench_pairs(sc.world, sc.orig, sc.dest, false,
+			warmup, repeats);
+		print_row(name, "grid", rays, grid);
+		const Timed nested = bench_pairs(sc.world, sc.orig, sc.dest, true,
+			warmup, repeats);
+		print_row(name, "nested", rays, nested);
+		if (nested.vis != grid.vis) {
+			std::fprintf(stderr,
+				"error: %s vis mismatch grid=%zu nested=%zu\n",
+				name, grid.vis_n, nested.vis_n);
+			for (std::size_t i = 0; i < grid.vis.size(); ++i) {
+				if (grid.vis[i] == nested.vis[i]) {
+					continue;
+				}
+				std::fprintf(stderr,
+					"  ray %zu grid=%d nested=%d orig=(%.4f,%.4f,%.4f) "
+					"dest=(%.4f,%.4f,%.4f)\n",
+					i, static_cast<int>(grid.vis[i]),
+					static_cast<int>(nested.vis[i]),
+					sc.orig[i].x, sc.orig[i].y, sc.orig[i].z,
+					sc.dest[i].x, sc.dest[i].y, sc.dest[i].z);
+				break;
+			}
+			rc = 1;
+			return;
+		}
+		print_speedup(name, grid, nested);
+	};
+	run_pairs(make_independent_air(scale));
+	run_pairs(make_independent_mixed(scale));
 	return rc;
 }

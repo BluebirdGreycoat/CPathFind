@@ -5,6 +5,7 @@
 #include "map_janitor.hpp"
 #include "map_manager.hpp"
 #include "mapblock_extra.hpp"
+#include "occupancy_grid.hpp"
 #include "walkable_boxes.hpp"
 #include "worker.hpp"
 
@@ -28,9 +29,10 @@ struct JanitorParams {
 // What: params hold the MapBlock shared_ptrs from take_janitor_batch.
 // One 4096 pass uniquifies param0s into at most kMapBlockExtraCids (a
 // 33rd unique CID clears the list; cannot skip) and classifies
-// WalkableBoxes occupancy + class_bits. Occupancy is filled even on
-// CID overflow. install_extras drops stale generations.
-// janitor_finished then kick_map_janitor drains leftovers.
+// WalkableBoxes occupancy + class_bits, then mip8/mip4/mip2.
+// Occupancy and mips fill even on CID overflow. install_extras drops
+// stale generations. janitor_finished then kick_map_janitor drains
+// leftovers.
 //
 // How: post_job from kick_map_janitor; work returns JobReturn{} so
 // settle_after_work completes with no Lua payload. See MapManager
