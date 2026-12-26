@@ -112,8 +112,53 @@ BOOST_AUTO_TEST_CASE(apply_log_metric_maps_stats_keys)
 	cpp::LogMetrics m;
 	cpp::apply_log_metric(&m, "mapblocks", 3);
 	cpp::apply_log_metric(&m, "work_ms", 12);
+	cpp::apply_log_metric(&m, "lifetime_pushes", 7);
 	cpp::apply_log_metric(&m, "unknown", 9);
 	BOOST_TEST(m.mapblocks == 3);
 	BOOST_TEST(m.work_ms == 12);
+	BOOST_TEST(m.lifetime_pushes == 7);
 	BOOST_TEST(m.jobs == 0);
+}
+
+BOOST_AUTO_TEST_CASE(logger_cache_gauges_use_last)
+{
+	TempLog tmp("cpathfind_logger_cache.log");
+	{
+		cpp::Logger log(tmp.path.string());
+		cpp::LogMetrics a;
+		a.blocks_ingested = 16;
+		a.lifetime_pushes = 16;
+		a.blocks_cached = 16;
+		a.blocks_high_water = 16;
+		log.write(cpp::LogMessage::BlocksIngested, a);
+		cpp::LogMetrics b;
+		b.blocks_dropped = 4;
+		b.lifetime_pushes = 16;
+		b.lifetime_drops = 4;
+		b.blocks_cached = 12;
+		b.blocks_high_water = 16;
+		log.write(cpp::LogMessage::BlocksDropped, b);
+		cpp::LogMetrics c;
+		c.blocks_evicted = 2;
+		c.lifetime_pushes = 16;
+		c.lifetime_drops = 4;
+		c.lifetime_evictions = 2;
+		c.blocks_cached = 10;
+		c.blocks_high_water = 16;
+		log.write(cpp::LogMessage::BlocksEvicted, c);
+	}
+	const std::string text = slurp(tmp.path);
+	BOOST_TEST(text.find("BlocksDropped") != std::string::npos);
+	BOOST_TEST(text.find("BlocksEvicted") != std::string::npos);
+	BOOST_TEST(text.find("flush  blocks_ingested=16") != std::string::npos);
+	BOOST_TEST(text.find("blocks_dropped=4") != std::string::npos);
+	BOOST_TEST(text.find("blocks_evicted=2") != std::string::npos);
+	BOOST_TEST(text.find("lifetime_pushes=48") == std::string::npos);
+	BOOST_TEST(text.find("blocks_high_water=48") == std::string::npos);
+	BOOST_TEST(text.find("blocks_cached=38") == std::string::npos);
+	BOOST_TEST(text.find("lifetime_pushes=16") != std::string::npos);
+	BOOST_TEST(text.find("blocks_high_water=16") != std::string::npos);
+	BOOST_TEST(text.find("blocks_cached=10") != std::string::npos);
+	BOOST_TEST(text.find("lifetime_drops=4") != std::string::npos);
+	BOOST_TEST(text.find("lifetime_evictions=2") != std::string::npos);
 }

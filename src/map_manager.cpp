@@ -104,6 +104,40 @@ MapManager::MapManager(std::chrono::seconds evict_age)
 	evict_age_ = evict_age;
 }
 
+void MapManager::fill_cache_metrics(LogMetrics* m) const
+{
+	if (!m) {
+		return;
+	}
+	m->lifetime_pushes = stats_.lifetime_pushes;
+	m->lifetime_drops = stats_.lifetime_drops;
+	m->lifetime_evictions = stats_.lifetime_evictions;
+	m->lifetime_refreshes = stats_.lifetime_refreshes;
+	m->lifetime_pull_hits = stats_.lifetime_pull_hits;
+	m->lifetime_pull_misses = stats_.lifetime_pull_misses;
+	m->blocks_cached = static_cast<std::uint32_t>(blocks_.size());
+	m->blocks_high_water = stats_.high_water;
+	m->extras_cached = stats_.extras_cached;
+	m->janitor_pending = static_cast<std::uint32_t>(
+		janitor_pending_.size());
+	m->janitor_inflight = janitor_inflight_ ? 1u : 0u;
+}
+
+void MapManager::note_high_water()
+{
+	const auto n = static_cast<std::uint32_t>(blocks_.size());
+	if (n > stats_.high_water) {
+		stats_.high_water = n;
+	}
+}
+
+void MapManager::forget_extra(const MapBlockEntry& entry)
+{
+	if (entry.extra && stats_.extras_cached > 0) {
+		stats_.extras_cached--;
+	}
+}
+
 // Cache map lock.
 //
 // Why: the server thread publishes VoxelManip snapshots while a worker
@@ -114,7 +148,7 @@ MapManager::MapManager(std::chrono::seconds evict_age)
 // entries; in-flight shared_ptr copies keep the objects alive.
 //
 // What: mu_ guards blocks_ insert/replace/find/erase, Extra install,
-// generation assign, and the janitor pending/inflight flags.
+// generation assign, the janitor pending/inflight flags, and CacheStats.
 // push_blocks replaces existing entries (cache refresh), stamps
 // last_pull, assigns a process-global generation, and queues janitor
 // work with extra null. pull copies MapBlockRef (block + extra).
@@ -123,6 +157,7 @@ MapManager::MapManager(std::chrono::seconds evict_age)
 // entries whose last_pull is older than evict_age_
 // (cpathfind.MAPCACHE_TIMEOUT, default 30 minutes, minimum 60 seconds).
 // drop_blocks erases listed BlockPos keys (engine dirty-block hook).
+// A log snapshot is copied under the lock; write_log runs after unlock.
 //
 // How: unique_ptr in is set_generation then converted to
 // shared_ptr<const MapBlock> under the lock. Callers of pull drop the
@@ -135,15 +170,24 @@ void MapManager::push_blocks(std::vector<MapBlockPush> blocks)
 	}
 	std::vector<BlockPos> pushed;
 	pushed.reserve(blocks.size());
+	LogMetrics log;
+	bool do_log = false;
 	const auto now = std::chrono::steady_clock::now();
 	{
 		std::lock_guard<std::mutex> lock(mu_);
+		std::uint32_t refreshed = 0;
 		for (MapBlockPush& item : blocks) {
 			if (!item.block) {
 				continue;
 			}
+			if (auto it = blocks_.find(item.pos); it != blocks_.end()) {
+				refreshed++;
+				stats_.lifetime_refreshes++;
+				forget_extra(it->second);
+			}
 			item.block->set_generation(next_generation_++);
 			pushed.push_back(item.pos);
+			stats_.lifetime_pushes++;
 			MapBlockEntry entry;
 			entry.block = std::shared_ptr<const MapBlock>(
 				std::move(item.block));
@@ -152,14 +196,20 @@ void MapManager::push_blocks(std::vector<MapBlockPush> blocks)
 				item.pos, entry.block });
 			blocks_[item.pos] = std::move(entry);
 		}
+		note_high_water();
+		if (!pushed.empty()) {
+			log.blocks_ingested = static_cast<std::uint32_t>(
+				pushed.size());
+			log.blocks_refreshed = refreshed;
+			fill_cache_metrics(&log);
+			do_log = true;
+		}
 	}
 	if (MapIngest* ingest = MapIngest::try_instance()) {
 		ingest->on_pushed(pushed);
 	}
-	if (!pushed.empty()) {
-		LogMetrics m;
-		m.blocks_ingested = static_cast<std::uint32_t>(pushed.size());
-		write_log(LogMessage::BlocksIngested, m);
+	if (do_log) {
+		write_log(LogMessage::BlocksIngested, log);
 	}
 	kick_map_janitor();
 }
@@ -189,8 +239,10 @@ MapBlockRef MapManager::pull_block(BlockPos pos)
 	std::lock_guard<std::mutex> lock(mu_);
 	const auto it = blocks_.find(pos);
 	if (it == blocks_.end()) {
+		stats_.lifetime_pull_misses++;
 		return {};
 	}
+	stats_.lifetime_pull_hits++;
 	it->second.last_pull = std::chrono::steady_clock::now();
 	return MapBlockRef { it->second.block, it->second.extra };
 }
@@ -207,8 +259,10 @@ MapBlockPtrs MapManager::pull_blocks(std::span<const BlockPos> pos)
 	for (std::size_t i = 0; i < pos.size(); ++i) {
 		const auto it = blocks_.find(pos[i]);
 		if (it == blocks_.end()) {
+			stats_.lifetime_pull_misses++;
 			continue;
 		}
+		stats_.lifetime_pull_hits++;
 		it->second.last_pull = now;
 		out[i] = MapBlockRef { it->second.block, it->second.extra };
 	}
@@ -244,6 +298,9 @@ void MapManager::install_extras(std::span<const MapBlockExtraInstall> extras)
 		if (it->second.block->generation() != item.generation) {
 			continue;
 		}
+		if (!it->second.extra) {
+			stats_.extras_cached++;
+		}
 		it->second.extra = item.extra;
 	}
 }
@@ -258,10 +315,29 @@ bool MapManager::janitor_finished()
 void MapManager::evict_blocks()
 {
 	const auto cutoff = std::chrono::steady_clock::now() - evict_age_;
-	std::lock_guard<std::mutex> lock(mu_);
-	std::erase_if(blocks_, [cutoff](const auto& kv) {
-		return kv.second.last_pull < cutoff;
-	});
+	LogMetrics log;
+	bool do_log = false;
+	{
+		std::lock_guard<std::mutex> lock(mu_);
+		std::uint32_t evicted = 0;
+		std::erase_if(blocks_, [&](const auto& kv) {
+			if (kv.second.last_pull >= cutoff) {
+				return false;
+			}
+			forget_extra(kv.second);
+			evicted++;
+			stats_.lifetime_evictions++;
+			return true;
+		});
+		if (evicted > 0) {
+			log.blocks_evicted = evicted;
+			fill_cache_metrics(&log);
+			do_log = true;
+		}
+	}
+	if (do_log) {
+		write_log(LogMessage::BlocksEvicted, log);
+	}
 }
 
 void MapManager::drop_blocks(std::vector<BlockPos> pos)
@@ -269,9 +345,29 @@ void MapManager::drop_blocks(std::vector<BlockPos> pos)
 	if (pos.empty()) {
 		return;
 	}
-	std::lock_guard<std::mutex> lock(mu_);
-	for (BlockPos p : pos) {
-		blocks_.erase(p);
+	LogMetrics log;
+	bool do_log = false;
+	{
+		std::lock_guard<std::mutex> lock(mu_);
+		std::uint32_t dropped = 0;
+		for (BlockPos p : pos) {
+			auto it = blocks_.find(p);
+			if (it == blocks_.end()) {
+				continue;
+			}
+			forget_extra(it->second);
+			blocks_.erase(it);
+			dropped++;
+			stats_.lifetime_drops++;
+		}
+		if (dropped > 0) {
+			log.blocks_dropped = dropped;
+			fill_cache_metrics(&log);
+			do_log = true;
+		}
+	}
+	if (do_log) {
+		write_log(LogMessage::BlocksDropped, log);
 	}
 }
 
