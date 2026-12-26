@@ -5,7 +5,8 @@
 // the janitor has not finished; empty cids means unique CIDs overflowed
 // the compact list (cannot skip). occupancy / class_bits are
 // skip/solid/custom class bytes (VoxelClass) filled even on CID
-// overflow. mip8 / mip4 are Open/Closed/Mixed reductions of occupancy.
+// overflow. mip8 / mip4 / mip2 are Open/Closed/Mixed reductions of
+// occupancy (2-node, 4-node, 8-node cells).
 // Raycast bulk BlockGetter returns MapBlockSnap. fill_mapblock_extra
 // lives in occupancy_grid.hpp.
 
@@ -28,6 +29,7 @@ struct MapBlockExtra {
 	std::uint8_t class_bits = 0;
 	std::array<std::uint8_t, kMip8Cells> mip8 {};
 	std::array<std::uint8_t, kMip4Cells> mip4 {};
+	std::array<std::uint8_t, kMip2Cells> mip2 {};
 };
 
 // Pulled cache pair. extra is null until the janitor installs it.

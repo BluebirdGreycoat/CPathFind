@@ -685,6 +685,21 @@ BOOST_AUTO_TEST_CASE(nested_negative_axis_mixed_corridor_is_clear)
 	check_nested_matches(b, P(4, 0, 0), Vec3f { -2.f, 0.f, 0.f });
 }
 
+BOOST_AUTO_TEST_CASE(nested_open_8cube_is_clear)
+{
+	FakeBlocks b;
+	fill_air(b, P(-2, 0, 0), P(16, 0, 0));
+	for (int z = 0; z <= 15; ++z) {
+		for (int y = 0; y <= 15; ++y) {
+			for (int x = 8; x <= 15; ++x) {
+				b.set(P(x, y, z), kSolid);
+			}
+		}
+	}
+	check_nested_matches(b, P(-2, 0, 0), Vec3f { 7.f, 0.f, 0.f });
+	check_nested_matches(b, P(-2, 0, 0), Vec3f { 16.f, 0.f, 0.f });
+}
+
 BOOST_AUTO_TEST_CASE(nested_extra_null_matches_live)
 {
 	FakeBlocks b;

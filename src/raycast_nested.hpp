@@ -1,8 +1,9 @@
 #pragma once
 
-// Nested occupancy skip on Extra mip4/mip8. One node DDA; Open 4-node
-// / 2-node cells jump to the cell exit. Mixed/Closed test the node.
-// Separate from OccupancyGrid node DDA. Do not change dda_init.
+// Nested occupancy skip on Extra mip2/mip4/mip8. One node DDA; Open
+// 8-node / 4-node / 2-node cells jump to the cell exit. Mixed/Closed
+// test the node. Separate from OccupancyGrid node DDA. Do not change
+// dda_init.
 
 #include "mapblock.hpp"
 #include "mapblock_extra.hpp"
@@ -74,6 +75,15 @@ inline bool cell_contains_skip(const std::int32_t cell[3], int cell_bits,
 	return (static_cast<std::int32_t>(skip->x) >> cell_bits) == cell[0]
 		&& (static_cast<std::int32_t>(skip->y) >> cell_bits) == cell[1]
 		&& (static_cast<std::int32_t>(skip->z) >> cell_bits) == cell[2];
+}
+
+inline MipClass mip2_at(const MapBlockExtra& extra, const std::int32_t v8[3])
+{
+	const int lx = (v8[0] * 8) & (kMapBlockSize - 1);
+	const int ly = (v8[1] * 8) & (kMapBlockSize - 1);
+	const int lz = (v8[2] * 8) & (kMapBlockSize - 1);
+	return static_cast<MipClass>(
+		extra.mip2[static_cast<std::size_t>(mip2_index(lx, ly, lz))]);
 }
 
 inline MipClass mip4_at(const MapBlockExtra& extra, const std::int32_t v4[3])
@@ -154,16 +164,16 @@ bool ray_clear_grid(Vec3f orig, Vec3f dest, const WorldPos* skip,
 
 // Nested Open-cell skip on Extra mips. Mixed/Closed stay node DDA.
 //
-// Why: empty 4-node / 2-node cells can skip occupancy tests. Node DDA
-// still walks every voxel. This is a separate kernel so both stay
-// A/B-able; not a flag on ray_clear_many. Coarse-face re-init
+// Why: empty 8-node / 4-node / 2-node cells can skip occupancy tests.
+// Node DDA still walks every voxel. This is a separate kernel so both
+// stay A/B-able; not a flag on ray_clear_many. Coarse-face re-init
 // disagrees with node DDA on exact ±0.5 planes, so Open cells keep
 // the same dda_step sequence and only skip snap_occludes.
 //
-// What: node-step orig→dest. Extra Open mip4/mip8 dda_steps to the
-// cell exit without occupancy. Mixed/Closed and Extra-null test the
-// node (snap_occludes). Missing MapBlock occludes. skip nullptr tests
-// the start voxel. class_bits==0 is all-Open. A coarse cell that
+// What: node-step orig→dest. Extra Open mip2/mip4/mip8 dda_steps to
+// the cell exit without occupancy. Mixed/Closed and Extra-null test
+// the node (snap_occludes). Missing MapBlock occludes. skip nullptr
+// tests the start voxel. class_bits==0 is all-Open. A coarse cell that
 // contains skip is not skipped.
 //
 // How: dda_init; skip_open on Open; dda_step + snap_occludes otherwise.
@@ -188,17 +198,28 @@ bool ray_clear_nested(Vec3f orig, Vec3f dest, const WorldPos* skip,
 		}
 		const bool skip_here = skip != nullptr && pos == *skip;
 		if (snap.extra != nullptr && !skip_here) {
+			const std::int32_t v8[3] = {
+				s.voxel[0] >> 3,
+				s.voxel[1] >> 3,
+				s.voxel[2] >> 3,
+			};
+			MipClass m2 = MipClass::Mixed;
+			if (snap.extra->class_bits == 0) {
+				m2 = MipClass::Open;
+			} else {
+				m2 = detail::mip2_at(*snap.extra, v8);
+			}
+			if (m2 == MipClass::Open
+					&& !detail::cell_contains_skip(v8, 3, skip)) {
+				detail::skip_open(&s, v8, 3);
+				continue;
+			}
 			const std::int32_t v4[3] = {
 				s.voxel[0] >> 2,
 				s.voxel[1] >> 2,
 				s.voxel[2] >> 2,
 			};
-			MipClass m4 = MipClass::Mixed;
-			if (snap.extra->class_bits == 0) {
-				m4 = MipClass::Open;
-			} else {
-				m4 = detail::mip4_at(*snap.extra, v4);
-			}
+			const MipClass m4 = detail::mip4_at(*snap.extra, v4);
 			if (m4 == MipClass::Open
 					&& !detail::cell_contains_skip(v4, 2, skip)) {
 				detail::skip_open(&s, v4, 2);

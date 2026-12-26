@@ -14,12 +14,15 @@ using cpp::MapNode;
 using cpp::fill_mapblock_extra;
 using cpp::kMapBlockExtraCids;
 using cpp::kMapBlockNodes;
+using cpp::kMapBlockSize;
+using cpp::kMip2Cells;
 using cpp::kMip4Cells;
 using cpp::kMip8Cells;
 using cpp::raycast::MipClass;
 using cpp::raycast::VoxelClass;
 using cpp::raycast::fill_mip_grids;
 using cpp::raycast::fill_occupancy_grid;
+using cpp::raycast::mip2_index;
 using cpp::raycast::mip4_index;
 using cpp::raycast::mip8_index;
 
@@ -112,9 +115,12 @@ BOOST_AUTO_TEST_CASE(extra_occupancy_matches_fill_occupancy_grid)
 	BOOST_TEST(occ_match);
 	std::array<std::uint8_t, kMip8Cells> mip8 {};
 	std::array<std::uint8_t, kMip4Cells> mip4 {};
-	fill_mip_grids(extra.occupancy.data(), mip8.data(), mip4.data());
+	std::array<std::uint8_t, kMip2Cells> mip2 {};
+	fill_mip_grids(extra.occupancy.data(), mip8.data(), mip4.data(),
+		mip2.data());
 	BOOST_TEST(extra.mip8 == mip8);
 	BOOST_TEST(extra.mip4 == mip4);
+	BOOST_TEST(extra.mip2 == mip2);
 }
 
 BOOST_AUTO_TEST_CASE(extra_mip_all_air_is_open)
@@ -127,6 +133,9 @@ BOOST_AUTO_TEST_CASE(extra_mip_all_air_is_open)
 		BOOST_TEST(c == open);
 	}
 	for (std::uint8_t c : extra.mip4) {
+		BOOST_TEST(c == open);
+	}
+	for (std::uint8_t c : extra.mip2) {
 		BOOST_TEST(c == open);
 	}
 }
@@ -146,6 +155,9 @@ BOOST_AUTO_TEST_CASE(extra_mip_all_solid_is_closed)
 	for (std::uint8_t c : extra.mip4) {
 		BOOST_TEST(c == closed);
 	}
+	for (std::uint8_t c : extra.mip2) {
+		BOOST_TEST(c == closed);
+	}
 }
 
 BOOST_AUTO_TEST_CASE(extra_mip_one_air_in_2cube_is_mixed)
@@ -163,6 +175,10 @@ BOOST_AUTO_TEST_CASE(extra_mip_one_air_in_2cube_is_mixed)
 		== static_cast<std::uint8_t>(MipClass::Closed));
 	BOOST_TEST(extra.mip4[static_cast<std::size_t>(mip4_index(0, 0, 0))]
 		== static_cast<std::uint8_t>(MipClass::Mixed));
+	BOOST_TEST(extra.mip2[static_cast<std::size_t>(mip2_index(0, 0, 0))]
+		== static_cast<std::uint8_t>(MipClass::Mixed));
+	BOOST_TEST(extra.mip2[static_cast<std::size_t>(mip2_index(8, 0, 0))]
+		== static_cast<std::uint8_t>(MipClass::Closed));
 }
 
 BOOST_AUTO_TEST_CASE(extra_mip_all_slab_2cube_is_mixed)
@@ -180,6 +196,35 @@ BOOST_AUTO_TEST_CASE(extra_mip_all_slab_2cube_is_mixed)
 		== static_cast<std::uint8_t>(MipClass::Open));
 	BOOST_TEST(extra.mip4[static_cast<std::size_t>(mip4_index(0, 0, 0))]
 		== static_cast<std::uint8_t>(MipClass::Mixed));
+	BOOST_TEST(extra.mip2[static_cast<std::size_t>(mip2_index(0, 0, 0))]
+		== static_cast<std::uint8_t>(MipClass::Mixed));
+}
+
+BOOST_AUTO_TEST_CASE(extra_mip_air_8cube_is_open)
+{
+	std::array<MapNode, kMapBlockNodes> nodes {};
+	for (auto& n : nodes) {
+		n.param0 = kSolid;
+	}
+	for (int lz = 0; lz < 8; ++lz) {
+		for (int ly = 0; ly < 8; ++ly) {
+			for (int lx = 0; lx < 8; ++lx) {
+				const int idx = (lz * kMapBlockSize + ly)
+					* kMapBlockSize + lx;
+				nodes[static_cast<std::size_t>(idx)].param0 = kAir;
+			}
+		}
+	}
+	MapBlockExtra extra;
+	fill_mapblock_extra(make_block(nodes), Occ {}, &extra);
+	BOOST_TEST(extra.mip2[static_cast<std::size_t>(mip2_index(0, 0, 0))]
+		== static_cast<std::uint8_t>(MipClass::Open));
+	BOOST_TEST(extra.mip2[static_cast<std::size_t>(mip2_index(8, 0, 0))]
+		== static_cast<std::uint8_t>(MipClass::Closed));
+	BOOST_TEST(extra.mip2[static_cast<std::size_t>(mip2_index(0, 8, 0))]
+		== static_cast<std::uint8_t>(MipClass::Closed));
+	BOOST_TEST(extra.mip2[static_cast<std::size_t>(mip2_index(0, 0, 8))]
+		== static_cast<std::uint8_t>(MipClass::Closed));
 }
 
 BOOST_AUTO_TEST_CASE(extra_overflow_still_fills_mips)
@@ -194,7 +239,10 @@ BOOST_AUTO_TEST_CASE(extra_overflow_still_fills_mips)
 	BOOST_TEST(extra.cids.empty());
 	std::array<std::uint8_t, kMip8Cells> mip8 {};
 	std::array<std::uint8_t, kMip4Cells> mip4 {};
-	fill_mip_grids(extra.occupancy.data(), mip8.data(), mip4.data());
+	std::array<std::uint8_t, kMip2Cells> mip2 {};
+	fill_mip_grids(extra.occupancy.data(), mip8.data(), mip4.data(),
+		mip2.data());
 	BOOST_TEST(extra.mip8 == mip8);
 	BOOST_TEST(extra.mip4 == mip4);
+	BOOST_TEST(extra.mip2 == mip2);
 }

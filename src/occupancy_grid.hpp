@@ -1,10 +1,11 @@
 #pragma once
 
-// 16³ skip/solid/custom class bytes plus 8³/4³ Open/Closed/Mixed mips.
-// Janitor stores them on MapBlockExtra. occupancy_index maps a world
-// voxel into that array. fill_occupancy_grid is for Extra-vs-fill
+// 16³ skip/solid/custom class bytes plus 8³/4³/2³ Open/Closed/Mixed
+// mips. Janitor stores them on MapBlockExtra. occupancy_index maps a
+// world voxel into that array. fill_occupancy_grid is for Extra-vs-fill
 // tests, not a DDA fallback. fill_mip_grids reduces occupancy into
-// mip8/mip4. snap_occludes is Extra class-byte consume for node DDA.
+// mip8/mip4/mip2. snap_occludes is Extra class-byte consume for node
+// DDA.
 
 #include "mapblock.hpp"
 #include "mapblock_extra.hpp"
@@ -39,6 +40,11 @@ inline int mip4_index(int lx, int ly, int lz)
 	return ((lz >> 2) * kMip4Size + (ly >> 2)) * kMip4Size + (lx >> 2);
 }
 
+inline int mip2_index(int lx, int ly, int lz)
+{
+	return ((lz >> 3) * kMip2Size + (ly >> 3)) * kMip2Size + (lx >> 3);
+}
+
 inline MipClass mip_from_voxels(bool any_skip, bool any_solid,
 	bool any_custom)
 {
@@ -64,7 +70,7 @@ inline MipClass mip_from_children(bool any_open, bool any_closed,
 }
 
 inline void fill_mip_grids(const std::uint8_t* occupancy, std::uint8_t* mip8,
-	std::uint8_t* mip4)
+	std::uint8_t* mip4, std::uint8_t* mip2)
 {
 	const auto skip = static_cast<std::uint8_t>(VoxelClass::Skip);
 	const auto solid = static_cast<std::uint8_t>(VoxelClass::Solid);
@@ -130,6 +136,37 @@ inline void fill_mip_grids(const std::uint8_t* occupancy, std::uint8_t* mip8,
 			}
 		}
 	}
+	for (int cz = 0; cz < kMip2Size; ++cz) {
+		for (int cy = 0; cy < kMip2Size; ++cy) {
+			for (int cx = 0; cx < kMip2Size; ++cx) {
+				bool any_open = false;
+				bool any_closed = false;
+				bool any_mixed = false;
+				for (int dz = 0; dz < 2; ++dz) {
+					for (int dy = 0; dy < 2; ++dy) {
+						for (int dx = 0; dx < 2; ++dx) {
+							const int ix = cx * 2 + dx;
+							const int iy = cy * 2 + dy;
+							const int iz = cz * 2 + dz;
+							const int i = (iz * kMip4Size + iy)
+								* kMip4Size + ix;
+							const auto c = static_cast<MipClass>(mip4[i]);
+							if (c == MipClass::Open) {
+								any_open = true;
+							} else if (c == MipClass::Closed) {
+								any_closed = true;
+							} else {
+								any_mixed = true;
+							}
+						}
+					}
+				}
+				const int i = (cz * kMip2Size + cy) * kMip2Size + cx;
+				mip2[i] = static_cast<std::uint8_t>(
+					mip_from_children(any_open, any_closed, any_mixed));
+			}
+		}
+	}
 }
 
 template<typename Occupancy>
@@ -178,9 +215,9 @@ bool snap_occludes(WorldPos pos, const MapBlock* blk,
 } // namespace raycast
 
 // One 4096 pass: uniquify param0s into cids (clear on a 33rd unique)
-// and Occupancy::classify into occupancy / class_bits, then mip8/mip4.
-// Occupancy and mips fill even on CID overflow. Build in place on a
-// heap Extra; do not return MapBlockExtra by value.
+// and Occupancy::classify into occupancy / class_bits, then
+// mip8/mip4/mip2. Occupancy and mips fill even on CID overflow. Build
+// in place on a heap Extra; do not return MapBlockExtra by value.
 template<typename Occupancy>
 void fill_mapblock_extra(const MapBlock& block, Occupancy occ,
 	MapBlockExtra* extra)
@@ -217,7 +254,7 @@ void fill_mapblock_extra(const MapBlock& block, Occupancy occ,
 		extra->cids.push_back(cid);
 	}
 	raycast::fill_mip_grids(extra->occupancy.data(), extra->mip8.data(),
-		extra->mip4.data());
+		extra->mip4.data(), extra->mip2.data());
 }
 
 } // namespace cpp
