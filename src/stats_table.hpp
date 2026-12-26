@@ -21,6 +21,14 @@ public:
 	// Server-thread only (lua_*). Pushes one table.
 	void to_lua(lua_State* L) const;
 
+	template<typename Fn>
+	void for_each_num(Fn&& fn) const
+	{
+		for (const Num& n : nums_) {
+			fn(n.key, n.value);
+		}
+	}
+
 private:
 	struct Num {
 		const char* key = nullptr;

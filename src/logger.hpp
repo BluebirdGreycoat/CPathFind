@@ -9,6 +9,7 @@
 #include <fstream>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace cpp {
@@ -18,11 +19,36 @@ constexpr auto kLogFlushInterval = std::chrono::seconds(60);
 
 enum class LogMessage : std::uint8_t {
 	BlocksIngested,
+	JobComplete,
 };
 
 struct LogMetrics {
 	std::uint32_t blocks_ingested = 0;
+	std::uint32_t jobs = 0;
+	std::uint32_t mapblocks = 0;
+	std::uint32_t parks = 0;
+	std::uint32_t need = 0;
+	std::uint32_t ms = 0;
+	std::uint32_t work_ms = 0;
+	std::uint32_t hits = 0;
+	std::uint32_t misses = 0;
+	std::uint32_t cache_hits = 0;
+	std::uint32_t cache_misses = 0;
+	std::uint32_t last_hits = 0;
+	std::uint32_t open = 0;
+	std::uint32_t closed = 0;
+	std::uint32_t heap = 0;
+	std::uint32_t expansions = 0;
+	std::uint32_t path_len = 0;
+	std::uint32_t scanned = 0;
+	std::uint32_t matches = 0;
+	std::uint32_t skipped = 0;
+	std::uint32_t clusters = 0;
+	std::uint32_t candidates = 0;
 };
+
+void apply_log_metric(LogMetrics* m, std::string_view key,
+	std::uint32_t value);
 
 class Logger {
 public:

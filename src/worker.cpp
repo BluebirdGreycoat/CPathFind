@@ -4,10 +4,12 @@ extern "C" {
 }
 
 #include "worker.hpp"
+#include "logger.hpp"
 #include "l_utils.hpp"
 #include "macro_common.hpp"
 
 #include <chrono>
+#include <string_view>
 
 namespace cpp {
 namespace {
@@ -243,6 +245,22 @@ bool WorkerManager::post_result(std::unique_ptr<JobResult> payload)
 	detail::set_job_id(*payload, current_job_id_);
 	fill_worker_stats(detail::stats(*payload));
 	collect_stats(detail::stats(*payload));
+	// Map jobs always set mapblocks via MapView. Echo only has clocks.
+	{
+		LogMetrics m;
+		m.jobs = 1;
+		bool map_job = false;
+		detail::stats(*payload).for_each_num(
+			[&](const char* key, std::uint32_t v) {
+				if (std::string_view(key) == "mapblocks") {
+					map_job = true;
+				}
+				apply_log_metric(&m, key, v);
+			});
+		if (map_job) {
+			write_log(LogMessage::JobComplete, m);
+		}
+	}
 	{
 		std::lock_guard<std::mutex> lock(results_mu_);
 		results_.push(std::move(payload));
