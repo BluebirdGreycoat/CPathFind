@@ -28,11 +28,9 @@ extern "C" {
 #include "macro_common.hpp"
 
 #include <chrono>
-#include <cmath>
 #include <cstdint>
 #include <limits>
 #include <memory>
-#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -40,51 +38,24 @@ extern "C" {
 
 static int l_initialize(lua_State* L)
 {
-	using cpp::lua::absindex;
+	using cpp::lua::optional_string;
+	using cpp::lua::optional_u32;
 	luaL_checktype(L, 1, LUA_TTABLE);
-	const int table = absindex(L, 1);
 
-	lua_getfield(L, table, "cid");
+	lua_getfield(L, 1, "cid");
 	auto src = cpp::parse_cid_info(L, -1);
 	lua_pop(L, 1);
 
 	cpp::LibraryInit init;
-	init.thread_count = cpp::kWorkerThreadCount;
-	init.evict_age = cpp::kDefaultEvictAge;
-
-	lua_getfield(L, table, "thread_count");
-	if (lua_isnumber(L, -1)) {
-		const lua_Number v = lua_tonumber(L, -1);
-		if (v >= 1.0 && v == std::floor(v)
-				&& v <= static_cast<lua_Number>(
-					std::numeric_limits<std::size_t>::max())) {
-			init.thread_count = static_cast<std::size_t>(v);
-		}
-	}
-	lua_pop(L, 1);
-
-	lua_getfield(L, table, "timeout");
-	if (lua_isnumber(L, -1)) {
-		const lua_Number v = lua_tonumber(L, -1);
-		if (v >= 0.0 && v == std::floor(v)
-				&& v <= static_cast<lua_Number>(
-					std::numeric_limits<std::int64_t>::max())) {
-			init.evict_age = std::chrono::seconds(
-				static_cast<std::int64_t>(v));
-		}
-	}
-	lua_pop(L, 1);
-
-	lua_getfield(L, table, "log_output");
-	if (lua_type(L, -1) == LUA_TSTRING) {
-		std::size_t len = 0;
-		const char* s = lua_tolstring(L, -1, &len);
-		if (len > 0) {
-			init.log_output = std::string_view(s, len);
-		}
-	}
-	lua_pop(L, 1);
-
+	init.thread_count = optional_u32(L, 1, "thread_count",
+		static_cast<std::uint32_t>(cpp::kWorkerThreadCount), 1,
+		std::numeric_limits<std::uint32_t>::max());
+	const auto timeout_s = optional_u32(L, 1, "timeout",
+		static_cast<std::uint32_t>(std::chrono::seconds(
+			cpp::kDefaultEvictAge).count()),
+		0, std::numeric_limits<std::uint32_t>::max());
+	init.evict_age = std::chrono::seconds(timeout_s);
+	init.log_output = optional_string(L, 1, "log_output");
 	init.cid = std::move(src);
 	cpp::init_library(std::move(init));
 	lua_pushboolean(L, 1);

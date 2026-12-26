@@ -162,6 +162,24 @@ bool optional_bool(lua_State* L, int table, const char* name, bool def)
 	return static_cast<bool>(v);
 }
 
+std::string optional_string(lua_State* L, int table, const char* name)
+{
+	table = absindex(L, table);
+	lua_getfield(L, table, name);
+	if (lua_isnil(L, -1)) {
+		lua_pop(L, 1);
+		return {};
+	}
+	if (lua_type(L, -1) != LUA_TSTRING) {
+		luaL_error(L, LERR_EXPECTED_FIELD, name);
+	}
+	std::size_t len = 0;
+	const char* s = lua_tolstring(L, -1, &len);
+	std::string out(s, len);
+	lua_pop(L, 1);
+	return out;
+}
+
 bool copy_string_list(lua_State* L, int index, std::vector<std::string>& out)
 {
 	index = absindex(L, index);
