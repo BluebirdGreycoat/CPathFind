@@ -4,12 +4,15 @@
 #include <boost/dll/runtime_symbol_info.hpp>
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <ctime>
+#include <iterator>
 #include <ostream>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -17,20 +20,70 @@
 namespace cpp {
 namespace {
 
+enum : unsigned {
+	kLogTotal = 1,
+	kLogPerSec = 2,
+	kLogPerJob = 4,
+};
+
+struct LogField {
+	std::uint32_t LogMetrics::* member;
+	const char* name;
+	unsigned flags;
+};
+
+constexpr LogField kLogFields[] = {
+	{&LogMetrics::blocks_ingested, "blocks_ingested", kLogTotal | kLogPerSec},
+	{&LogMetrics::jobs, "jobs", kLogTotal | kLogPerSec},
+	{&LogMetrics::mapblocks, "mapblocks", kLogTotal | kLogPerJob},
+	{&LogMetrics::parks, "parks", kLogTotal | kLogPerJob},
+	{&LogMetrics::need, "need", kLogTotal | kLogPerJob},
+	{&LogMetrics::ms, "ms", kLogTotal | kLogPerJob},
+	{&LogMetrics::work_ms, "work_ms", kLogTotal | kLogPerJob},
+	{&LogMetrics::hits, "hits", kLogTotal | kLogPerJob},
+	{&LogMetrics::misses, "misses", kLogTotal | kLogPerJob},
+	{&LogMetrics::cache_hits, "cache_hits", kLogTotal | kLogPerJob},
+	{&LogMetrics::cache_misses, "cache_misses", kLogTotal | kLogPerJob},
+	{&LogMetrics::last_hits, "last_hits", kLogTotal | kLogPerJob},
+	{&LogMetrics::open, "open", kLogTotal | kLogPerJob},
+	{&LogMetrics::closed, "closed", kLogTotal | kLogPerJob},
+	{&LogMetrics::heap, "heap", kLogTotal | kLogPerJob},
+	{&LogMetrics::expansions, "expansions",
+		kLogTotal | kLogPerSec | kLogPerJob},
+	{&LogMetrics::path_len, "path_len", kLogTotal | kLogPerJob},
+	{&LogMetrics::scanned, "scanned", kLogTotal | kLogPerSec | kLogPerJob},
+	{&LogMetrics::matches, "matches", kLogTotal | kLogPerSec | kLogPerJob},
+	{&LogMetrics::skipped, "skipped", kLogTotal | kLogPerJob},
+	{&LogMetrics::clusters, "clusters", kLogTotal | kLogPerJob},
+	{&LogMetrics::candidates, "candidates", kLogTotal | kLogPerJob},
+};
+
 const char* message_name(LogMessage msg)
 {
 	switch (msg) {
 	case LogMessage::BlocksIngested:
 		return "BlocksIngested";
+	case LogMessage::JobComplete:
+		return "JobComplete";
 	}
 	return "Unknown";
 }
 
 void append_metrics(std::ostream& os, const LogMetrics& m)
 {
-	if (m.blocks_ingested != 0) {
-		os << "  blocks_ingested=" << m.blocks_ingested;
+	for (const auto& f : kLogFields) {
+		const std::uint32_t v = m.*(f.member);
+		if (v != 0) {
+			os << "  " << f.name << "=" << v;
+		}
 	}
+}
+
+void append_rate(std::ostream& os, const char* name, double value)
+{
+	char buf[32];
+	std::snprintf(buf, sizeof(buf), "%.3f", value);
+	os << "  " << name << "=" << buf;
 }
 
 void append_wall(std::ostream& os,
@@ -54,6 +107,20 @@ void append_wall(std::ostream& os,
 }
 
 } // namespace
+
+void apply_log_metric(LogMetrics* m, std::string_view key,
+	std::uint32_t value)
+{
+	if (!m) {
+		return;
+	}
+	for (const auto& f : kLogFields) {
+		if (key == f.name) {
+			m->*(f.member) = value;
+			return;
+		}
+	}
+}
 
 std::string default_log_path()
 {
@@ -139,22 +206,45 @@ void Logger::emit(std::vector<Entry> batch,
 	std::chrono::steady_clock::duration elapsed)
 {
 	std::ostringstream os;
-	std::uint64_t blocks = 0;
+	std::uint64_t sum[std::size(kLogFields)] {};
 	for (const auto& e : batch) {
 		append_wall(os, e.wall);
 		os << "  " << message_name(e.message);
 		append_metrics(os, e.metrics);
 		os << '\n';
-		blocks += e.metrics.blocks_ingested;
+		for (std::size_t i = 0; i < std::size(kLogFields); ++i) {
+			sum[i] += e.metrics.*(kLogFields[i].member);
+		}
 	}
 	append_wall(os, std::chrono::system_clock::now());
-	os << "  flush  blocks_ingested=" << blocks;
+	os << "  flush";
+	std::uint64_t jobs = 0;
+	for (std::size_t i = 0; i < std::size(kLogFields); ++i) {
+		if (kLogFields[i].member == &LogMetrics::jobs) {
+			jobs = sum[i];
+			break;
+		}
+	}
 	const double secs = std::chrono::duration<double>(elapsed).count();
-	if (secs > 0.0) {
-		char rate[32];
-		std::snprintf(rate, sizeof(rate), "%.3f",
-			static_cast<double>(blocks) / secs);
-		os << "  blocks_ingested_per_sec=" << rate;
+	for (std::size_t i = 0; i < std::size(kLogFields); ++i) {
+		const auto& f = kLogFields[i];
+		if (sum[i] == 0) {
+			continue;
+		}
+		if (f.flags & kLogTotal) {
+			os << "  " << f.name << "=" << sum[i];
+		}
+		if ((f.flags & kLogPerSec) && secs > 0.0) {
+			char name[64];
+			std::snprintf(name, sizeof(name), "%s_per_sec", f.name);
+			append_rate(os, name, static_cast<double>(sum[i]) / secs);
+		}
+		if ((f.flags & kLogPerJob) && jobs > 0) {
+			char name[64];
+			std::snprintf(name, sizeof(name), "%s_per_job", f.name);
+			append_rate(os, name, static_cast<double>(sum[i])
+				/ static_cast<double>(jobs));
+		}
 	}
 	os << '\n';
 	const std::string text = os.str();

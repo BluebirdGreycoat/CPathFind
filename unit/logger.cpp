@@ -71,3 +71,49 @@ BOOST_AUTO_TEST_CASE(logger_flush_at_count)
 			!= std::string::npos);
 	}
 }
+
+BOOST_AUTO_TEST_CASE(logger_job_complete_flush)
+{
+	TempLog tmp("cpathfind_logger_jobs.log");
+	{
+		cpp::Logger log(tmp.path.string());
+		cpp::LogMetrics a;
+		a.jobs = 1;
+		a.mapblocks = 4;
+		a.ms = 100;
+		a.scanned = 50;
+		a.expansions = 20;
+		log.write(cpp::LogMessage::JobComplete, a);
+		cpp::LogMetrics b;
+		b.jobs = 1;
+		b.mapblocks = 6;
+		b.ms = 300;
+		b.scanned = 150;
+		b.expansions = 80;
+		log.write(cpp::LogMessage::JobComplete, b);
+	}
+	const std::string text = slurp(tmp.path);
+	BOOST_TEST(text.find("JobComplete") != std::string::npos);
+	BOOST_TEST(text.find("flush  jobs=2") != std::string::npos);
+	BOOST_TEST(text.find("jobs_per_sec=") != std::string::npos);
+	BOOST_TEST(text.find("mapblocks=10") != std::string::npos);
+	BOOST_TEST(text.find("mapblocks_per_job=5.000") != std::string::npos);
+	BOOST_TEST(text.find("ms=400") != std::string::npos);
+	BOOST_TEST(text.find("ms_per_job=200.000") != std::string::npos);
+	BOOST_TEST(text.find("scanned=200") != std::string::npos);
+	BOOST_TEST(text.find("scanned_per_sec=") != std::string::npos);
+	BOOST_TEST(text.find("scanned_per_job=100.000") != std::string::npos);
+	BOOST_TEST(text.find("expansions=100") != std::string::npos);
+	BOOST_TEST(text.find("expansions_per_job=50.000") != std::string::npos);
+}
+
+BOOST_AUTO_TEST_CASE(apply_log_metric_maps_stats_keys)
+{
+	cpp::LogMetrics m;
+	cpp::apply_log_metric(&m, "mapblocks", 3);
+	cpp::apply_log_metric(&m, "work_ms", 12);
+	cpp::apply_log_metric(&m, "unknown", 9);
+	BOOST_TEST(m.mapblocks == 3);
+	BOOST_TEST(m.work_ms == 12);
+	BOOST_TEST(m.jobs == 0);
+}

@@ -217,10 +217,11 @@ are dropped (default **1800**, 30 minutes). Values below 60 are raised to
 cpathfind.MAPCACHE_TIMEOUT = 1800
 ```
 
-Native health metrics (mapblock ingest counts, later job stats) go to
-`cpathfind.log` beside `cpathfind.so`. Override the path with
-`cpathfind.LOG_OUTPUT`. Empty or unset keeps the default. Changing it
-takes effect on the next restart.
+Native health metrics (mapblock ingest counts and completed map-job
+stats) go to `cpathfind.log` beside `cpathfind.so`. Override the path
+with `cpathfind.LOG_OUTPUT`. Empty or unset keeps the default. Changing
+it takes effect on the next restart. Each flush line totals those
+counters and adds per-second and per-job rates where they make sense.
 
 ```
 cpathfind.LOG_OUTPUT = /var/log/cpathfind.log
