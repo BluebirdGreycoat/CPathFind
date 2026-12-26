@@ -24,6 +24,9 @@ enum : unsigned {
 	kLogTotal = 1,
 	kLogPerSec = 2,
 	kLogPerJob = 4,
+	// Snapshot / high-water: print the last posted value in the
+	// flush summary, not the sum of every line in the window.
+	kLogGauge = 8,
 };
 
 struct LogField {
@@ -34,6 +37,20 @@ struct LogField {
 
 constexpr LogField kLogFields[] = {
 	{&LogMetrics::blocks_ingested, "blocks_ingested", kLogTotal | kLogPerSec},
+	{&LogMetrics::blocks_dropped, "blocks_dropped", kLogTotal | kLogPerSec},
+	{&LogMetrics::blocks_evicted, "blocks_evicted", kLogTotal | kLogPerSec},
+	{&LogMetrics::blocks_refreshed, "blocks_refreshed", kLogTotal | kLogPerSec},
+	{&LogMetrics::lifetime_pushes, "lifetime_pushes", kLogGauge},
+	{&LogMetrics::lifetime_drops, "lifetime_drops", kLogGauge},
+	{&LogMetrics::lifetime_evictions, "lifetime_evictions", kLogGauge},
+	{&LogMetrics::lifetime_refreshes, "lifetime_refreshes", kLogGauge},
+	{&LogMetrics::lifetime_pull_hits, "lifetime_pull_hits", kLogGauge},
+	{&LogMetrics::lifetime_pull_misses, "lifetime_pull_misses", kLogGauge},
+	{&LogMetrics::blocks_cached, "blocks_cached", kLogGauge},
+	{&LogMetrics::blocks_high_water, "blocks_high_water", kLogGauge},
+	{&LogMetrics::extras_cached, "extras_cached", kLogGauge},
+	{&LogMetrics::janitor_pending, "janitor_pending", kLogGauge},
+	{&LogMetrics::janitor_inflight, "janitor_inflight", kLogGauge},
 	{&LogMetrics::jobs, "jobs", kLogTotal | kLogPerSec},
 	{&LogMetrics::mapblocks, "mapblocks", kLogTotal | kLogPerJob},
 	{&LogMetrics::parks, "parks", kLogTotal | kLogPerJob},
@@ -63,6 +80,10 @@ const char* message_name(LogMessage msg)
 	switch (msg) {
 	case LogMessage::BlocksIngested:
 		return "BlocksIngested";
+	case LogMessage::BlocksDropped:
+		return "BlocksDropped";
+	case LogMessage::BlocksEvicted:
+		return "BlocksEvicted";
 	case LogMessage::JobComplete:
 		return "JobComplete";
 	}
@@ -207,13 +228,16 @@ void Logger::emit(std::vector<Entry> batch,
 {
 	std::ostringstream os;
 	std::uint64_t sum[std::size(kLogFields)] {};
+	std::uint32_t last[std::size(kLogFields)] {};
 	for (const auto& e : batch) {
 		append_wall(os, e.wall);
 		os << "  " << message_name(e.message);
 		append_metrics(os, e.metrics);
 		os << '\n';
 		for (std::size_t i = 0; i < std::size(kLogFields); ++i) {
-			sum[i] += e.metrics.*(kLogFields[i].member);
+			const std::uint32_t v = e.metrics.*(kLogFields[i].member);
+			sum[i] += v;
+			last[i] = v;
 		}
 	}
 	append_wall(os, std::chrono::system_clock::now());
@@ -228,6 +252,12 @@ void Logger::emit(std::vector<Entry> batch,
 	const double secs = std::chrono::duration<double>(elapsed).count();
 	for (std::size_t i = 0; i < std::size(kLogFields); ++i) {
 		const auto& f = kLogFields[i];
+		if (f.flags & kLogGauge) {
+			if (last[i] != 0) {
+				os << "  " << f.name << "=" << last[i];
+			}
+			continue;
+		}
 		if (sum[i] == 0) {
 			continue;
 		}

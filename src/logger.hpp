@@ -19,11 +19,27 @@ constexpr auto kLogFlushInterval = std::chrono::seconds(60);
 
 enum class LogMessage : std::uint8_t {
 	BlocksIngested,
+	BlocksDropped,
+	BlocksEvicted,
 	JobComplete,
 };
 
 struct LogMetrics {
 	std::uint32_t blocks_ingested = 0;
+	std::uint32_t blocks_dropped = 0;
+	std::uint32_t blocks_evicted = 0;
+	std::uint32_t blocks_refreshed = 0;
+	std::uint32_t lifetime_pushes = 0;
+	std::uint32_t lifetime_drops = 0;
+	std::uint32_t lifetime_evictions = 0;
+	std::uint32_t lifetime_refreshes = 0;
+	std::uint32_t lifetime_pull_hits = 0;
+	std::uint32_t lifetime_pull_misses = 0;
+	std::uint32_t blocks_cached = 0;
+	std::uint32_t blocks_high_water = 0;
+	std::uint32_t extras_cached = 0;
+	std::uint32_t janitor_pending = 0;
+	std::uint32_t janitor_inflight = 0;
 	std::uint32_t jobs = 0;
 	std::uint32_t mapblocks = 0;
 	std::uint32_t parks = 0;
