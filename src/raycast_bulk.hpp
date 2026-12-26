@@ -140,36 +140,6 @@ enum class OccupancyGrid : unsigned char {
 	On,
 };
 
-namespace detail {
-
-template<typename Occupancy>
-bool snap_occludes(WorldPos pos, const MapBlock* blk,
-	const MapBlockExtra* extra, Vec3f orig, Vec3f dest, Occupancy occ)
-{
-	if (!blk) {
-		return true;
-	}
-	if (extra != nullptr) {
-		if (extra->class_bits == 0) {
-			return false;
-		}
-		const auto idx = static_cast<std::size_t>(
-			occupancy_index(pos.x, pos.y, pos.z));
-		const std::uint8_t c = extra->occupancy[idx];
-		if (c == static_cast<std::uint8_t>(VoxelClass::Skip)) {
-			return false;
-		}
-		if (c == static_cast<std::uint8_t>(VoxelClass::Solid)) {
-			return true;
-		}
-	}
-	const MapNode& node = blk->node(
-		world_local(pos.x), world_local(pos.y), world_local(pos.z));
-	return voxel_occludes(pos, node, orig, dest, occ);
-}
-
-} // namespace detail
-
 // Bulk LOS is scalar Amanatides-Woo per live ray. Extra class bytes
 // skip occ() on Skip/Solid; Custom still slabs. SIMD DDA does not
 // fit this scan.

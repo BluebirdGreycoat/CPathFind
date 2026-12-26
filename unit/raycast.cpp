@@ -4,8 +4,10 @@
 #include "cid_boxes.hpp"
 #include "face_rays.hpp"
 #include "fake_blocks.hpp"
+#include "occupancy_grid.hpp"
 #include "raycast.hpp"
 #include "raycast_bulk.hpp"
+#include "raycast_nested.hpp"
 
 #include <cstdint>
 #include <cstddef>
@@ -29,7 +31,9 @@ using cpp::raycast::fold_ray_vis;
 using cpp::raycast::for_each_block_on_segment;
 using cpp::raycast::kFaceRayOutset;
 using cpp::raycast::ray_clear;
+using cpp::raycast::ray_clear_grid;
 using cpp::raycast::ray_clear_many;
+using cpp::raycast::ray_clear_nested;
 using cpp::rotate_collision_boxes;
 using test::FakeBlocks;
 using test::P;
@@ -164,6 +168,32 @@ void check_extra_matches_live_orig(FakeBlocks& b,
 	const auto extra = vis_many_orig(b, origins, dest, skip,
 		OccupancyGrid::On);
 	BOOST_TEST(extra == live);
+}
+
+void check_nested_matches(FakeBlocks& b, WorldPos src, Vec3f dest)
+{
+	auto get_blk = [&](cpp::BlockPos bp) { return b.get(bp); };
+	const Vec3f orig = node_center(src.x, src.y, src.z);
+	const bool live = ray_clear(orig, dest, src, get_blk, TestOcc {});
+	install_test_occupancy(b);
+	auto get = [&](cpp::BlockPos bp) { return b.snap(bp); };
+	const bool grid = ray_clear_grid(orig, dest, &src, get, TestOcc {});
+	const bool nested = ray_clear_nested(orig, dest, &src, get, TestOcc {});
+	BOOST_TEST(grid == live);
+	BOOST_TEST(nested == live);
+}
+
+void check_nested_matches_orig(FakeBlocks& b, Vec3f orig, Vec3f dest,
+	WorldPos skip)
+{
+	auto get_blk = [&](cpp::BlockPos bp) { return b.get(bp); };
+	const bool live = ray_clear(orig, dest, skip, get_blk, TestOcc {});
+	install_test_occupancy(b);
+	auto get = [&](cpp::BlockPos bp) { return b.snap(bp); };
+	const bool grid = ray_clear_grid(orig, dest, &skip, get, TestOcc {});
+	const bool nested = ray_clear_nested(orig, dest, &skip, get, TestOcc {});
+	BOOST_TEST(grid == live);
+	BOOST_TEST(nested == live);
 }
 
 } // namespace
@@ -517,4 +547,170 @@ BOOST_AUTO_TEST_CASE(extra_occupancy_matches_live_occ)
 	const auto live = vis_many(b, sources, dest, OccupancyGrid::Off);
 	const auto extra = vis_many(b, sources, dest, OccupancyGrid::On);
 	BOOST_TEST(extra == live);
+}
+
+BOOST_AUTO_TEST_CASE(nested_matches_live_air_and_solid)
+{
+	FakeBlocks b;
+	fill_air(b, P(-2, 0, 0), P(5, 0, 0));
+	check_nested_matches(b, P(0, 0, 0), Vec3f { 5.f, 0.f, 0.f });
+	b.set(P(2, 0, 0), kSolid);
+	check_nested_matches(b, P(0, 0, 0), Vec3f { 5.f, 0.f, 0.f });
+}
+
+BOOST_AUTO_TEST_CASE(nested_matches_live_slab_and_stair)
+{
+	FakeBlocks b;
+	fill_air(b, P(0, 0, -1), P(4, 0, 0));
+	b.set(P(2, 0, 0), kSlab);
+	check_nested_matches_orig(b, Vec3f { 0.f, 0.25f, 0.f },
+		Vec3f { 4.f, 0.25f, 0.f }, P(0, 0, 0));
+	check_nested_matches_orig(b, Vec3f { 0.f, -0.25f, 0.f },
+		Vec3f { 4.f, -0.25f, 0.f }, P(0, 0, 0));
+	b.set(P(2, 0, 0), kStair, 0);
+	check_nested_matches_orig(b, Vec3f { 0.f, 0.25f, -0.25f },
+		Vec3f { 4.f, 0.25f, -0.25f }, P(0, 0, 0));
+}
+
+BOOST_AUTO_TEST_CASE(nested_matches_live_skip_start)
+{
+	FakeBlocks b;
+	fill_air(b, P(0, 0, 0), P(3, 0, 0));
+	b.set(P(0, 0, 0), kSolid);
+	check_nested_matches(b, P(0, 0, 0), Vec3f { 3.f, 0.f, 0.f });
+}
+
+BOOST_AUTO_TEST_CASE(nested_missing_block_occludes)
+{
+	FakeBlocks b;
+	b.set(P(0, 0, 0), kAir);
+	install_test_occupancy(b);
+	auto get = [&](cpp::BlockPos bp) { return b.snap(bp); };
+	const Vec3f orig = node_center(0, 0, 0);
+	const WorldPos skip = P(0, 0, 0);
+	BOOST_TEST(!ray_clear_nested(orig, Vec3f { 20.f, 0.f, 0.f }, &skip, get,
+		TestOcc {}));
+	BOOST_TEST(!ray_clear_grid(orig, Vec3f { 20.f, 0.f, 0.f }, &skip, get,
+		TestOcc {}));
+}
+
+BOOST_AUTO_TEST_CASE(nested_mixed_2cube_air_corridor_is_clear)
+{
+	FakeBlocks b;
+	fill_air(b, P(-2, -1, -1), P(4, 2, 2));
+	for (int z = 0; z <= 1; ++z) {
+		for (int y = 0; y <= 1; ++y) {
+			for (int x = 0; x <= 1; ++x) {
+				if (y == 0 && z == 0) {
+					continue;
+				}
+				b.set(P(x, y, z), kSolid);
+			}
+		}
+	}
+	check_nested_matches(b, P(-2, 0, 0), Vec3f { 3.f, 0.f, 0.f });
+	install_test_occupancy(b);
+	auto get = [&](cpp::BlockPos bp) { return b.snap(bp); };
+	const WorldPos src = P(-2, 0, 0);
+	BOOST_TEST(ray_clear_nested(node_center(-2, 0, 0), Vec3f { 3.f, 0.f, 0.f },
+		&src, get, TestOcc {}));
+}
+
+BOOST_AUTO_TEST_CASE(nested_closed_4cube_occludes)
+{
+	FakeBlocks b;
+	fill_air(b, P(-2, 0, 0), P(8, 3, 3));
+	for (int z = 0; z <= 3; ++z) {
+		for (int y = 0; y <= 3; ++y) {
+			for (int x = 0; x <= 3; ++x) {
+				b.set(P(x, y, z), kSolid);
+			}
+		}
+	}
+	check_nested_matches(b, P(-2, 0, 0), Vec3f { 8.f, 0.f, 0.f });
+	install_test_occupancy(b);
+	auto get = [&](cpp::BlockPos bp) { return b.snap(bp); };
+	const WorldPos src = P(-2, 0, 0);
+	BOOST_TEST(!ray_clear_nested(node_center(-2, 0, 0),
+		Vec3f { 8.f, 0.f, 0.f }, &src, get, TestOcc {}));
+}
+
+BOOST_AUTO_TEST_CASE(nested_skip_in_closed_then_occludes)
+{
+	FakeBlocks b;
+	fill_air(b, P(0, 0, 0), P(8, 3, 3));
+	for (int z = 0; z <= 3; ++z) {
+		for (int y = 0; y <= 3; ++y) {
+			for (int x = 0; x <= 3; ++x) {
+				b.set(P(x, y, z), kSolid);
+			}
+		}
+	}
+	check_nested_matches(b, P(0, 0, 0), Vec3f { 8.f, 0.f, 0.f });
+}
+
+BOOST_AUTO_TEST_CASE(nested_negative_axis_closed_occludes)
+{
+	FakeBlocks b;
+	fill_air(b, P(-4, 0, 0), P(8, 3, 3));
+	for (int z = 0; z <= 3; ++z) {
+		for (int y = 0; y <= 3; ++y) {
+			for (int x = 0; x <= 3; ++x) {
+				b.set(P(x, y, z), kSolid);
+			}
+		}
+	}
+	check_nested_matches(b, P(8, 0, 0), Vec3f { -4.f, 0.f, 0.f });
+	install_test_occupancy(b);
+	auto get = [&](cpp::BlockPos bp) { return b.snap(bp); };
+	const WorldPos src = P(8, 0, 0);
+	BOOST_TEST(!ray_clear_nested(node_center(8, 0, 0),
+		Vec3f { -4.f, 0.f, 0.f }, &src, get, TestOcc {}));
+}
+
+BOOST_AUTO_TEST_CASE(nested_negative_axis_mixed_corridor_is_clear)
+{
+	FakeBlocks b;
+	fill_air(b, P(-2, -1, -1), P(4, 2, 2));
+	for (int z = 0; z <= 1; ++z) {
+		for (int y = 0; y <= 1; ++y) {
+			for (int x = 0; x <= 1; ++x) {
+				if (y == 0 && z == 0) {
+					continue;
+				}
+				b.set(P(x, y, z), kSolid);
+			}
+		}
+	}
+	check_nested_matches(b, P(4, 0, 0), Vec3f { -2.f, 0.f, 0.f });
+}
+
+BOOST_AUTO_TEST_CASE(nested_extra_null_matches_live)
+{
+	FakeBlocks b;
+	fill_air(b, P(0, 0, 0), P(5, 0, 0));
+	b.set(P(2, 0, 0), kSolid);
+	auto get_blk = [&](cpp::BlockPos bp) { return b.get(bp); };
+	auto get = [&](cpp::BlockPos bp) { return b.snap(bp); };
+	const WorldPos src = P(0, 0, 0);
+	const Vec3f orig = node_center(0, 0, 0);
+	const Vec3f dest { 5.f, 0.f, 0.f };
+	const bool live = ray_clear(orig, dest, src, get_blk, TestOcc {});
+	BOOST_TEST(!live);
+	BOOST_TEST(ray_clear_nested(orig, dest, &src, get, TestOcc {}) == live);
+	BOOST_TEST(ray_clear_grid(orig, dest, &src, get, TestOcc {}) == live);
+}
+
+// Crossing a 4-cell +Y face when x sits on a node +0.5 plane: voxel_axis
+// of the exact face would jump to x+1 still inside the 4-cell. That
+// neighbor may be solid while node DDA stays in x. skip_open keeps the
+// node DDA sequence so nested matches.
+BOOST_AUTO_TEST_CASE(nested_enter_nudge_plus_face_stays_on_path)
+{
+	FakeBlocks b;
+	fill_air(b, P(40, 20, 60), P(80, 46, 65));
+	b.set(P(58, 36, 63), kSolid);
+	const Vec3f orig { 80.f, 22.f, 65.f };
+	const Vec3f dest { 40.f, 46.f, 62.f };
+	check_nested_matches_orig(b, orig, dest, P(80, 22, 65));
 }
