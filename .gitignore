@@ -25,6 +25,7 @@ Makefile~
 *.so
 *.o
 *.d
+a.out
 host_probe
 vmanip_layout.hpp
 unit/unit_tests
