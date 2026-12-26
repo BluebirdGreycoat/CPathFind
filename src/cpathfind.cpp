@@ -19,6 +19,7 @@ extern "C" {
 #include "find_walkable_surfaces.hpp"
 #include "find_visible_from.hpp"
 #include "library.hpp"
+#include "logger.hpp"
 #include "map_ingest.hpp"
 #include "map_manager.hpp"
 #include "vmanip.hpp"
@@ -27,7 +28,6 @@ extern "C" {
 #include "macro_common.hpp"
 
 #include <chrono>
-#include <cmath>
 #include <cstdint>
 #include <limits>
 #include <memory>
@@ -38,28 +38,26 @@ extern "C" {
 
 static int l_initialize(lua_State* L)
 {
-	auto src = cpp::parse_cid_info(L, 3);
+	using cpp::lua::optional_string;
+	using cpp::lua::optional_u32;
+	luaL_checktype(L, 1, LUA_TTABLE);
 
-	std::size_t n = cpp::kWorkerThreadCount;
-	if (lua_gettop(L) >= 1 && lua_isnumber(L, 1)) {
-		const lua_Number v = lua_tonumber(L, 1);
-		if (v >= 1.0 && v == std::floor(v)
-				&& v <= static_cast<lua_Number>(
-					std::numeric_limits<std::size_t>::max())) {
-			n = static_cast<std::size_t>(v);
-		}
-	}
-	std::chrono::seconds timeout = cpp::kDefaultEvictAge;
-	if (lua_gettop(L) >= 2 && lua_isnumber(L, 2)) {
-		const lua_Number v = lua_tonumber(L, 2);
-		if (v >= 0.0 && v == std::floor(v)
-				&& v <= static_cast<lua_Number>(
-					std::numeric_limits<std::int64_t>::max())) {
-			timeout = std::chrono::seconds(
-				static_cast<std::int64_t>(v));
-		}
-	}
-	cpp::init_library(n, timeout, std::move(*src));
+	lua_getfield(L, 1, "cid");
+	auto src = cpp::parse_cid_info(L, -1);
+	lua_pop(L, 1);
+
+	cpp::LibraryInit init;
+	init.thread_count = optional_u32(L, 1, "thread_count",
+		static_cast<std::uint32_t>(cpp::kWorkerThreadCount), 1,
+		std::numeric_limits<std::uint32_t>::max());
+	const auto timeout_s = optional_u32(L, 1, "timeout",
+		static_cast<std::uint32_t>(std::chrono::seconds(
+			cpp::kDefaultEvictAge).count()),
+		0, std::numeric_limits<std::uint32_t>::max());
+	init.evict_age = std::chrono::seconds(timeout_s);
+	init.log_output = optional_string(L, 1, "log_output");
+	init.cid = std::move(src);
+	cpp::init_library(std::move(init));
 	lua_pushboolean(L, 1);
 	return 1;
 }
@@ -99,6 +97,9 @@ static int l_poll(lua_State* L)
 		lua_createtable(L, 0, 0);
 		lua_setfield(L, -2, "results");
 		return 1;
+	}
+	if (cpp::Logger* log = cpp::Logger::try_instance()) {
+		log->maybe_flush();
 	}
 	const std::vector<cpp::NeedRegion> regions =
 		cpp::MapIngest::instance().regions();

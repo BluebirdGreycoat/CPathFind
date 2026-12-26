@@ -15,3 +15,7 @@ cpathfind.THREAD_COUNT (pathfinding worker thread count) int 2 1
 # on the next Host Game (or process restart). Default 1800 (30 minutes);
 # minimum 60.
 cpathfind.MAPCACHE_TIMEOUT (map cache unused-block timeout in seconds) int 1800 60
+
+# Health log file path. Read when the library initializes. Empty means
+# cpathfind.log in the same directory as cpathfind.so.
+cpathfind.LOG_OUTPUT (native health log file path) string ""

@@ -8,6 +8,7 @@ extern "C" {
 }
 
 #include "map_manager.hpp"
+#include "logger.hpp"
 #include "map_ingest.hpp"
 #include "map_janitor.hpp"
 #include "l_utils.hpp"
@@ -17,6 +18,7 @@ extern "C" {
 #include <array>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <memory>
 #include <span>
@@ -153,6 +155,11 @@ void MapManager::push_blocks(std::vector<MapBlockPush> blocks)
 	}
 	if (MapIngest* ingest = MapIngest::try_instance()) {
 		ingest->on_pushed(pushed);
+	}
+	if (!pushed.empty()) {
+		LogMetrics m;
+		m.blocks_ingested = static_cast<std::uint32_t>(pushed.size());
+		write_log(LogMessage::BlocksIngested, m);
 	}
 	kick_map_janitor();
 }

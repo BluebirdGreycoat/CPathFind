@@ -7,6 +7,8 @@
 -- Worker pool size is cpathfind.THREAD_COUNT (default 2), read at initialize.
 -- Map-cache unused-block age is cpathfind.MAPCACHE_TIMEOUT (default 1800
 -- seconds), read at initialize.
+-- Health log path is cpathfind.LOG_OUTPUT, read at initialize. Empty
+-- means cpathfind.log beside the .so.
 
 local BUILD_PATH_KEYS = {
 	"ENGINE_ROOT",
@@ -94,6 +96,18 @@ local function mapcache_timeout()
 	return n
 end
 
+local function log_output()
+	local raw = minetest.settings:get("cpathfind.LOG_OUTPUT")
+	if type(raw) ~= "string" then
+		return nil
+	end
+	raw = raw:match("^%s*(.-)%s*$")
+	if raw == "" then
+		return nil
+	end
+	return raw
+end
+
 function cpathfind.initialize()
 	local native = cpathfind.native
 	if not native then
@@ -101,9 +115,18 @@ function cpathfind.initialize()
 	end
 	local n = worker_thread_count()
 	local timeout = mapcache_timeout()
+	local log_path = log_output()
 	minetest.log("action", "[cpathfind] worker thread count: " .. n)
 	minetest.log("action", "[cpathfind] map cache timeout: " .. timeout .. "s")
-	return native.initialize(n, timeout, cpathfind.build_cid_info())
+	if log_path then
+		minetest.log("action", "[cpathfind] log output: " .. log_path)
+	end
+	return native.initialize({
+		thread_count = n,
+		timeout = timeout,
+		cid = cpathfind.build_cid_info(),
+		log_output = log_path,
+	})
 end
 
 function cpathfind.shutdown()

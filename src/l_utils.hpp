@@ -31,6 +31,9 @@ Vec3f check_named_vec3f(lua_State* L, int table, const char* name);
 
 bool optional_bool(lua_State* L, int table, const char* name, bool def);
 
+// Nil/missing yields empty. Wrong type raises.
+std::string optional_string(lua_State* L, int table, const char* name);
+
 // String or dense 1-based string array at index. False on any other
 // type (including nil) or a non-string array slot. Does not luaL_error;
 // find-nodes jobs report that as stats.error "API misuse".
