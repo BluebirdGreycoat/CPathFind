@@ -185,21 +185,21 @@ void MapManager::push_blocks(std::vector<MapBlockPush> blocks)
 				stats_.lifetime_refreshes++;
 				forget_extra(it->second);
 			}
+
 			item.block->set_generation(next_generation_++);
 			pushed.push_back(item.pos);
 			stats_.lifetime_pushes++;
+
 			MapBlockEntry entry;
-			entry.block = std::shared_ptr<const MapBlock>(
-				std::move(item.block));
+			entry.block = std::shared_ptr<const MapBlock>(std::move(item.block));
 			entry.last_pull = now;
-			janitor_pending_.push_back(JanitorItem {
-				item.pos, entry.block });
+
+			janitor_pending_.push_back(JanitorItem {item.pos, entry.block});
 			blocks_[item.pos] = std::move(entry);
 		}
 		note_high_water();
 		if (!pushed.empty()) {
-			log.blocks_ingested = static_cast<std::uint32_t>(
-				pushed.size());
+			log.blocks_ingested = static_cast<std::uint32_t>(pushed.size());
 			log.blocks_refreshed = refreshed;
 			fill_cache_metrics(&log);
 			do_log = true;
