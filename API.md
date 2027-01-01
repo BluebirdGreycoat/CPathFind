@@ -654,6 +654,13 @@ cpathfind.bulk_raycast({
 }, on_done, userdata)
 ```
 
+```lua
+cpathfind.bulk_raycast({
+	position = {x = 0, y = 1.5, z = 0},
+	rays = {dx1, dy1, dz1, dist1, dx2, dy2, dz2, dist2},
+}, on_done, userdata)
+```
+
 Trace many rays at once. Walkable nodes block. Non-walkable nodes
 (air, plants, liquids) do not. Custom collision boxes only block if the
 ray hits a box; a miss passes through. Connected nodeboxes use `fixed`
@@ -662,22 +669,24 @@ only. The start node is occupancy-tested.
 `rays` is a dense 1-based number array. Length must be a multiple of the
 stride. Packing depends on which args you set (`position` is a `{x, y,
 z}` float origin for every ray; `distance` is a shared Euclidean max in
-node units):
+node units; omit `distance` to pack a per-ray max at the end of each
+ray):
 
 - omit `position`, set `distance` — stride 6: `x, y, z, dx, dy, dz`
 - set `position`, set `distance` — stride 3: `dx, dy, dz`
+- omit `position`, omit `distance` — stride 7: `x, y, z, dx, dy, dz, d`
+- set `position`, omit `distance` — stride 4: `dx, dy, dz, d`
 
-`distance` is required. Omitting it to pack a per-ray max in `rays` is
-not available yet. An empty `rays` list succeeds with
-`result.distances = {}`.
+A packed per-ray `d` must be finite and `> 0`. An empty `rays` list
+succeeds with `result.distances = {}`.
 
-`result` is `nil` on API misuse (number of rays times `distance` over
-150000000), otherwise a table of named fields:
+`result` is `nil` on API misuse (sum of max travels over 150000000),
+otherwise a table of named fields:
 
 - `distances`: a dense 1-based array field, one entry per input ray, in
   the same order. Index `i` is the ray id. `#result.distances` equals
   the number of rays. A miss is any value `< 0` , including reaching
-  `distance` with no collider. Hitting exactly at `distance` is a hit.
+  that ray's max with no collider. Hitting exactly at the max is a hit.
   A hit at the origin is `0`. For `d >= 0`, the hit position is
   `start + (dir / |dir|) * d`. With `position`, `start` is that point.
   If you already passed a unit direction, that is `start + dir * d`.
@@ -691,7 +700,7 @@ is `nil`.
 | --- | --- | --- |
 | `rays` | required | dense number array; stride and packing as above |
 | `position` | omit | `{x, y, z}` float shared origin |
-| `distance` | required | max Euclidean travel, finite and `> 0` |
+| `distance` | omit | shared max Euclidean travel, finite and `> 0`. Omit to pack a per-ray max in `rays`. |
 
 # Map cache
 

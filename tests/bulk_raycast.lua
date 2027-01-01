@@ -67,11 +67,11 @@ if not cpathfind.bulk_raycast_test then
 				rays[#rays + 1] = look.x
 				rays[#rays + 1] = look.y
 				rays[#rays + 1] = look.z
+				rays[#rays + 1] = distance
 			end
 			local job_id, err = cpathfind.bulk_raycast({
 				position = eye,
 				rays = rays,
-				distance = distance,
 			}, callback, name)
 			if not job_id then
 				return false, err or "cpathfind: worker unavailable."
