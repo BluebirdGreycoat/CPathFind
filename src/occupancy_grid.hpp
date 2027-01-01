@@ -147,6 +147,34 @@ bool snap_occludes(WorldPos pos, const MapBlock* blk,
 	return voxel_occludes(pos, node, orig, dest, occ);
 }
 
+template<typename Occupancy>
+bool snap_hit(WorldPos pos, const MapBlock* blk,
+	const MapBlockExtra* extra, Vec3f orig, Vec3f dest, Occupancy occ,
+	float* t_hit)
+{
+	if (!blk) {
+		return false;
+	}
+	if (extra != nullptr) {
+		if (extra->class_bits == 0) {
+			return false;
+		}
+		const auto idx = static_cast<std::size_t>(
+			occupancy_index(pos.x, pos.y, pos.z));
+		const std::uint8_t c = extra->occupancy[idx];
+		if (c == static_cast<std::uint8_t>(VoxelClass::Skip)) {
+			return false;
+		}
+		if (c == static_cast<std::uint8_t>(VoxelClass::Solid)) {
+			return aabb_intersect_segment(orig, dest,
+				node_cube(pos.x, pos.y, pos.z), t_hit);
+		}
+	}
+	const MapNode& node = blk->node(
+		world_local(pos.x), world_local(pos.y), world_local(pos.z));
+	return voxel_hit(pos, node, orig, dest, occ, t_hit);
+}
+
 } // namespace detail
 
 } // namespace raycast

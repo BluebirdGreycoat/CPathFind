@@ -9,12 +9,14 @@
 #include "raycast_bulk.hpp"
 #include "raycast_nested.hpp"
 
+#include <cmath>
 #include <cstdint>
 #include <cstddef>
 #include <utility>
 #include <vector>
 
 BOOST_TEST_DONT_PRINT_LOG_VALUE(cpp::WorldPos)
+BOOST_TEST_DONT_PRINT_LOG_VALUE(cpp::raycast::RayMarchStatus)
 
 using cpp::Aabb;
 using cpp::CidBoxShape;
@@ -30,11 +32,16 @@ using cpp::raycast::emit_face_rays;
 using cpp::raycast::fold_ray_vis;
 using cpp::raycast::for_each_block_on_segment;
 using cpp::raycast::kFaceRayOutset;
+using cpp::raycast::DdaState;
+using cpp::raycast::RayMarch;
+using cpp::raycast::RayMarchStatus;
 using cpp::raycast::ray_clear;
 using cpp::raycast::ray_clear_grid;
 using cpp::raycast::ray_clear_many;
 using cpp::raycast::ray_clear_nested;
 using cpp::raycast::ray_clear_nested_many;
+using cpp::raycast::ray_march;
+using cpp::raycast::ray_march_nested;
 using cpp::rotate_collision_boxes;
 using test::FakeBlocks;
 using test::P;
@@ -209,6 +216,59 @@ void check_nested_matches_orig(FakeBlocks& b, Vec3f orig, Vec3f dest,
 	const bool nested = ray_clear_nested(orig, dest, &skip, get, TestOcc {});
 	BOOST_TEST(grid == live);
 	BOOST_TEST(nested == live);
+}
+
+constexpr float kMarchEps = 1e-4f;
+
+void init_march(DdaState* s, Vec3f orig, Vec3f dir, float max_dist)
+{
+	const float len = std::sqrt(dir.x * dir.x + dir.y * dir.y
+		+ dir.z * dir.z);
+	const Vec3f dest {
+		orig.x + dir.x / len * max_dist,
+		orig.y + dir.y / len * max_dist,
+		orig.z + dir.z / len * max_dist,
+	};
+	cpp::raycast::detail::dda_init(s, orig, dest);
+}
+
+RayMarch march_nested(FakeBlocks& b, DdaState* s, float max_dist)
+{
+	auto get = [&](cpp::BlockPos bp) { return b.snap(bp); };
+	std::uint32_t scanned = 0;
+	std::uint32_t budget = 1'000'000;
+	for (;;) {
+		const RayMarch r = ray_march_nested(s, max_dist, get, TestOcc {},
+			&scanned, &budget);
+		if (r.status != RayMarchStatus::Yield) {
+			return r;
+		}
+		budget = 1'000'000;
+	}
+}
+
+RayMarch march_nested(FakeBlocks& b, Vec3f orig, Vec3f dir, float max_dist)
+{
+	DdaState s;
+	init_march(&s, orig, dir, max_dist);
+	return march_nested(b, &s, max_dist);
+}
+
+RayMarch march_grid(FakeBlocks& b, Vec3f orig, Vec3f dir, float max_dist)
+{
+	DdaState s;
+	init_march(&s, orig, dir, max_dist);
+	auto get = [&](cpp::BlockPos bp) { return b.snap(bp); };
+	std::uint32_t scanned = 0;
+	std::uint32_t budget = 1'000'000;
+	for (;;) {
+		const RayMarch r = ray_march(&s, max_dist, get, TestOcc {},
+			&scanned, &budget);
+		if (r.status != RayMarchStatus::Yield) {
+			return r;
+		}
+		budget = 1'000'000;
+	}
 }
 
 } // namespace
@@ -768,4 +828,96 @@ BOOST_AUTO_TEST_CASE(nested_enter_nudge_plus_face_stays_on_path)
 	const Vec3f orig { 80.f, 22.f, 65.f };
 	const Vec3f dest { 40.f, 46.f, 62.f };
 	check_nested_matches_orig(b, orig, dest, P(80, 22, 65));
+}
+
+BOOST_AUTO_TEST_CASE(march_air_is_miss)
+{
+	FakeBlocks b;
+	fill_air(b, P(0, 0, 0), P(8, 0, 0));
+	const RayMarch r = march_nested(b, Vec3f { 0.f, 0.f, 0.f },
+		Vec3f { 1.f, 0.f, 0.f }, 5.f);
+	BOOST_TEST(r.status == RayMarchStatus::Miss);
+	BOOST_TEST(r.t < 0.f);
+}
+
+BOOST_AUTO_TEST_CASE(march_solid_cube_hit_t)
+{
+	FakeBlocks b;
+	fill_air(b, P(0, 0, 0), P(5, 0, 0));
+	b.set(P(2, 0, 0), kSolid);
+	const RayMarch r = march_nested(b, Vec3f { 0.f, 0.f, 0.f },
+		Vec3f { 1.f, 0.f, 0.f }, 10.f);
+	BOOST_TEST(r.status == RayMarchStatus::Hit);
+	BOOST_TEST(std::abs(r.t - 1.5f) < kMarchEps);
+}
+
+BOOST_AUTO_TEST_CASE(march_start_inside_solid_is_zero)
+{
+	FakeBlocks b;
+	fill_air(b, P(0, 0, 0), P(5, 0, 0));
+	b.set(P(0, 0, 0), kSolid);
+	const RayMarch r = march_nested(b, Vec3f { 0.f, 0.f, 0.f },
+		Vec3f { 1.f, 0.f, 0.f }, 8.f);
+	BOOST_TEST(r.status == RayMarchStatus::Hit);
+	BOOST_TEST(std::abs(r.t) < kMarchEps);
+}
+
+BOOST_AUTO_TEST_CASE(march_slab_hit_and_miss)
+{
+	FakeBlocks b;
+	fill_air(b, P(0, 0, -1), P(4, 0, 0));
+	b.set(P(2, 0, 0), kSlab);
+	const RayMarch hit = march_nested(b, Vec3f { 0.f, -0.25f, 0.f },
+		Vec3f { 1.f, 0.f, 0.f }, 8.f);
+	BOOST_TEST(hit.status == RayMarchStatus::Hit);
+	BOOST_TEST(hit.t >= 0.f);
+	const RayMarch miss = march_nested(b, Vec3f { 0.f, 0.25f, 0.f },
+		Vec3f { 1.f, 0.f, 0.f }, 8.f);
+	BOOST_TEST(miss.status == RayMarchStatus::Miss);
+	BOOST_TEST(miss.t < 0.f);
+}
+
+BOOST_AUTO_TEST_CASE(march_max_range_miss)
+{
+	FakeBlocks b;
+	fill_air(b, P(0, 0, 0), P(16, 0, 0));
+	b.set(P(8, 0, 0), kSolid);
+	const RayMarch r = march_nested(b, Vec3f { 0.f, 0.f, 0.f },
+		Vec3f { 1.f, 0.f, 0.f }, 4.f);
+	BOOST_TEST(r.status == RayMarchStatus::Miss);
+	BOOST_TEST(r.t < 0.f);
+}
+
+BOOST_AUTO_TEST_CASE(march_missing_block_is_need)
+{
+	FakeBlocks b;
+	b.set(P(0, 0, 0), kAir);
+	DdaState s;
+	const float max_dist = 20.f;
+	init_march(&s, Vec3f { 0.f, 0.f, 0.f }, Vec3f { 1.f, 0.f, 0.f },
+		max_dist);
+	const RayMarch need = march_nested(b, &s, max_dist);
+	BOOST_TEST(need.status == RayMarchStatus::NeedBlock);
+	BOOST_TEST(need.need.x == 1);
+	fill_air(b, P(16, 0, 0), P(31, 0, 0));
+	const RayMarch done = march_nested(b, &s, max_dist);
+	BOOST_TEST(done.status == RayMarchStatus::Miss);
+	BOOST_TEST(done.t < 0.f);
+}
+
+BOOST_AUTO_TEST_CASE(march_nested_open_matches_grid_t)
+{
+	FakeBlocks b;
+	fill_air(b, P(0, 0, 0), P(31, 0, 0));
+	b.set(P(20, 0, 0), kSolid);
+	install_test_occupancy(b);
+	const Vec3f orig { 0.f, 0.f, 0.f };
+	const Vec3f dir { 1.f, 0.f, 0.f };
+	const float max_dist = 40.f;
+	const RayMarch nested = march_nested(b, orig, dir, max_dist);
+	const RayMarch grid = march_grid(b, orig, dir, max_dist);
+	BOOST_TEST(nested.status == RayMarchStatus::Hit);
+	BOOST_TEST(grid.status == RayMarchStatus::Hit);
+	BOOST_TEST(std::abs(nested.t - grid.t) < kMarchEps);
+	BOOST_TEST(std::abs(nested.t - 19.5f) < kMarchEps);
 }

@@ -153,6 +153,38 @@ inline void block_dda_init(DdaState* s, Vec3f orig, Vec3f dest)
 }
 
 template<typename Occupancy>
+bool voxel_hit(WorldPos pos, const MapNode& node, Vec3f orig, Vec3f dest,
+	Occupancy occ, float* t_hit)
+{
+	Aabb tmp[kMaxRayBoxes];
+	const int n = occ(pos, node, tmp, kMaxRayBoxes);
+	if (n < 0) {
+		return aabb_intersect_segment(orig, dest,
+			node_cube(pos.x, pos.y, pos.z), t_hit);
+	}
+	if (n == 0) {
+		return false;
+	}
+	const Vec3f c = node_center(pos.x, pos.y, pos.z);
+	float best = 2.f;
+	bool hit = false;
+	for (int i = 0; i < n; ++i) {
+		float t = 0.f;
+		if (aabb_intersect_segment(orig, dest, aabb_translated(tmp[i], c),
+				&t)) {
+			if (!hit || t < best) {
+				best = t;
+				hit = true;
+			}
+		}
+	}
+	if (hit && t_hit != nullptr) {
+		*t_hit = best;
+	}
+	return hit;
+}
+
+template<typename Occupancy>
 bool voxel_occludes(WorldPos pos, const MapNode& node, Vec3f orig, Vec3f dest,
 	Occupancy occ)
 {
@@ -174,6 +206,21 @@ bool voxel_occludes(WorldPos pos, const MapNode& node, Vec3f orig, Vec3f dest,
 }
 
 } // namespace detail
+
+enum class RayMarchStatus : std::uint8_t {
+	Hit,
+	Miss,
+	NeedBlock,
+	Yield,
+};
+
+struct RayMarch {
+	RayMarchStatus status = RayMarchStatus::Miss;
+	float t = -1.f;
+	BlockPos need {};
+};
+
+using detail::DdaState;
 
 // Single-ray LOS is scalar Amanatides-Woo. SIMD does not apply.
 //

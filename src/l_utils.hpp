@@ -41,6 +41,13 @@ bool copy_string_list(lua_State* L, int index, std::vector<std::string>& out);
 bool copy_named_string_list(lua_State* L, int table, const char* name,
 	std::vector<std::string>& out);
 
+// Dense 1-based number array. Wrong type, non-number slot, or
+// non-finite raises luaL_error. Does not pop the value at index.
+void copy_number_list(lua_State* L, int index, std::vector<float>& out,
+	const char* name);
+void copy_named_number_list(lua_State* L, int table, const char* name,
+	std::vector<float>& out);
+
 std::uint16_t optional_u16(lua_State* L, int table, const char* name,
 	std::uint16_t def, std::uint16_t lo, std::uint16_t hi);
 std::uint32_t optional_u32(lua_State* L, int table, const char* name,
@@ -50,6 +57,7 @@ void push_xyz(lua_State* L, int x, int y, int z);
 void push_pos_array(lua_State* L, const std::vector<WorldPos>& v);
 void push_string_array(lua_State* L, const std::vector<std::string_view>& v);
 void push_block_array(lua_State* L, const std::vector<BlockPos>& v);
+void push_number_array(lua_State* L, const std::vector<float>& v);
 int push_table(lua_State* L, int narr, int nrec);
 
 void set_number_field(lua_State* L, const char* name, lua_Number v);
@@ -63,6 +71,8 @@ void set_string_array_field(lua_State* L, const char* name,
 	const std::vector<std::string_view>& v);
 void set_block_array_field(lua_State* L, const char* name,
 	const std::vector<BlockPos>& v);
+void set_number_array_field(lua_State* L, const char* name,
+	const std::vector<float>& v);
 void set_field(lua_State* L, int table, const char* name);
 void set_cfunction(lua_State* L, const char* name, lua_CFunction fn);
 int push_job_id(lua_State* L, bool ok, std::uint64_t id, const char* fail);
