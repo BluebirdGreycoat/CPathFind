@@ -53,6 +53,7 @@ constexpr std::uint16_t kSolid = 1;
 constexpr std::uint16_t kSlab = 2;
 constexpr std::uint16_t kStair = 3;
 constexpr std::uint16_t kGhost = 4;
+constexpr std::uint16_t kLiquid = 5;
 
 CidBoxShape stair_shape()
 {
@@ -107,6 +108,24 @@ struct TestOcc {
 				node.param2, out, cap);
 		}
 		return 0;
+	}
+};
+
+struct TestOccLiquid {
+	VoxelClass classify(const MapNode& node) const
+	{
+		if (node.param0 == kLiquid) {
+			return VoxelClass::Solid;
+		}
+		return TestOcc {}.classify(node);
+	}
+
+	int operator()(WorldPos pos, const MapNode& node, Aabb* out, int cap) const
+	{
+		if (node.param0 == kLiquid) {
+			return -1;
+		}
+		return TestOcc {}(pos, node, out, cap);
 	}
 };
 
@@ -167,6 +186,16 @@ void install_test_occupancy(FakeBlocks& b)
 	for (const auto& [bp, block] : b.blocks) {
 		cpp::MapBlockExtra extra;
 		cpp::fill_mapblock_extra(*block, TestOcc {}, &extra);
+		b.set_extra(bp, std::move(extra));
+	}
+}
+
+void install_liquid_occupancy(FakeBlocks& b)
+{
+	for (const auto& [bp, block] : b.blocks) {
+		cpp::MapBlockExtra extra;
+		cpp::fill_mapblock_extra(*block, TestOcc {}, TestOccLiquid {},
+			&extra);
 		b.set_extra(bp, std::move(extra));
 	}
 }
@@ -233,14 +262,17 @@ void init_march(DdaState* s, Vec3f orig, Vec3f dir, float max_dist)
 }
 
 RayMarch march_nested(FakeBlocks& b, DdaState* s, float max_dist,
-	const WorldPos* skip = nullptr)
+	const WorldPos* skip = nullptr, bool liquids = false)
 {
 	auto get = [&](cpp::BlockPos bp) { return b.snap(bp); };
 	std::uint32_t scanned = 0;
 	std::uint32_t budget = 1'000'000;
 	for (;;) {
-		const RayMarch r = ray_march_nested(s, max_dist, get, TestOcc {},
-			&scanned, &budget, skip);
+		const RayMarch r = liquids
+			? ray_march_nested(s, max_dist, get, TestOccLiquid {},
+				&scanned, &budget, skip, true)
+			: ray_march_nested(s, max_dist, get, TestOcc {},
+				&scanned, &budget, skip, false);
 		if (r.status != RayMarchStatus::Yield) {
 			return r;
 		}
@@ -249,11 +281,11 @@ RayMarch march_nested(FakeBlocks& b, DdaState* s, float max_dist,
 }
 
 RayMarch march_nested(FakeBlocks& b, Vec3f orig, Vec3f dir, float max_dist,
-	const WorldPos* skip = nullptr)
+	const WorldPos* skip = nullptr, bool liquids = false)
 {
 	DdaState s;
 	init_march(&s, orig, dir, max_dist);
-	return march_nested(b, &s, max_dist, skip);
+	return march_nested(b, &s, max_dist, skip, liquids);
 }
 
 RayMarch march_grid(FakeBlocks& b, Vec3f orig, Vec3f dir, float max_dist,
@@ -945,6 +977,56 @@ BOOST_AUTO_TEST_CASE(march_skip_start_hit_cid_is_later_voxel)
 		Vec3f { 1.f, 0.f, 0.f }, 8.f, &skip);
 	BOOST_TEST(r.status == RayMarchStatus::Hit);
 	BOOST_TEST(r.cid == static_cast<std::int32_t>(kSlab));
+}
+
+BOOST_AUTO_TEST_CASE(nested_liquid_open_skip_when_walkable)
+{
+	FakeBlocks b;
+	// dest is west of the 8-cube; fill its mapblock so a miss is occupancy,
+	// not nested_missing_block_occludes.
+	fill_air(b, P(-2, 0, 0), P(15, 0, 0));
+	for (int lz = 0; lz < 8; ++lz) {
+		for (int ly = 0; ly < 8; ++ly) {
+			for (int lx = 0; lx < 8; ++lx) {
+				b.set(P(lx, ly, lz), kLiquid);
+			}
+		}
+	}
+	install_liquid_occupancy(b);
+	auto get = [&](cpp::BlockPos bp) { return b.snap(bp); };
+	const Vec3f orig { 9.f, 0.f, 0.f };
+	const Vec3f dest { -1.f, 0.f, 0.f };
+	BOOST_TEST(ray_clear_nested(orig, dest, nullptr, get, TestOcc {},
+		false));
+	BOOST_TEST(!ray_clear_nested(orig, dest, nullptr, get, TestOccLiquid {},
+		true));
+}
+
+BOOST_AUTO_TEST_CASE(march_liquid_hits_surface)
+{
+	FakeBlocks b;
+	fill_air(b, P(0, 0, 0), P(5, 0, 0));
+	b.set(P(2, 0, 0), kLiquid);
+	install_liquid_occupancy(b);
+	const RayMarch off = march_nested(b, Vec3f { 0.f, 0.f, 0.f },
+		Vec3f { 1.f, 0.f, 0.f }, 10.f, nullptr, false);
+	BOOST_TEST(off.status == RayMarchStatus::Miss);
+	const RayMarch on = march_nested(b, Vec3f { 0.f, 0.f, 0.f },
+		Vec3f { 1.f, 0.f, 0.f }, 10.f, nullptr, true);
+	BOOST_TEST(on.status == RayMarchStatus::Hit);
+	BOOST_TEST(std::abs(on.t - 1.5f) < kMarchEps);
+	BOOST_TEST(on.cid == static_cast<std::int32_t>(kLiquid));
+}
+
+BOOST_AUTO_TEST_CASE(nested_los_through_liquid_stays_clear)
+{
+	FakeBlocks b;
+	fill_air(b, P(0, 0, 0), P(5, 0, 0));
+	b.set(P(2, 0, 0), kLiquid);
+	install_liquid_occupancy(b);
+	auto get = [&](cpp::BlockPos bp) { return b.snap(bp); };
+	BOOST_TEST(ray_clear_nested(Vec3f { 0.f, 0.f, 0.f },
+		Vec3f { 5.f, 0.f, 0.f }, nullptr, get, TestOcc {}, false));
 }
 
 BOOST_AUTO_TEST_CASE(march_slab_hit_and_miss)

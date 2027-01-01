@@ -8,7 +8,8 @@
 // Stage 1 reuses scan_area. Stage 2 emits center or culled face
 // origins. Stage 3 nested-DDA raycasts those origins to args.target
 // (Extra mips when present; Extra-null is per-voxel occ()) and keeps
-// nodes with a clear walkable-collision line.
+// nodes with a clear collision line. liquids uses Extra liquids
+// occupancy so non-walkable water occludes.
 
 extern "C" {
 #include <lua.h>
@@ -47,6 +48,7 @@ namespace {
 
 using neighbor_predicates::AlwaysHit;
 using raycast::WalkableBoxes;
+using raycast::WalkableOrLiquidBoxes;
 using raycast::emit_center_rays;
 using raycast::emit_face_rays;
 using raycast::fold_ray_vis;
@@ -59,6 +61,7 @@ struct FindVisibleFromParams : public MapJob {
 	Vec3f target {};
 	bool want_names = false;
 	bool face_rays = false;
+	bool liquids = false;
 	std::vector<std::string> queries;
 	std::string error;
 	ContentIDList wanted;
@@ -186,8 +189,13 @@ void filter_visible(FindVisibleFromParams& p)
 	std::vector<char> vis;
 	const std::vector<WorldPos>* skip = p.face_rays ? nullptr
 		: &p.ray_skip;
-	ray_clear_nested_many(p.origins, p.target, get, WalkableBoxes {},
-		&vis, skip);
+	if (p.liquids) {
+		ray_clear_nested_many(p.origins, p.target, get,
+			WalkableOrLiquidBoxes {}, &vis, skip, true);
+	} else {
+		ray_clear_nested_many(p.origins, p.target, get, WalkableBoxes {},
+			&vis, skip, false);
+	}
 	std::vector<char> hit_vis;
 	fold_ray_vis(vis, p.ray_owner, p.hits.size(), &hit_vis);
 	p.visible.clear();
@@ -256,6 +264,7 @@ static int l_begin_find_visible_from(lua_State* L)
 	params->target = check_named_vec3f(L, 1, "target");
 	params->want_names = optional_bool(L, 1, "want_names", false);
 	params->face_rays = optional_bool(L, 1, "face_rays", false);
+	params->liquids = optional_bool(L, 1, "liquids", false);
 	if (!copy_named_string_list(L, 1, "nodenames", params->queries)) {
 		params->error = kApiMisuse;
 	}

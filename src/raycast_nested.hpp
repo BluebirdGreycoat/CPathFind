@@ -78,31 +78,31 @@ inline bool cell_contains_skip(const std::int32_t cell[3], int cell_bits,
 		&& (static_cast<std::int32_t>(skip->z) >> cell_bits) == cell[2];
 }
 
-inline MipClass mip2_at(const MapBlockExtra& extra, const std::int32_t v8[3])
+inline MipClass mip2_at(const OccupancyMips& mips, const std::int32_t v8[3])
 {
 	const int lx = (v8[0] * 8) & (kMapBlockSize - 1);
 	const int ly = (v8[1] * 8) & (kMapBlockSize - 1);
 	const int lz = (v8[2] * 8) & (kMapBlockSize - 1);
 	return static_cast<MipClass>(
-		extra.mip2[static_cast<std::size_t>(mip2_index(lx, ly, lz))]);
+		mips.mip2[static_cast<std::size_t>(mip2_index(lx, ly, lz))]);
 }
 
-inline MipClass mip4_at(const MapBlockExtra& extra, const std::int32_t v4[3])
+inline MipClass mip4_at(const OccupancyMips& mips, const std::int32_t v4[3])
 {
 	const int lx = (v4[0] * 4) & (kMapBlockSize - 1);
 	const int ly = (v4[1] * 4) & (kMapBlockSize - 1);
 	const int lz = (v4[2] * 4) & (kMapBlockSize - 1);
 	return static_cast<MipClass>(
-		extra.mip4[static_cast<std::size_t>(mip4_index(lx, ly, lz))]);
+		mips.mip4[static_cast<std::size_t>(mip4_index(lx, ly, lz))]);
 }
 
-inline MipClass mip8_at(const MapBlockExtra& extra, const std::int32_t v2[3])
+inline MipClass mip8_at(const OccupancyMips& mips, const std::int32_t v2[3])
 {
 	const int lx = (v2[0] * 2) & (kMapBlockSize - 1);
 	const int ly = (v2[1] * 2) & (kMapBlockSize - 1);
 	const int lz = (v2[2] * 2) & (kMapBlockSize - 1);
 	return static_cast<MipClass>(
-		extra.mip8[static_cast<std::size_t>(mip8_index(lx, ly, lz))]);
+		mips.mip8[static_cast<std::size_t>(mip8_index(lx, ly, lz))]);
 }
 
 // Skip occupancy through an Open parent. Same node DDA steps as
@@ -138,7 +138,7 @@ inline void skip_open(DdaState* s, const std::int32_t parent[3],
 // How: dda_init / dda_step; snap_occludes.
 template<typename BlockGetter, typename Occupancy>
 bool ray_clear_grid(Vec3f orig, Vec3f dest, const WorldPos* skip,
-	BlockGetter get, Occupancy occ)
+	BlockGetter get, Occupancy occ, bool liquids = false)
 {
 	detail::DdaState s;
 	detail::dda_init(&s, orig, dest);
@@ -153,8 +153,8 @@ bool ray_clear_grid(Vec3f orig, Vec3f dest, const WorldPos* skip,
 		}
 		if (!(skip != nullptr && pos == *skip)) {
 			const MapBlockSnap snap = get(world_to_block(pos));
-			if (detail::snap_occludes(pos, snap.block, snap.extra, orig,
-					dest, occ)) {
+			if (detail::snap_occludes(pos, snap.block,
+					extra_mips(snap.extra, liquids), orig, dest, occ)) {
 				return false;
 			}
 		}
@@ -180,7 +180,7 @@ bool ray_clear_grid(Vec3f orig, Vec3f dest, const WorldPos* skip,
 // How: dda_init; skip_open on Open; dda_step + snap_occludes otherwise.
 template<typename BlockGetter, typename Occupancy>
 bool ray_clear_nested(Vec3f orig, Vec3f dest, const WorldPos* skip,
-	BlockGetter get, Occupancy occ)
+	BlockGetter get, Occupancy occ, bool liquids = false)
 {
 	detail::DdaState s;
 	detail::dda_init(&s, orig, dest);
@@ -197,18 +197,19 @@ bool ray_clear_nested(Vec3f orig, Vec3f dest, const WorldPos* skip,
 		if (!snap.block) {
 			return false;
 		}
+		const OccupancyMips* mips = extra_mips(snap.extra, liquids);
 		const bool skip_here = skip != nullptr && pos == *skip;
-		if (snap.extra != nullptr && !skip_here) {
+		if (mips != nullptr && !skip_here) {
 			const std::int32_t v8[3] = {
 				s.voxel[0] >> 3,
 				s.voxel[1] >> 3,
 				s.voxel[2] >> 3,
 			};
 			MipClass m2 = MipClass::Mixed;
-			if (snap.extra->class_bits == 0) {
+			if (mips->class_bits == 0) {
 				m2 = MipClass::Open;
 			} else {
-				m2 = detail::mip2_at(*snap.extra, v8);
+				m2 = detail::mip2_at(*mips, v8);
 			}
 			if (m2 == MipClass::Open
 					&& !detail::cell_contains_skip(v8, 3, skip)) {
@@ -220,7 +221,7 @@ bool ray_clear_nested(Vec3f orig, Vec3f dest, const WorldPos* skip,
 				s.voxel[1] >> 2,
 				s.voxel[2] >> 2,
 			};
-			const MipClass m4 = detail::mip4_at(*snap.extra, v4);
+			const MipClass m4 = detail::mip4_at(*mips, v4);
 			if (m4 == MipClass::Open
 					&& !detail::cell_contains_skip(v4, 2, skip)) {
 				detail::skip_open(&s, v4, 2);
@@ -231,7 +232,7 @@ bool ray_clear_nested(Vec3f orig, Vec3f dest, const WorldPos* skip,
 				s.voxel[1] >> 1,
 				s.voxel[2] >> 1,
 			};
-			const MipClass m8 = detail::mip8_at(*snap.extra, v2);
+			const MipClass m8 = detail::mip8_at(*mips, v2);
 			if (m8 == MipClass::Open
 					&& !detail::cell_contains_skip(v2, 1, skip)) {
 				detail::skip_open(&s, v2, 1);
@@ -239,7 +240,7 @@ bool ray_clear_nested(Vec3f orig, Vec3f dest, const WorldPos* skip,
 			}
 		}
 		if (!skip_here) {
-			if (detail::snap_occludes(pos, snap.block, snap.extra, orig,
+			if (detail::snap_occludes(pos, snap.block, mips, orig,
 					dest, occ)) {
 				return false;
 			}
@@ -263,13 +264,14 @@ bool ray_clear_nested(Vec3f orig, Vec3f dest, const WorldPos* skip,
 template<typename BlockGetter, typename Occupancy>
 void ray_clear_nested_many(const std::vector<Vec3f>& origins, Vec3f dest,
 	BlockGetter get, Occupancy occ, std::vector<char>* visible,
-	const std::vector<WorldPos>* skip = nullptr)
+	const std::vector<WorldPos>* skip = nullptr, bool liquids = false)
 {
 	visible->assign(origins.size(), 0);
 	for (std::size_t i = 0; i < origins.size(); ++i) {
 		const WorldPos* s = (skip != nullptr) ? &(*skip)[i] : nullptr;
 		(*visible)[i] = static_cast<char>(
-			ray_clear_nested(origins[i], dest, s, get, occ) ? 1 : 0);
+			ray_clear_nested(origins[i], dest, s, get, occ, liquids)
+				? 1 : 0);
 	}
 }
 
@@ -328,7 +330,8 @@ inline bool take_occ_budget(std::uint32_t* scanned, std::uint32_t* occ_budget)
 template<typename BlockGetter, typename Occupancy>
 RayMarch ray_march(DdaState* s, float max_dist, BlockGetter get,
 	Occupancy occ, std::uint32_t* scanned = nullptr,
-	std::uint32_t* occ_budget = nullptr, const WorldPos* skip = nullptr)
+	std::uint32_t* occ_budget = nullptr, const WorldPos* skip = nullptr,
+	bool liquids = false)
 {
 	int guard = 0;
 	while (!s->done) {
@@ -355,7 +358,8 @@ RayMarch ray_march(DdaState* s, float max_dist, BlockGetter get,
 			return r;
 		}
 		float t_param = 0.f;
-		if (detail::snap_hit(pos, snap.block, snap.extra, s->orig, s->dest,
+		if (detail::snap_hit(pos, snap.block,
+				extra_mips(snap.extra, liquids), s->orig, s->dest,
 				occ, &t_param)) {
 			s->done = true;
 			return detail::make_hit(t_param, max_dist,
@@ -381,7 +385,8 @@ RayMarch ray_march(DdaState* s, float max_dist, BlockGetter get,
 template<typename BlockGetter, typename Occupancy>
 RayMarch ray_march_nested(DdaState* s, float max_dist, BlockGetter get,
 	Occupancy occ, std::uint32_t* scanned = nullptr,
-	std::uint32_t* occ_budget = nullptr, const WorldPos* skip = nullptr)
+	std::uint32_t* occ_budget = nullptr, const WorldPos* skip = nullptr,
+	bool liquids = false)
 {
 	int guard = 0;
 	while (!s->done) {
@@ -402,8 +407,9 @@ RayMarch ray_march_nested(DdaState* s, float max_dist, BlockGetter get,
 		if (!snap.block) {
 			return detail::make_need(world_to_block(pos));
 		}
-		if (snap.extra != nullptr) {
-			if (snap.extra->class_bits == 0) {
+		const OccupancyMips* mips = extra_mips(snap.extra, liquids);
+		if (mips != nullptr) {
+			if (mips->class_bits == 0) {
 				const std::int32_t vb[3] = {
 					s->voxel[0] >> kMapBlockSizeBits,
 					s->voxel[1] >> kMapBlockSizeBits,
@@ -417,7 +423,7 @@ RayMarch ray_march_nested(DdaState* s, float max_dist, BlockGetter get,
 				s->voxel[1] >> 3,
 				s->voxel[2] >> 3,
 			};
-			if (detail::mip2_at(*snap.extra, v8) == MipClass::Open) {
+			if (detail::mip2_at(*mips, v8) == MipClass::Open) {
 				detail::skip_open(s, v8, 3);
 				continue;
 			}
@@ -426,7 +432,7 @@ RayMarch ray_march_nested(DdaState* s, float max_dist, BlockGetter get,
 				s->voxel[1] >> 2,
 				s->voxel[2] >> 2,
 			};
-			if (detail::mip4_at(*snap.extra, v4) == MipClass::Open) {
+			if (detail::mip4_at(*mips, v4) == MipClass::Open) {
 				detail::skip_open(s, v4, 2);
 				continue;
 			}
@@ -435,7 +441,7 @@ RayMarch ray_march_nested(DdaState* s, float max_dist, BlockGetter get,
 				s->voxel[1] >> 1,
 				s->voxel[2] >> 1,
 			};
-			if (detail::mip8_at(*snap.extra, v2) == MipClass::Open) {
+			if (detail::mip8_at(*mips, v2) == MipClass::Open) {
 				detail::skip_open(s, v2, 1);
 				continue;
 			}
@@ -446,7 +452,7 @@ RayMarch ray_march_nested(DdaState* s, float max_dist, BlockGetter get,
 			return r;
 		}
 		float t_param = 0.f;
-		if (detail::snap_hit(pos, snap.block, snap.extra, s->orig, s->dest,
+		if (detail::snap_hit(pos, snap.block, mips, s->orig, s->dest,
 				occ, &t_param)) {
 			s->done = true;
 			return detail::make_hit(t_param, max_dist,

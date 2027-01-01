@@ -1,11 +1,11 @@
 #pragma once
 
 // 16³ skip/solid/custom class bytes plus 8³/4³/2³ Open/Closed/Mixed
-// mips. Janitor stores them on MapBlockExtra. occupancy_index maps a
-// world voxel into that array. fill_occupancy_grid is for Extra-vs-fill
-// tests, not a DDA fallback. fill_mip_grids reduces occupancy into
-// mip8/mip4/mip2. snap_occludes is Extra class-byte consume for node
-// DDA.
+// mips. Janitor stores two OccupancyMips on MapBlockExtra (walkable
+// and liquids). occupancy_index maps a world voxel into that array.
+// fill_occupancy_grid is for Extra-vs-fill tests, not a DDA fallback.
+// fill_mip_grids reduces occupancy into mip8/mip4/mip2. snap_occludes
+// is OccupancyMips class-byte consume for node DDA.
 
 #include "mapblock.hpp"
 #include "mapblock_extra.hpp"
@@ -123,18 +123,18 @@ namespace detail {
 
 template<typename Occupancy>
 bool snap_occludes(WorldPos pos, const MapBlock* blk,
-	const MapBlockExtra* extra, Vec3f orig, Vec3f dest, Occupancy occ)
+	const OccupancyMips* mips, Vec3f orig, Vec3f dest, Occupancy occ)
 {
 	if (!blk) {
 		return true;
 	}
-	if (extra != nullptr) {
-		if (extra->class_bits == 0) {
+	if (mips != nullptr) {
+		if (mips->class_bits == 0) {
 			return false;
 		}
 		const auto idx = static_cast<std::size_t>(
 			occupancy_index(pos.x, pos.y, pos.z));
-		const std::uint8_t c = extra->occupancy[idx];
+		const std::uint8_t c = mips->occupancy[idx];
 		if (c == static_cast<std::uint8_t>(VoxelClass::Skip)) {
 			return false;
 		}
@@ -149,19 +149,19 @@ bool snap_occludes(WorldPos pos, const MapBlock* blk,
 
 template<typename Occupancy>
 bool snap_hit(WorldPos pos, const MapBlock* blk,
-	const MapBlockExtra* extra, Vec3f orig, Vec3f dest, Occupancy occ,
+	const OccupancyMips* mips, Vec3f orig, Vec3f dest, Occupancy occ,
 	float* t_hit)
 {
 	if (!blk) {
 		return false;
 	}
-	if (extra != nullptr) {
-		if (extra->class_bits == 0) {
+	if (mips != nullptr) {
+		if (mips->class_bits == 0) {
 			return false;
 		}
 		const auto idx = static_cast<std::size_t>(
 			occupancy_index(pos.x, pos.y, pos.z));
-		const std::uint8_t c = extra->occupancy[idx];
+		const std::uint8_t c = mips->occupancy[idx];
 		if (c == static_cast<std::uint8_t>(VoxelClass::Skip)) {
 			return false;
 		}
@@ -179,24 +179,34 @@ bool snap_hit(WorldPos pos, const MapBlock* blk,
 
 } // namespace raycast
 
+inline void fill_occupancy_mips(OccupancyMips* mips)
+{
+	raycast::fill_mip_grids(mips->occupancy.data(), mips->mip8.data(),
+		mips->mip4.data(), mips->mip2.data());
+}
+
 // One 4096 pass: uniquify param0s into cids (clear on a 33rd unique)
-// and Occupancy::classify into occupancy / class_bits, then
-// mip8/mip4/mip2. Occupancy and mips fill even on CID overflow. Build
-// in place on a heap Extra; do not return MapBlockExtra by value.
-template<typename Occupancy>
-void fill_mapblock_extra(const MapBlock& block, Occupancy occ,
+// and classify walkable + liquids occupancy, then mip each grid.
+// Occupancy and mips fill even on CID overflow. Build in place on a
+// heap Extra; do not return MapBlockExtra by value.
+template<typename WalkOcc, typename LiqOcc>
+void fill_mapblock_extra(const MapBlock& block, WalkOcc walk, LiqOcc liq,
 	MapBlockExtra* extra)
 {
 	extra->cids.clear();
-	extra->class_bits = 0;
+	extra->walkable.class_bits = 0;
+	extra->liquids.class_bits = 0;
 	bool overflow = false;
 	const auto& data = block.data();
 	for (int i = 0; i < kMapBlockNodes; ++i) {
 		const auto idx = static_cast<std::size_t>(i);
 		const MapNode& node = data[idx];
-		extra->occupancy[idx] = static_cast<std::uint8_t>(
-			occ.classify(node));
-		extra->class_bits |= extra->occupancy[idx];
+		extra->walkable.occupancy[idx] = static_cast<std::uint8_t>(
+			walk.classify(node));
+		extra->walkable.class_bits |= extra->walkable.occupancy[idx];
+		extra->liquids.occupancy[idx] = static_cast<std::uint8_t>(
+			liq.classify(node));
+		extra->liquids.class_bits |= extra->liquids.occupancy[idx];
 		if (overflow) {
 			continue;
 		}
@@ -218,8 +228,15 @@ void fill_mapblock_extra(const MapBlock& block, Occupancy occ,
 		}
 		extra->cids.push_back(cid);
 	}
-	raycast::fill_mip_grids(extra->occupancy.data(), extra->mip8.data(),
-		extra->mip4.data(), extra->mip2.data());
+	fill_occupancy_mips(&extra->walkable);
+	fill_occupancy_mips(&extra->liquids);
+}
+
+template<typename Occupancy>
+void fill_mapblock_extra(const MapBlock& block, Occupancy occ,
+	MapBlockExtra* extra)
+{
+	fill_mapblock_extra(block, occ, occ, extra);
 }
 
 } // namespace cpp

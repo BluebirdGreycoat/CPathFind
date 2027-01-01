@@ -164,7 +164,7 @@ template<typename BlockGetter, typename Occupancy>
 void ray_clear_many(const std::vector<Vec3f>& origins, Vec3f dest,
 	BlockGetter get, Occupancy occ, std::vector<char>* visible,
 	const std::vector<WorldPos>* skip = nullptr,
-	OccupancyGrid grid = OccupancyGrid::On)
+	OccupancyGrid grid = OccupancyGrid::On, bool liquids = false)
 {
 	RaySoA soa;
 	soa.resize(origins.size());
@@ -199,8 +199,8 @@ void ray_clear_many(const std::vector<Vec3f>& origins, Vec3f dest,
 		std::vector<std::size_t> ids = std::move(it->second);
 		buckets.erase(it);
 		const MapBlockSnap snap = get(bp);
-		const MapBlockExtra* extra = (grid == OccupancyGrid::On)
-			? snap.extra : nullptr;
+		const OccupancyMips* mips = (grid == OccupancyGrid::On)
+			? extra_mips(snap.extra, liquids) : nullptr;
 		for (const std::size_t i : ids) {
 			if (!soa.alive[i]) {
 				continue;
@@ -224,7 +224,7 @@ void ray_clear_many(const std::vector<Vec3f>& origins, Vec3f dest,
 				const Vec3f dst { soa.dest_x[i], soa.dest_y[i],
 					soa.dest_z[i] };
 				if (!(soa.skip_on[i] && pos == soa.skip[i])) {
-					if (detail::snap_occludes(pos, snap.block, extra, orig,
+					if (detail::snap_occludes(pos, snap.block, mips, orig,
 							dst, occ)) {
 						soa.alive[i] = 0;
 						soa.vis[i] = 0;
@@ -260,14 +260,15 @@ void ray_clear_many(const std::vector<Vec3f>& origins, Vec3f dest,
 template<typename BlockGetter, typename Occupancy>
 void ray_clear_many(const std::vector<WorldPos>& sources, Vec3f dest,
 	BlockGetter get, Occupancy occ, std::vector<char>* visible,
-	OccupancyGrid grid = OccupancyGrid::On)
+	OccupancyGrid grid = OccupancyGrid::On, bool liquids = false)
 {
 	std::vector<Vec3f> origins;
 	origins.reserve(sources.size());
 	for (WorldPos p : sources) {
 		origins.push_back(node_center(p.x, p.y, p.z));
 	}
-	ray_clear_many(origins, dest, get, occ, visible, &sources, grid);
+	ray_clear_many(origins, dest, get, occ, visible, &sources, grid,
+		liquids);
 }
 
 } // namespace raycast
