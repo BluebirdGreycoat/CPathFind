@@ -112,5 +112,3 @@ start-skip exist.
   non-walkable nodes (plants, signs) block engine rays and will not
   block this job. That is intended.
 - Making bulk_raycast synchronous. Callers cache the last result.
-- Ad-hoc dirs that were not in the last job. The cache only answers
-  rays that were packed.
