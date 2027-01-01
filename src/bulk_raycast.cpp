@@ -8,7 +8,8 @@
 // args.distance for every ray or a packed per-ray max. Optional
 // args.position packs only dirs. Dirs are normalized on the worker.
 // WalkableBoxes occupancy; nested DDA with Open skip. Missing
-// mapblocks park; max-range is a miss.
+// mapblocks park; max-range is a miss. skip_start skips each ray's
+// start voxel and keeps marching.
 
 extern "C" {
 #include <lua.h>
@@ -58,6 +59,7 @@ struct BulkRaycastParams : public MapJob {
 	Vec3f origin {};
 	bool has_origin = false;
 	bool shared_dist = false;
+	bool skip_start = false;
 	float max_dist = 0.f;
 	std::vector<float> max_dists;
 	std::vector<DdaState> dda;
@@ -127,6 +129,8 @@ void finish_error(BulkRaycastParams& p)
 void bulk_raycast_main(BulkRaycastParams& p)
 {
 	using raycast::detail::dda_init;
+	using raycast::detail::voxel_axis;
+	using raycast::detail::voxel_to_world;
 	if (!p.error.empty()) {
 		finish_error(p);
 		return;
@@ -189,8 +193,20 @@ void bulk_raycast_main(BulkRaycastParams& p)
 			if (budget == 0) {
 				break;
 			}
+			WorldPos skip_pos {};
+			const WorldPos* skip = nullptr;
+			if (p.skip_start) {
+				const std::int32_t v[3] = {
+					voxel_axis(p.dda[i].orig.x),
+					voxel_axis(p.dda[i].orig.y),
+					voxel_axis(p.dda[i].orig.z),
+				};
+				if (voxel_to_world(v, &skip_pos)) {
+					skip = &skip_pos;
+				}
+			}
 			const auto r = ray_march_nested(&p.dda[i], p.max_dists[i], get,
-				WalkableBoxes {}, &p.scanned, &budget);
+				WalkableBoxes {}, &p.scanned, &budget, skip);
 			if (r.status == RayMarchStatus::Hit) {
 				p.distances[i] = r.t;
 				p.live[i] = 0;
@@ -256,6 +272,7 @@ static int l_begin_bulk_raycast(lua_State* L)
 		}
 		params->shared_dist = true;
 	}
+	params->skip_start = optional_bool(L, 1, "skip_start", false);
 	const std::size_t stride = bulk_ray_stride(params->has_origin,
 		params->shared_dist);
 	if (params->flat.size() % stride != 0) {

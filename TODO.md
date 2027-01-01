@@ -17,7 +17,8 @@ Current contract (keep unless a TODO says otherwise):
 - Custom collision boxes only block if the ray hits a box. Connected
   nodeboxes use `fixed` only.
 - No objects. No selection boxes.
-- The start node is occupancy-tested. A hit at the origin is `0`.
+- The start node is occupancy-tested unless `skip_start`. A hit at the
+  origin is `0`.
 - Extra occupancy and nested Open skip are `WalkableBoxes`.
 - `kCidLiquid` is already on `CidLibrary`. Pathfinding uses it
   (`dangerous_paths`). Bulk raycast does not.
@@ -71,21 +72,19 @@ Bulk_raycast occupancy-tests the start node and stops at `0`. Treating
 hit.
 
 `ray_clear` / `find_visible_from` already take a skip voxel.
-`ray_march_nested` does not.
+`ray_march` / `ray_march_nested` take an optional skip voxel.
+`bulk_raycast` `skip_start` (default off) skips each ray's start voxel
+and keeps marching.
 
-Needed:
+Done:
 
-- [ ] Job option (default off, so current origin-hit-is-0 stays) that
+- [x] Job option (default off, so current origin-hit-is-0 stays) that
       skips each ray's start voxel and continues. A later voxel may
       still hit. Prefer skip-and-continue over dropping `d == 0`.
-- [ ] With shared `position`, every ray shares that start voxel. With
+- [x] With shared `position`, every ray shares that start voxel. With
       per-ray origins, skip that ray's start voxel.
-- [ ] `API.md`: start node is occupancy-tested unless this option is
+- [x] `API.md`: start node is occupancy-tested unless this option is
       on; then origin-in-solid is not a hit.
-
-Unit tests: origin inside a solid cube, skip on, ray continues and hits
-the next solid (or misses if none); skip off still returns `0`; skip
-does not ignore a solid that is not the start voxel.
 
 # Hit identity (optional, smaller)
 

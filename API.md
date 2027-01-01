@@ -658,13 +658,14 @@ cpathfind.bulk_raycast({
 cpathfind.bulk_raycast({
 	position = {x = 0, y = 1.5, z = 0},
 	rays = {dx1, dy1, dz1, dist1, dx2, dy2, dz2, dist2},
+	skip_start = true,
 }, on_done, userdata)
 ```
 
 Trace many rays at once. Walkable nodes block. Non-walkable nodes
 (air, plants, liquids) do not. Custom collision boxes only block if the
 ray hits a box; a miss passes through. Connected nodeboxes use `fixed`
-only. The start node is occupancy-tested.
+only. The start node is occupancy-tested unless `skip_start` is true.
 
 `rays` is a dense 1-based number array. Length must be a multiple of the
 stride. Packing depends on which args you set (`position` is a `{x, y,
@@ -687,9 +688,11 @@ otherwise a table of named fields:
   the same order. Index `i` is the ray id. `#result.distances` equals
   the number of rays. A miss is any value `< 0` , including reaching
   that ray's max with no collider. Hitting exactly at the max is a hit.
-  A hit at the origin is `0`. For `d >= 0`, the hit position is
-  `start + (dir / |dir|) * d`. With `position`, `start` is that point.
-  If you already passed a unit direction, that is `start + dir * d`.
+  A hit at the origin is `0`. With `skip_start`, origin-in-solid is not
+  a hit; the ray continues and a later voxel may still hit. For
+  `d >= 0`, the hit position is `start + (dir / |dir|) * d`. With
+  `position`, `start` is that point. If you already passed a unit
+  direction, that is `start + dir * d`.
 
 Extra `stats` fields: `scanned`, `matches`, and `error` when `result`
 is `nil`.
@@ -701,6 +704,7 @@ is `nil`.
 | `rays` | required | dense number array; stride and packing as above |
 | `position` | omit | shared `{x, y, z}` float origin |
 | `distance` | omit | shared max travel, finite and `> 0`. |
+| `skip_start` | `false` | if true, each ray skips its start voxel and keeps marching. |
 
 # Map cache
 
