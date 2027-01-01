@@ -650,32 +650,26 @@ local job_id, err = cpathfind.bulk_raycast({
 end, userdata)
 ```
 
-Trace many rays at once. This is not a scan job: there is no `minp` /
-`maxp`. It is not `core.raycast`: no objects, no selection boxes, no
-node name or hit normal. Walkable nodes block. Non-walkable nodes
+Trace many rays at once. Walkable nodes block. Non-walkable nodes
 (air, plants, liquids) do not. Custom collision boxes only block if the
-ray hits a box; a miss passes through. Connected nodeboxes use the post
-(`fixed`) only. The start node is occupancy-tested.
+ray hits a box; a miss passes through. Connected nodeboxes use `fixed` 
+only. The start node is occupancy-tested.
 
 `rays` is a dense 1-based array of numbers, six per ray:
 origin `x, y, z` then direction `dx, dy, dz`. Length must be a multiple
-of 6 (a hole in the list makes Lua 5.1 `#` lie). Origins and directions
-keep fractional parts (copied as float32). Directions are normalized on
-the worker. Zero-length directions miss. `distance` is the maximum
-Euclidean travel in node units, the same for every ray. An empty `rays`
-list succeeds with `result.distances = {}`.
+of 6. Param `distance` is the maximum Euclidean travel in node units, the
+same for every ray. An empty `rays` list succeeds with 
+`result.distances = {}`.
 
-`result` is `nil` on API misuse (`#rays/6 * distance` over 150000000),
-otherwise a table of named fields (do not treat `result` itself as the
-distance list):
+`result` is `nil` on API misuse, otherwise a table of named fields:
 
 - `distances`: a dense 1-based array field, one entry per input ray, in
   the same order. Index `i` is the ray id. `#result.distances` equals
-  the number of rays. A miss is any value `< 0` (implementation uses
-  `-1`), including reaching `distance` with no collider. Hitting exactly
-  at `distance` is a hit. A hit at the origin is `0`. For `d >= 0`, the
-  hit position is `start + (dir / |dir|) * d`. If you already passed a
-  unit direction, that is `start + dir * d`.
+  the number of rays. A miss is any value `< 0` , including reaching
+  `distance` with no collider. Hitting exactly at `distance` is a hit.
+  A hit at the origin is `0`. For `d >= 0`, the hit position is
+  `start + (dir / |dir|) * d`. If you already passed a unit direction,
+  that is `start + dir * d`.
 
 Extra `stats` fields: `scanned`, `matches`, and `error` when `result`
 is `nil`.
