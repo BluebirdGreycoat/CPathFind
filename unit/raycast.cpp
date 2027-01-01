@@ -863,6 +863,7 @@ BOOST_AUTO_TEST_CASE(march_start_inside_solid_is_zero)
 		Vec3f { 1.f, 0.f, 0.f }, 8.f);
 	BOOST_TEST(r.status == RayMarchStatus::Hit);
 	BOOST_TEST(std::abs(r.t) < kMarchEps);
+	BOOST_TEST(r.cid == static_cast<std::int32_t>(kSolid));
 }
 
 BOOST_AUTO_TEST_CASE(march_skip_start_inside_solid_hits_next)
@@ -905,6 +906,45 @@ BOOST_AUTO_TEST_CASE(march_skip_start_still_hits_later_solid)
 		Vec3f { 1.f, 0.f, 0.f }, 10.f, &skip);
 	BOOST_TEST(r.status == RayMarchStatus::Hit);
 	BOOST_TEST(std::abs(r.t - 1.5f) < kMarchEps);
+}
+
+BOOST_AUTO_TEST_CASE(march_hit_reports_node_cid)
+{
+	FakeBlocks b;
+	fill_air(b, P(0, 0, 0), P(5, 0, 0));
+	b.set(P(2, 0, 0), kSolid);
+	install_test_occupancy(b);
+	const RayMarch nested = march_nested(b, Vec3f { 0.f, 0.f, 0.f },
+		Vec3f { 1.f, 0.f, 0.f }, 10.f);
+	const RayMarch grid = march_grid(b, Vec3f { 0.f, 0.f, 0.f },
+		Vec3f { 1.f, 0.f, 0.f }, 10.f);
+	BOOST_TEST(nested.status == RayMarchStatus::Hit);
+	BOOST_TEST(grid.status == RayMarchStatus::Hit);
+	BOOST_TEST(nested.cid == static_cast<std::int32_t>(kSolid));
+	BOOST_TEST(grid.cid == static_cast<std::int32_t>(kSolid));
+}
+
+BOOST_AUTO_TEST_CASE(march_miss_cid_is_sentinel)
+{
+	FakeBlocks b;
+	fill_air(b, P(0, 0, 0), P(5, 0, 0));
+	const RayMarch r = march_nested(b, Vec3f { 0.f, 0.f, 0.f },
+		Vec3f { 1.f, 0.f, 0.f }, 8.f);
+	BOOST_TEST(r.status == RayMarchStatus::Miss);
+	BOOST_TEST(r.cid == -1);
+}
+
+BOOST_AUTO_TEST_CASE(march_skip_start_hit_cid_is_later_voxel)
+{
+	FakeBlocks b;
+	fill_air(b, P(0, 0, 0), P(5, 0, 0));
+	b.set(P(0, 0, 0), kSolid);
+	b.set(P(2, 0, 0), kSlab);
+	const WorldPos skip = P(0, 0, 0);
+	const RayMarch r = march_nested(b, Vec3f { 0.f, 0.f, 0.f },
+		Vec3f { 1.f, 0.f, 0.f }, 8.f, &skip);
+	BOOST_TEST(r.status == RayMarchStatus::Hit);
+	BOOST_TEST(r.cid == static_cast<std::int32_t>(kSlab));
 }
 
 BOOST_AUTO_TEST_CASE(march_slab_hit_and_miss)

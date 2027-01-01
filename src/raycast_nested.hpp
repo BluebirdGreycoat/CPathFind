@@ -275,11 +275,18 @@ void ray_clear_nested_many(const std::vector<Vec3f>& origins, Vec3f dest,
 
 namespace detail {
 
-inline RayMarch make_hit(float t_param, float max_dist)
+inline std::int32_t block_cid(const MapBlock& blk, WorldPos pos)
+{
+	return static_cast<std::int32_t>(
+		blk.cid(world_local(pos.x), world_local(pos.y), world_local(pos.z)));
+}
+
+inline RayMarch make_hit(float t_param, float max_dist, std::int32_t cid)
 {
 	RayMarch r;
 	r.status = RayMarchStatus::Hit;
 	r.t = t_param * max_dist;
+	r.cid = cid;
 	return r;
 }
 
@@ -317,6 +324,7 @@ inline bool take_occ_budget(std::uint32_t* scanned, std::uint32_t* occ_budget)
 // nullptr tests the start voxel.
 //
 // How: dda_step; snap_hit writes parametric t; Euclidean is t*max_dist.
+// Hit cid is snapshot param0 of that voxel.
 template<typename BlockGetter, typename Occupancy>
 RayMarch ray_march(DdaState* s, float max_dist, BlockGetter get,
 	Occupancy occ, std::uint32_t* scanned = nullptr,
@@ -350,7 +358,8 @@ RayMarch ray_march(DdaState* s, float max_dist, BlockGetter get,
 		if (detail::snap_hit(pos, snap.block, snap.extra, s->orig, s->dest,
 				occ, &t_param)) {
 			s->done = true;
-			return detail::make_hit(t_param, max_dist);
+			return detail::make_hit(t_param, max_dist,
+				detail::block_cid(*snap.block, pos));
 		}
 		detail::dda_step(s);
 	}
@@ -368,7 +377,7 @@ RayMarch ray_march(DdaState* s, float max_dist, BlockGetter get,
 // occupancy-tested and does not park.
 //
 // How: dda_step the skip voxel; skip_open on Open; snap_hit leftover;
-// NeedBlock if get() empty.
+// NeedBlock if get() empty. Hit cid is snapshot param0 of that voxel.
 template<typename BlockGetter, typename Occupancy>
 RayMarch ray_march_nested(DdaState* s, float max_dist, BlockGetter get,
 	Occupancy occ, std::uint32_t* scanned = nullptr,
@@ -440,7 +449,8 @@ RayMarch ray_march_nested(DdaState* s, float max_dist, BlockGetter get,
 		if (detail::snap_hit(pos, snap.block, snap.extra, s->orig, s->dest,
 				occ, &t_param)) {
 			s->done = true;
-			return detail::make_hit(t_param, max_dist);
+			return detail::make_hit(t_param, max_dist,
+				detail::block_cid(*snap.block, pos));
 		}
 		detail::dda_step(s);
 	}

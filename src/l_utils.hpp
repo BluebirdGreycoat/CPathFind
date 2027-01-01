@@ -58,6 +58,7 @@ void push_pos_array(lua_State* L, const std::vector<WorldPos>& v);
 void push_string_array(lua_State* L, const std::vector<std::string_view>& v);
 void push_block_array(lua_State* L, const std::vector<BlockPos>& v);
 void push_number_array(lua_State* L, const std::vector<float>& v);
+void push_integer_array(lua_State* L, const std::vector<std::int32_t>& v);
 int push_table(lua_State* L, int narr, int nrec);
 
 void set_number_field(lua_State* L, const char* name, lua_Number v);
@@ -73,6 +74,8 @@ void set_block_array_field(lua_State* L, const char* name,
 	const std::vector<BlockPos>& v);
 void set_number_array_field(lua_State* L, const char* name,
 	const std::vector<float>& v);
+void set_integer_array_field(lua_State* L, const char* name,
+	const std::vector<std::int32_t>& v);
 void set_field(lua_State* L, int table, const char* name);
 void set_cfunction(lua_State* L, const char* name, lua_CFunction fn);
 int push_job_id(lua_State* L, bool ok, std::uint64_t id, const char* fail);

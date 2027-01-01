@@ -217,6 +217,8 @@ enum class RayMarchStatus : std::uint8_t {
 struct RayMarch {
 	RayMarchStatus status = RayMarchStatus::Miss;
 	float t = -1.f;
+	// Snapshot param0 of the hit node. -1 if not a hit.
+	std::int32_t cid = -1;
 	BlockPos need {};
 };
 
