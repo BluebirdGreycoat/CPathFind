@@ -104,21 +104,6 @@ Needed only if callers cannot tolerate that:
 Not required to start replacing engine obstacle rays once liquids and
 start-skip exist.
 
-# Coordinate convention (docs)
-
-Integer node `(x, y, z)` is centered at `(x, y, z)` and occupies
-`[n ± 0.5]` (`aabb.hpp`). Engine `get_pos()` is corner-origin: node
-`(x, y, z)` occupies `[n, n+1)`. Passing an engine eye position in
-without subtracting `0.5` is a half-node bias.
-
-Needed:
-
-- [ ] `API.md` `bulk_raycast` (and `find_visible_from` `target`) state
-      the node-center convention in caller language.
-- [ ] Decide whether Lua converts engine positions. Conversion is a
-      behavior change for current smoke tests; documenting the offset
-      is enough if callers subtract `0.5`.
-
 # Out of scope
 
 - Objects. Engine `objects = true` is unused if the iterator only keeps
