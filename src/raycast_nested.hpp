@@ -273,5 +273,167 @@ void ray_clear_nested_many(const std::vector<Vec3f>& origins, Vec3f dest,
 	}
 }
 
+namespace detail {
+
+inline RayMarch make_hit(float t_param, float max_dist)
+{
+	RayMarch r;
+	r.status = RayMarchStatus::Hit;
+	r.t = t_param * max_dist;
+	return r;
+}
+
+inline RayMarch make_need(BlockPos bp)
+{
+	RayMarch r;
+	r.status = RayMarchStatus::NeedBlock;
+	r.need = bp;
+	return r;
+}
+
+inline bool take_occ_budget(std::uint32_t* scanned, std::uint32_t* occ_budget)
+{
+	if (occ_budget != nullptr && *occ_budget == 0) {
+		return false;
+	}
+	if (scanned != nullptr) {
+		++*scanned;
+	}
+	if (occ_budget != nullptr) {
+		--*occ_budget;
+	}
+	return true;
+}
+
+} // namespace detail
+
+// Node Extra first-hit DDA. Missing MapBlock is NeedBlock, not a hit.
+//
+// Why: bulk_raycast parks for cache misses instead of treating them
+// as occluders. Boolean ray_clear* stay unchanged.
+//
+// What: resume DdaState orig→dest. Extra Skip/Solid/Custom via
+// snap_hit. occ_budget 0 yields so the job can time-slice.
+//
+// How: dda_step; snap_hit writes parametric t; Euclidean is t*max_dist.
+template<typename BlockGetter, typename Occupancy>
+RayMarch ray_march(DdaState* s, float max_dist, BlockGetter get,
+	Occupancy occ, std::uint32_t* scanned = nullptr,
+	std::uint32_t* occ_budget = nullptr)
+{
+	int guard = 0;
+	while (!s->done) {
+		if (++guard > 1'000'000) {
+			s->done = true;
+			return {};
+		}
+		WorldPos pos {};
+		if (!detail::voxel_to_world(s->voxel, &pos)) {
+			s->done = true;
+			return {};
+		}
+		const MapBlockSnap snap = get(world_to_block(pos));
+		if (!snap.block) {
+			return detail::make_need(world_to_block(pos));
+		}
+		if (!detail::take_occ_budget(scanned, occ_budget)) {
+			RayMarch r;
+			r.status = RayMarchStatus::Yield;
+			return r;
+		}
+		float t_param = 0.f;
+		if (detail::snap_hit(pos, snap.block, snap.extra, s->orig, s->dest,
+				occ, &t_param)) {
+			s->done = true;
+			return detail::make_hit(t_param, max_dist);
+		}
+		detail::dda_step(s);
+	}
+	return {};
+}
+
+// Nested Open-cell first-hit DDA. class_bits==0 skips the 16³.
+//
+// Why: long sparse rays spend most steps in air. Nested skip_open
+// avoids occupancy there; a missing block must park, not occlude.
+//
+// What: resume DdaState. Open mip2/4/8 and all-Open mapblocks
+// dda_step without snap_hit. Mixed/Closed/Extra-null test the node.
+//
+// How: skip_open on Open; snap_hit leftover; NeedBlock if get() empty.
+template<typename BlockGetter, typename Occupancy>
+RayMarch ray_march_nested(DdaState* s, float max_dist, BlockGetter get,
+	Occupancy occ, std::uint32_t* scanned = nullptr,
+	std::uint32_t* occ_budget = nullptr)
+{
+	int guard = 0;
+	while (!s->done) {
+		if (++guard > 1'000'000) {
+			s->done = true;
+			return {};
+		}
+		WorldPos pos {};
+		if (!detail::voxel_to_world(s->voxel, &pos)) {
+			s->done = true;
+			return {};
+		}
+		const MapBlockSnap snap = get(world_to_block(pos));
+		if (!snap.block) {
+			return detail::make_need(world_to_block(pos));
+		}
+		if (snap.extra != nullptr) {
+			if (snap.extra->class_bits == 0) {
+				const std::int32_t vb[3] = {
+					s->voxel[0] >> kMapBlockSizeBits,
+					s->voxel[1] >> kMapBlockSizeBits,
+					s->voxel[2] >> kMapBlockSizeBits,
+				};
+				detail::skip_open(s, vb, kMapBlockSizeBits);
+				continue;
+			}
+			const std::int32_t v8[3] = {
+				s->voxel[0] >> 3,
+				s->voxel[1] >> 3,
+				s->voxel[2] >> 3,
+			};
+			if (detail::mip2_at(*snap.extra, v8) == MipClass::Open) {
+				detail::skip_open(s, v8, 3);
+				continue;
+			}
+			const std::int32_t v4[3] = {
+				s->voxel[0] >> 2,
+				s->voxel[1] >> 2,
+				s->voxel[2] >> 2,
+			};
+			if (detail::mip4_at(*snap.extra, v4) == MipClass::Open) {
+				detail::skip_open(s, v4, 2);
+				continue;
+			}
+			const std::int32_t v2[3] = {
+				s->voxel[0] >> 1,
+				s->voxel[1] >> 1,
+				s->voxel[2] >> 1,
+			};
+			if (detail::mip8_at(*snap.extra, v2) == MipClass::Open) {
+				detail::skip_open(s, v2, 1);
+				continue;
+			}
+		}
+		if (!detail::take_occ_budget(scanned, occ_budget)) {
+			RayMarch r;
+			r.status = RayMarchStatus::Yield;
+			return r;
+		}
+		float t_param = 0.f;
+		if (detail::snap_hit(pos, snap.block, snap.extra, s->orig, s->dest,
+				occ, &t_param)) {
+			s->done = true;
+			return detail::make_hit(t_param, max_dist);
+		}
+		detail::dda_step(s);
+	}
+	return {};
+}
+
 } // namespace raycast
 } // namespace cpp

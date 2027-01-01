@@ -1,0 +1,238 @@
+// Stackful-coroutine bulk-raycast job. Work runs on the worker
+// thread and must not call lua_*. to_lua runs on the server thread from
+// poll_results and fills an existing table. register_* owns
+// lua_pushcfunction / lua_setfield; luaopen_cpathfind only calls that
+// register function.
+//
+// Each ray is origin + direction with a shared Euclidean max distance.
+// Dirs are normalized on the worker. WalkableBoxes occupancy; nested
+// DDA with Open skip. Missing mapblocks park; max-range is a miss.
+
+extern "C" {
+#include <lua.h>
+#include <lauxlib.h>
+}
+
+#include "aabb.hpp"
+#include "bulk_raycast.hpp"
+#include "common.hpp"
+#include "l_utils.hpp"
+#include "lua_errors.hpp"
+#include "macro_common.hpp"
+#include "map_job.hpp"
+#include "map_manager.hpp"
+#include "raycast.hpp"
+#include "raycast_nested.hpp"
+#include "walkable_boxes.hpp"
+#include "worker.hpp"
+
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+
+namespace cpp {
+namespace {
+
+using raycast::DdaState;
+using raycast::RayMarchStatus;
+using raycast::WalkableBoxes;
+using raycast::ray_march_nested;
+
+constexpr std::uint32_t kRayStepsPerSlice = 4096;
+
+struct BulkRaycastParams : public MapJob {
+	std::vector<float> flat;
+	float max_dist = 0.f;
+	std::vector<DdaState> dda;
+	std::vector<char> live;
+	std::vector<float> distances;
+	std::size_t live_n = 0;
+	std::uint32_t scanned = 0;
+	std::uint32_t match_n = 0;
+	std::string error;
+
+	void fill_stats(StatsTable& t) const override
+	{
+		MapJob::fill_stats(t);
+		t.set("scanned", scanned);
+		t.set("matches", match_n);
+		if (!error.empty()) {
+			t.set("error", error);
+		}
+	}
+};
+
+struct BulkRaycastResult : JobResult {
+	std::vector<float> distances;
+
+	void to_lua(lua_State* L) override
+	{
+		using namespace lua;
+		set_number_array_field(L, "distances", distances);
+	}
+};
+
+void bulk_raycast_post(BulkRaycastParams& p)
+{
+	auto out = std::make_unique<BulkRaycastResult>();
+	if (p.error.empty()) {
+		out->distances = std::move(p.distances);
+	}
+	post_job_result(std::move(out));
+}
+
+void finish_ok(BulkRaycastParams& p)
+{
+	bulk_raycast_post(p);
+}
+
+void finish_error(BulkRaycastParams& p)
+{
+	if (p.error.empty()) {
+		p.error = kApiMisuse;
+	}
+	bulk_raycast_post(p);
+}
+
+// March live rays; park once for the wave's missing mapblocks.
+//
+// Why: rays are long and sparse. A covering AABB or full-segment
+// ensure would load mapblocks the DDA never enters. Parking per ray
+// would be one VoxelManip round-trip each.
+//
+// What: keep DdaState on params. Advance every unfinished ray until
+// hit, miss, NeedBlock, or the slice budget. Collect unique missing
+// BlockPos, ensure_block_list, yield_for_blocks once. Time-slice
+// with yield_slice when occupancy tests exhaust the budget.
+//
+// How: MapJob friends ensure_block_list / yield_for_blocks /
+// yield_slice. settle_after_work parks on park_map.
+void bulk_raycast_main(BulkRaycastParams& p)
+{
+	using raycast::detail::dda_init;
+	if (!p.error.empty()) {
+		finish_error(p);
+		return;
+	}
+	if (p.flat.size() % 6 != 0) {
+		p.error = kApiMisuse;
+		finish_error(p);
+		return;
+	}
+	const std::size_t n = p.flat.size() / 6;
+	if (static_cast<double>(n) * static_cast<double>(p.max_dist)
+			> static_cast<double>(kMaxWorkingVolume)) {
+		p.error = kApiMisuse;
+		finish_error(p);
+		return;
+	}
+	p.distances.assign(n, -1.f);
+	p.dda.resize(n);
+	p.live.assign(n, 0);
+	p.live_n = 0;
+	for (std::size_t i = 0; i < n; ++i) {
+		const float* r = p.flat.data() + i * 6;
+		const Vec3f orig { r[0], r[1], r[2] };
+		const Vec3f dir { r[3], r[4], r[5] };
+		const float len2 = dir.x * dir.x + dir.y * dir.y + dir.z * dir.z;
+		if (!(len2 > 0.f)) {
+			continue;
+		}
+		const float len = std::sqrt(len2);
+		const Vec3f dest {
+			orig.x + dir.x / len * p.max_dist,
+			orig.y + dir.y / len * p.max_dist,
+			orig.z + dir.z / len * p.max_dist,
+		};
+		dda_init(&p.dda[i], orig, dest);
+		p.live[i] = 1;
+		++p.live_n;
+	}
+	auto get = [&p](BlockPos bp) { return snap_lookup(p, bp); };
+	while (p.live_n > 0) {
+		std::unordered_set<BlockPos, BlockPosHash> need;
+		std::uint32_t budget = kRayStepsPerSlice;
+		for (std::size_t i = 0; i < n; ++i) {
+			if (!p.live[i]) {
+				continue;
+			}
+			if (budget == 0) {
+				break;
+			}
+			const auto r = ray_march_nested(&p.dda[i], p.max_dist, get,
+				WalkableBoxes {}, &p.scanned, &budget);
+			if (r.status == RayMarchStatus::Hit) {
+				p.distances[i] = r.t;
+				p.live[i] = 0;
+				--p.live_n;
+				++p.match_n;
+			} else if (r.status == RayMarchStatus::Miss) {
+				p.live[i] = 0;
+				--p.live_n;
+			} else if (r.status == RayMarchStatus::NeedBlock) {
+				need.insert(r.need);
+			}
+		}
+		if (!need.empty()) {
+			BlockPosList list;
+			list.reserve(need.size());
+			for (BlockPos bp : need) {
+				list.push_back(bp);
+			}
+			ensure_block_list(p, list);
+			if (have_missing_blocks(p)) {
+				yield_for_blocks(p);
+			}
+		} else if (p.live_n > 0) {
+			yield_slice(p);
+		}
+	}
+	finish_ok(p);
+}
+
+} // namespace
+
+extern "C" {
+
+static int l_begin_bulk_raycast(lua_State* L)
+{
+	using namespace lua;
+	CPATHFIND_LIBRARY_CHECK(L);
+
+	luaL_checktype(L, 1, LUA_TTABLE);
+	auto params = std::make_unique<BulkRaycastParams>();
+	set_mapjob_worker(*params, bulk_raycast_main);
+	copy_named_number_list(L, 1, "rays", params->flat);
+	if (params->flat.size() % 6 != 0) {
+		return luaL_error(L, LERR_FIELD_OUT_OF_RANGE, "rays");
+	}
+	lua_getfield(L, 1, "distance");
+	if (!lua_isnumber(L, -1)) {
+		return luaL_error(L, LERR_EXPECTED_FIELD, "distance");
+	}
+	params->max_dist = static_cast<float>(lua_tonumber(L, -1));
+	lua_pop(L, 1);
+	if (!std::isfinite(params->max_dist) || !(params->max_dist > 0.f)) {
+		return luaL_error(L, LERR_FIELD_OUT_OF_RANGE, "distance");
+	}
+
+	std::unique_ptr<MapJob> thunk = std::move(params);
+	const PostStatus st = WorkerManager::instance().post_job(
+		std::move(thunk), mapjob_worker);
+	return push_job_id(L, st.success, st.job_id, LERR_FAILED_TO_QUEUE);
+}
+
+} // extern "C"
+
+void register_bulk_raycast(lua_State* L)
+{
+	using namespace lua;
+	set_cfunction(L, "begin_bulk_raycast", l_begin_bulk_raycast);
+}
+
+} // namespace cpp

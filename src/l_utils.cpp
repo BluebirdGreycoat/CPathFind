@@ -219,6 +219,39 @@ bool copy_named_string_list(lua_State* L, int table, const char* name,
 	return ok;
 }
 
+void copy_number_list(lua_State* L, int index, std::vector<float>& out,
+	const char* name)
+{
+	index = absindex(L, index);
+	if (lua_type(L, index) != LUA_TTABLE) {
+		luaL_error(L, LERR_EXPECTED_FIELD, name);
+	}
+	const int n = static_cast<int>(lua_objlen(L, index));
+	out.reserve(out.size() + static_cast<std::size_t>(n));
+	for (int i = 1; i <= n; ++i) {
+		lua_rawgeti(L, index, i);
+		if (!lua_isnumber(L, -1)) {
+			lua_pop(L, 1);
+			luaL_error(L, LERR_EXPECTED_FIELD, name);
+		}
+		const lua_Number v = lua_tonumber(L, -1);
+		lua_pop(L, 1);
+		if (!std::isfinite(v)) {
+			luaL_error(L, LERR_FIELD_OUT_OF_RANGE, name);
+		}
+		out.push_back(static_cast<float>(v));
+	}
+}
+
+void copy_named_number_list(lua_State* L, int table, const char* name,
+	std::vector<float>& out)
+{
+	table = absindex(L, table);
+	lua_getfield(L, table, name);
+	copy_number_list(L, -1, out, name);
+	lua_pop(L, 1);
+}
+
 std::uint16_t optional_u16(lua_State* L, int table, const char* name,
 	std::uint16_t def, std::uint16_t lo, std::uint16_t hi)
 {
@@ -336,6 +369,24 @@ void set_block_array_field(lua_State* L, const char* name,
 	const std::vector<BlockPos>& v)
 {
 	push_block_array(L, v);
+	lua_setfield(L, -2, name);
+}
+
+void push_number_array(lua_State* L, const std::vector<float>& v)
+{
+	lua_createtable(L, static_cast<int>(v.size()), 0);
+	int i = 1;
+	for (float x : v) {
+		lua_pushnumber(L, static_cast<lua_Number>(x));
+		lua_rawseti(L, -2, i);
+		++i;
+	}
+}
+
+void set_number_array_field(lua_State* L, const char* name,
+	const std::vector<float>& v)
+{
+	push_number_array(L, v);
 	lua_setfield(L, -2, name);
 }
 

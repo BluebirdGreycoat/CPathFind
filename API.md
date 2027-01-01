@@ -14,6 +14,7 @@ Except where noted, all APIs are non-blocking.
   in an area.
 - `cpathfind.find_visible_from`: Find named nodes in an area that have a
   clear line of sight to a target.
+- `cpathfind.bulk_raycast`: Trace many rays and return hit distances.
 - `cpathfind.push_blocks`: Copy a VoxelManip's mapblocks into the process
   map cache. This function blocks until the copy is complete.
 - `cpathfind.evict_blocks`: Drop map-cache entries unused longer than
@@ -23,8 +24,9 @@ Except where noted, all APIs are non-blocking.
 
 # Jobs
 
-The seven `find_*` functions are jobs: they return immediately and call
-you back later. Map-cache helpers are not jobs (see Map cache).
+The eight jobs (`find_path`, the six `find_*` scans, and `bulk_raycast`)
+return immediately and call you back later. Map-cache helpers are not
+jobs (see Map cache).
 
 ```lua
 local job_id, err = cpathfind.find_path(args, on_done, userdata)
@@ -37,6 +39,8 @@ mutated. Unknown fields are ignored. Omit anything you do not need.
 Positions are tables with numeric `x`, `y`, `z` from `-32768` to
 `32767`. Use integer coordinates. Fractional parts truncate toward.
 `find_visible_from`'s `target` keeps its fractional parts.
+`bulk_raycast` uses a flat float array of origins and directions, not
+`{x, y, z}` tables.
 
 ## Immediate returns
 
@@ -54,7 +58,8 @@ Bad field types or out-of-range values on `args` __throw a Lua error__
 instead of returning `nil, err`. Do not pass malformed arguments.
 
 Some mistakes still get accepted. The callback then gets `result = nil`
-and `stats.error` `"API misuse"` (bad `nodenames`, area too large).
+and `stats.error` `"API misuse"` (bad `nodenames`, area too large, too
+many `bulk_raycast` ray-steps).
 
 There is no way to cancel a job. Dropping the callback is not supported
 once the job is posted.
@@ -126,6 +131,9 @@ __Scan Jobs__:
 | `clusters` | `find_clusters` only: clusters left after `min_size` / `max_size` |
 | `candidates` | `find_visible_from` only: named nodes before the raycast |
 | `error` | set when the job failed (`"API misuse"`); omitted on success |
+
+`bulk_raycast` uses `scanned` (occupancy tests), `matches` (rays with
+distance `>= 0`), and `error`.
 
 # cpathfind.find_path
 
@@ -623,6 +631,55 @@ Extra `stats` fields: `scanned`, `matches`, `skipped`, `candidates`, and
 | `target` | required | `{x, y, z}` float world position |
 | `want_names` | `false` | if true, `result.names[i]` is the registered nodename of `result.positions[i]`. |
 | `face_rays` | `false` | if true, each candidate emits rays from faces that can see `target` (at most three). The candidate itself can occlude. |
+
+# cpathfind.bulk_raycast
+
+Signature: `job_id, err = cpathfind.bulk_raycast(args, on_done, userdata)`
+
+```lua
+local job_id, err = cpathfind.bulk_raycast({
+	rays = {x1, y1, z1, dx1, dy1, dz1, x2, y2, z2, dx2, dy2, dz2},
+	distance = 64,
+}, function(result, user, stats)
+	if not result then
+		-- stats.error
+		return
+	end
+	-- #result.distances == number of rays
+	-- result.distances[i] < 0 is a miss
+end, userdata)
+```
+
+Trace many rays at once. Walkable nodes block. Non-walkable nodes
+(air, plants, liquids) do not. Custom collision boxes only block if the
+ray hits a box; a miss passes through. Connected nodeboxes use `fixed` 
+only. The start node is occupancy-tested.
+
+`rays` is a dense 1-based array of numbers, six per ray:
+origin `x, y, z` then direction `dx, dy, dz`. Length must be a multiple
+of 6. Param `distance` is the maximum Euclidean travel in node units, the
+same for every ray. An empty `rays` list succeeds with 
+`result.distances = {}`.
+
+`result` is `nil` on API misuse, otherwise a table of named fields:
+
+- `distances`: a dense 1-based array field, one entry per input ray, in
+  the same order. Index `i` is the ray id. `#result.distances` equals
+  the number of rays. A miss is any value `< 0` , including reaching
+  `distance` with no collider. Hitting exactly at `distance` is a hit.
+  A hit at the origin is `0`. For `d >= 0`, the hit position is
+  `start + (dir / |dir|) * d`. If you already passed a unit direction,
+  that is `start + dir * d`.
+
+Extra `stats` fields: `scanned`, `matches`, and `error` when `result`
+is `nil`.
+
+## Options (`args`)
+
+| Field | Default | Notes |
+| --- | --- | --- |
+| `rays` | required | dense number array, six entries per ray (`x, y, z, dx, dy, dz`) |
+| `distance` | required | max Euclidean travel, finite and `> 0` |
 
 # Map cache
 

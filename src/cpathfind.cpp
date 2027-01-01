@@ -18,6 +18,7 @@ extern "C" {
 #include "find_nodes_under_air.hpp"
 #include "find_walkable_surfaces.hpp"
 #include "find_visible_from.hpp"
+#include "bulk_raycast.hpp"
 #include "library.hpp"
 #include "logger.hpp"
 #include "map_ingest.hpp"
@@ -123,7 +124,7 @@ static int l_poll(lua_State* L)
 int luaopen_cpathfind(lua_State* L)
 {
 	using cpp::lua::set_cfunction;
-	lua_createtable(L, 0, 23);
+	lua_createtable(L, 0, 24);
 	set_cfunction(L, "initialize", l_initialize);
 	set_cfunction(L, "shutdown", l_shutdown);
 	set_cfunction(L, "poll", l_poll);
@@ -141,6 +142,7 @@ int luaopen_cpathfind(lua_State* L)
 	cpp::register_find_walkable_surfaces(L);
 	cpp::register_find_clusters(L);
 	cpp::register_find_visible_from(L);
+	cpp::register_bulk_raycast(L);
 	return 1;
 }
 

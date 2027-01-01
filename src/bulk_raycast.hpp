@@ -1,0 +1,17 @@
+#pragma once
+
+// Bulk-raycast job package. Copy of the find_visible_from pair: params,
+// post() from the server thread, work on the worker, to_lua on poll,
+// register_* for Lua fields, one call from luaopen_cpathfind.
+// Independent origin+direction rays. Missing mapblocks park; there is
+// no covering AABB ensure. Lua copies the flat rays array; direction
+// normalize runs on the worker.
+
+struct lua_State;
+
+namespace cpp {
+
+// Module table must be at stack top. Adds this package's Lua fields.
+void register_bulk_raycast(lua_State* L);
+
+} // namespace cpp

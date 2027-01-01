@@ -58,8 +58,19 @@ inline Aabb aabb_translated(Aabb b, Vec3f p)
 	return b;
 }
 
+inline Aabb node_cube(int x, int y, int z)
+{
+	const Vec3f c = node_center(x, y, z);
+	return Aabb {
+		Vec3f { c.x - 0.5f, c.y - 0.5f, c.z - 0.5f },
+		Vec3f { c.x + 0.5f, c.y + 0.5f, c.z + 0.5f },
+	};
+}
+
 // True if the segment orig→dest (t in [0,1]) hits the AABB.
-inline bool aabb_intersect_segment(Vec3f orig, Vec3f dest, const Aabb& box)
+// t_hit, when non-null, receives the entry t on a hit.
+inline bool aabb_intersect_segment(Vec3f orig, Vec3f dest, const Aabb& box,
+	float* t_hit = nullptr)
 {
 	const float dx = dest.x - orig.x;
 	const float dy = dest.y - orig.y;
@@ -81,9 +92,15 @@ inline bool aabb_intersect_segment(Vec3f orig, Vec3f dest, const Aabb& box)
 		return tmin <= tmax;
 	};
 
-	return slab(orig.x, dx, box.min.x, box.max.x)
-		&& slab(orig.y, dy, box.min.y, box.max.y)
-		&& slab(orig.z, dz, box.min.z, box.max.z);
+	if (!slab(orig.x, dx, box.min.x, box.max.x)
+			|| !slab(orig.y, dy, box.min.y, box.max.y)
+			|| !slab(orig.z, dz, box.min.z, box.max.z)) {
+		return false;
+	}
+	if (t_hit != nullptr) {
+		*t_hit = tmin;
+	}
+	return true;
 }
 
 } // namespace cpp
