@@ -390,6 +390,24 @@ void set_number_array_field(lua_State* L, const char* name,
 	lua_setfield(L, -2, name);
 }
 
+void push_integer_array(lua_State* L, const std::vector<std::int32_t>& v)
+{
+	lua_createtable(L, static_cast<int>(v.size()), 0);
+	int i = 1;
+	for (std::int32_t x : v) {
+		lua_pushinteger(L, static_cast<lua_Integer>(x));
+		lua_rawseti(L, -2, i);
+		++i;
+	}
+}
+
+void set_integer_array_field(lua_State* L, const char* name,
+	const std::vector<std::int32_t>& v)
+{
+	push_integer_array(L, v);
+	lua_setfield(L, -2, name);
+}
+
 void set_field(lua_State* L, int table, const char* name)
 {
 	lua_setfield(L, absindex(L, table), name);

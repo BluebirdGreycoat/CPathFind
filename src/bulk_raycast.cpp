@@ -9,7 +9,8 @@
 // args.position packs only dirs. Dirs are normalized on the worker.
 // WalkableBoxes occupancy; nested DDA with Open skip. Missing
 // mapblocks park; max-range is a miss. skip_start skips each ray's
-// start voxel and keeps marching.
+// start voxel and keeps marching. want_cids fills a parallel CID
+// array (-1 on a miss).
 
 extern "C" {
 #include <lua.h>
@@ -60,11 +61,13 @@ struct BulkRaycastParams : public MapJob {
 	bool has_origin = false;
 	bool shared_dist = false;
 	bool skip_start = false;
+	bool want_cids = false;
 	float max_dist = 0.f;
 	std::vector<float> max_dists;
 	std::vector<DdaState> dda;
 	std::vector<char> live;
 	std::vector<float> distances;
+	std::vector<std::int32_t> cids;
 	std::size_t live_n = 0;
 	std::uint32_t scanned = 0;
 	std::uint32_t match_n = 0;
@@ -82,12 +85,17 @@ struct BulkRaycastParams : public MapJob {
 };
 
 struct BulkRaycastResult : JobResult {
+	bool want_cids = false;
 	std::vector<float> distances;
+	std::vector<std::int32_t> cids;
 
 	void to_lua(lua_State* L) override
 	{
 		using namespace lua;
 		set_number_array_field(L, "distances", distances);
+		if (want_cids) {
+			set_integer_array_field(L, "cids", cids);
+		}
 	}
 };
 
@@ -96,6 +104,10 @@ void bulk_raycast_post(BulkRaycastParams& p)
 	auto out = std::make_unique<BulkRaycastResult>();
 	if (p.error.empty()) {
 		out->distances = std::move(p.distances);
+		out->want_cids = p.want_cids;
+		if (p.want_cids) {
+			out->cids = std::move(p.cids);
+		}
 	}
 	post_job_result(std::move(out));
 }
@@ -156,6 +168,9 @@ void bulk_raycast_main(BulkRaycastParams& p)
 		return;
 	}
 	p.distances.assign(n, -1.f);
+	if (p.want_cids) {
+		p.cids.assign(n, -1);
+	}
 	p.dda.resize(n);
 	p.live.assign(n, 0);
 	p.live_n = 0;
@@ -209,6 +224,9 @@ void bulk_raycast_main(BulkRaycastParams& p)
 				WalkableBoxes {}, &p.scanned, &budget, skip);
 			if (r.status == RayMarchStatus::Hit) {
 				p.distances[i] = r.t;
+				if (p.want_cids) {
+					p.cids[i] = r.cid;
+				}
 				p.live[i] = 0;
 				--p.live_n;
 				++p.match_n;
@@ -273,6 +291,7 @@ static int l_begin_bulk_raycast(lua_State* L)
 		params->shared_dist = true;
 	}
 	params->skip_start = optional_bool(L, 1, "skip_start", false);
+	params->want_cids = optional_bool(L, 1, "want_cids", false);
 	const std::size_t stride = bulk_ray_stride(params->has_origin,
 		params->shared_dist);
 	if (params->flat.size() % stride != 0) {

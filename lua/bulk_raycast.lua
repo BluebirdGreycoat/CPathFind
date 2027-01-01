@@ -15,9 +15,13 @@ local function bulk_raycast_callback(status, params)
 		params.finisher(nil, params.userdata, stats)
 		return
 	end
-	params.finisher({
+	local result = {
 		distances = status.distances or {},
-	}, params.userdata, stats)
+	}
+	if status.cids then
+		result.cids = status.cids
+	end
+	params.finisher(result, params.userdata, stats)
 end
 
 -- Client docs: mods/cpathfind/API.md (`cpathfind.bulk_raycast`).

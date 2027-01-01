@@ -22,6 +22,8 @@ Current contract (keep unless a TODO says otherwise):
 - Extra occupancy and nested Open skip are `WalkableBoxes`.
 - `kCidLiquid` is already on `CidLibrary`. Pathfinding uses it
   (`dangerous_paths`). Bulk raycast does not.
+- `want_cids` fills `result.cids` with snapshot content ids (`-1` on a
+  miss).
 
 # Liquids occupancy
 
@@ -86,22 +88,25 @@ Done:
 - [x] `API.md`: start node is occupancy-tested unless this option is
       on; then origin-in-solid is not a hit.
 
-# Hit identity (optional, smaller)
+# Hit identity
 
 Distances reconstruct a hit point: `start + (dir / |dir|) * d`. Callers
 that need the node (lava group, node name) can `get_node` that point on
 the server thread. That read is live map, not the job snapshot, and a
 face hit can floor into the leaving voxel or the entering one.
 
-Needed only if callers cannot tolerate that:
+`bulk_raycast` `want_cids` (default off) fills `result.cids`, same
+length as `distances`. `-1` is a miss; otherwise the snapshot content
+id (`param0`) of the occupying node. Content ids are never negative.
 
-- [ ] Optional parallel array on the result (CID, or registered name)
-      for each hit. Misses need a sentinel. Snapshot-correct, no extra
-      `get_node`.
-- [ ] `API.md` if it ships.
+Done:
 
-Not required to start replacing engine obstacle rays once liquids and
-start-skip exist.
+- [x] Optional parallel array on the result (CID) for each hit. Misses
+      use sentinel `-1`. Snapshot-correct, no extra `get_node`.
+- [x] `API.md`.
+
+Not required to start replacing engine obstacle rays once liquids
+exist.
 
 # Out of scope
 

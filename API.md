@@ -659,6 +659,7 @@ cpathfind.bulk_raycast({
 	position = {x = 0, y = 1.5, z = 0},
 	rays = {dx1, dy1, dz1, dist1, dx2, dy2, dz2, dist2},
 	skip_start = true,
+	want_cids = true,
 }, on_done, userdata)
 ```
 
@@ -693,6 +694,10 @@ otherwise a table of named fields:
   `d >= 0`, the hit position is `start + (dir / |dir|) * d`. With
   `position`, `start` is that point. If you already passed a unit
   direction, that is `start + dir * d`.
+- `cids`: present only if `want_cids` is true. Same length as
+  `distances`. `result.cids[i]` is `-1` on a miss, otherwise the
+  snapshot content id of the node that blocked ray `i`. Content ids
+  are never negative.
 
 Extra `stats` fields: `scanned`, `matches`, and `error` when `result`
 is `nil`.
@@ -705,6 +710,7 @@ is `nil`.
 | `position` | omit | shared `{x, y, z}` float origin |
 | `distance` | omit | shared max travel, finite and `> 0`. |
 | `skip_start` | `false` | if true, each ray skips its start voxel and keeps marching. |
+| `want_cids` | `false` | if true, `result.cids[i]` is the snapshot content id of the hit, or `-1` on a miss. |
 
 # Map cache
 
