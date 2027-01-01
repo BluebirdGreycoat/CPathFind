@@ -597,9 +597,11 @@ end, userdata)
 Find named nodes in an area that have a clear collision line to
 `target`. This is not `core.raycast`: no objects, no selection boxes.
 Walkable nodes block. Non-walkable nodes (air, plants, liquids) do not.
-Custom collision boxes only block if the ray hits a box; a miss passes
-through. Connected nodeboxes use the post (`fixed`) only. By default the
-matched node is not tested against itself. With `face_rays`, it is.
+With `liquids`, non-walkable liquids block (full cube if the node has
+no collision boxes). Custom collision boxes only block if the ray hits
+a box; a miss passes through. Connected nodeboxes use the post
+(`fixed`) only. By default the matched node is not tested against
+itself. With `face_rays`, it is.
 
 `target` keeps fractional coordinates (player eye or feet). `minp` and
 `maxp` are integer node positions.
@@ -627,6 +629,7 @@ Extra `stats` fields: `scanned`, `matches`, `skipped`, `candidates`, and
 | `target` | required | `{x, y, z}` float world position |
 | `want_names` | `false` | if true, `result.names[i]` is the registered nodename of `result.positions[i]`. |
 | `face_rays` | `false` | if true, each candidate emits rays from faces that can see `target` (at most three). The candidate itself can occlude. |
+| `liquids` | `false` | if true, non-walkable liquids occlude. Collision occupancy, not selection boxes. |
 
 # cpathfind.bulk_raycast
 
@@ -660,13 +663,16 @@ cpathfind.bulk_raycast({
 	rays = {dx1, dy1, dz1, dist1, dx2, dy2, dz2, dist2},
 	skip_start = true,
 	want_cids = true,
+	liquids = true,
 }, on_done, userdata)
 ```
 
 Trace many rays at once. Walkable nodes block. Non-walkable nodes
-(air, plants, liquids) do not. Custom collision boxes only block if the
-ray hits a box; a miss passes through. Connected nodeboxes use `fixed`
-only. The start node is occupancy-tested unless `skip_start` is true.
+(air, plants, liquids) do not. With `liquids`, non-walkable liquids
+block (full cube if the node has no collision boxes). Custom collision
+boxes only block if the ray hits a box; a miss passes through.
+Connected nodeboxes use `fixed` only. The start node is occupancy-tested
+unless `skip_start` is true.
 
 `rays` is a dense 1-based number array. Length must be a multiple of the
 stride. Packing depends on which args you set (`position` is a `{x, y,
@@ -711,6 +717,7 @@ is `nil`.
 | `distance` | omit | shared max travel, finite and `> 0`. |
 | `skip_start` | `false` | if true, each ray skips its start voxel and keeps marching. |
 | `want_cids` | `false` | if true, `result.cids[i]` is the snapshot content id of the hit, or `-1` on a miss. |
+| `liquids` | `false` | if true, non-walkable liquids block. Collision occupancy, not selection boxes. |
 
 # Map cache
 

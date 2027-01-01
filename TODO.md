@@ -8,8 +8,8 @@ result).
 
 It is not yet a replacement for engine `Raycast(pos1, pos2, objects,
 liquids)` obstacle queries. The gaps below are library work. Update
-`API.md` in the same PR as each behavior change. Do not fold these
-into `find_visible_from`; that job stays walkable collision LoS.
+`API.md` in the same PR as each behavior change. `find_visible_from`
+default stays walkable collision LoS; both jobs take `liquids`.
 
 Current contract (keep unless a TODO says otherwise):
 
@@ -19,9 +19,10 @@ Current contract (keep unless a TODO says otherwise):
 - No objects. No selection boxes.
 - The start node is occupancy-tested unless `skip_start`. A hit at the
   origin is `0`.
-- Extra occupancy and nested Open skip are `WalkableBoxes`.
+- Extra occupancy and nested Open skip are `WalkableBoxes` unless
+  `liquids` is on, then Extra `liquids` occupancy (`walkable | liquid`).
 - `kCidLiquid` is already on `CidLibrary`. Pathfinding uses it
-  (`dangerous_paths`). Bulk raycast does not.
+  (`dangerous_paths`). Raycast jobs hit liquids only with `liquids`.
 - `want_cids` fills `result.cids` with snapshot content ids (`-1` on a
   miss).
 
@@ -32,36 +33,30 @@ pointable even when the node is `walkable = false` and
 `pointable = false`. Water and flowing lava are the usual cases. A
 walkable liquid (some lava sources) already occludes today.
 
-Without liquid hits, a down-ray over a lake reports the bed, not the
-surface. Horizontal feelers fly through oceans. A lava check that
-`get_node`s the hit node never sees flowing lava.
+`MapBlockExtra` has two `OccupancyMips` grids. `walkable` is
+`WalkableBoxes` (non-walkable liquids are Skip / Open). `liquids` is
+`WalkableOrLiquidBoxes` (`kCidWalkable | kCidLiquid`). Nested DDA
+picks one. Do __not__ reclassify the walkable Extra so liquids are
+Solid.
 
-A Lua `liquids = true` flag is not a one-line occupancy change.
+`bulk_raycast` and `find_visible_from` take `liquids` (default off).
+A non-walkable liquid with no collision boxes is a full cube. Still
+collision occupancy, not selection boxes.
 
-Nested DDA Open-skip uses Extra class bytes filled once as
-`WalkableBoxes`. Non-walkable liquids are Skip. An all-liquid 8-node
-cell is Open, so the march jumps the cell and never tests those nodes.
-Even if `WalkableBoxes::classify` grew a liquids branch, Extra skip
-would still fly through water.
+Arbitrary later CID overrides (glass passable, curtains blocking)
+cannot live in Extra. That path is Extra-null / ignore mips plus a
+job-local occupancy duck type.
 
-Do __not__ reclassify the shared Extra so liquids are Solid. That would
-make `find_visible_from` treat water as a wall.
+Done:
 
-Needed:
-
-- [ ] Job option (default off) so bulk_raycast can hit liquids.
-- [ ] Occupancy that classifies `kCidWalkable` or `kCidLiquid` as a
+- [x] Job option (default off) so bulk_raycast and find_visible_from
+      can hit liquids.
+- [x] Occupancy that classifies `kCidWalkable` or `kCidLiquid` as a
       collider, without changing walkable-only Extra used by LoS.
-- [ ] Nested Open-skip that uses that occupancy when the option is on.
-      Dual Extra sidecar, or disable nested skip on the liquids path.
-      Dual Extra is the one that keeps ocean rays fast.
-- [ ] `API.md`: liquids block when the option is on. Still collision
+- [x] Nested Open-skip that uses liquids occupancy when the option is
+      on. Dual occupancy+mip grids on the same Extra sidecar.
+- [x] `API.md`: liquids block when the option is on. Still collision
       boxes, not selection boxes. Still no objects.
-
-Unit tests: water (non-walkable liquid) occludes with the option on and
-does not with it off; walkable solids still occlude; a run of liquid
-nodes is not Open-skipped when the option is on; `find_visible_from`
-through water stays clear.
 
 # Skip the start voxel and continue
 

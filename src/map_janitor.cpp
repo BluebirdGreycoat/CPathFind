@@ -29,7 +29,8 @@ struct JanitorParams {
 // What: params hold the MapBlock shared_ptrs from take_janitor_batch.
 // One 4096 pass uniquifies param0s into at most kMapBlockExtraCids (a
 // 33rd unique CID clears the list; cannot skip) and classifies
-// WalkableBoxes occupancy + class_bits, then mip8/mip4/mip2.
+// WalkableBoxes occupancy + WalkableOrLiquidBoxes occupancy, then
+// mip each OccupancyMips.
 // Occupancy and mips fill even on CID overflow. install_extras drops
 // stale generations. janitor_finished then kick_map_janitor drains
 // leftovers.
@@ -40,6 +41,7 @@ struct JanitorParams {
 JobReturn janitor_work(JanitorParams& p, JobId)
 {
 	using raycast::WalkableBoxes;
+	using raycast::WalkableOrLiquidBoxes;
 	std::vector<MapBlockExtraInstall> installs;
 	installs.reserve(p.items.size());
 	for (const auto& item : p.items) {
@@ -50,7 +52,8 @@ JobReturn janitor_work(JanitorParams& p, JobId)
 		out.pos = item.pos;
 		out.generation = item.block->generation();
 		auto extra = std::make_shared<MapBlockExtra>();
-		fill_mapblock_extra(*item.block, WalkableBoxes {}, extra.get());
+		fill_mapblock_extra(*item.block, WalkableBoxes {},
+			WalkableOrLiquidBoxes {}, extra.get());
 		out.extra = std::move(extra);
 		installs.push_back(std::move(out));
 	}

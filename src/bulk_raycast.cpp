@@ -10,7 +10,8 @@
 // WalkableBoxes occupancy; nested DDA with Open skip. Missing
 // mapblocks park; max-range is a miss. skip_start skips each ray's
 // start voxel and keeps marching. want_cids fills a parallel CID
-// array (-1 on a miss).
+// array (-1 on a miss). liquids uses Extra liquids occupancy so
+// non-walkable water blocks.
 
 extern "C" {
 #include <lua.h>
@@ -45,6 +46,7 @@ namespace {
 using raycast::DdaState;
 using raycast::RayMarchStatus;
 using raycast::WalkableBoxes;
+using raycast::WalkableOrLiquidBoxes;
 using raycast::ray_march_nested;
 
 constexpr std::uint32_t kRayStepsPerSlice = 4096;
@@ -62,6 +64,7 @@ struct BulkRaycastParams : public MapJob {
 	bool shared_dist = false;
 	bool skip_start = false;
 	bool want_cids = false;
+	bool liquids = false;
 	float max_dist = 0.f;
 	std::vector<float> max_dists;
 	std::vector<DdaState> dda;
@@ -220,8 +223,12 @@ void bulk_raycast_main(BulkRaycastParams& p)
 					skip = &skip_pos;
 				}
 			}
-			const auto r = ray_march_nested(&p.dda[i], p.max_dists[i], get,
-				WalkableBoxes {}, &p.scanned, &budget, skip);
+			const auto r = p.liquids
+				? ray_march_nested(&p.dda[i], p.max_dists[i], get,
+					WalkableOrLiquidBoxes {}, &p.scanned, &budget, skip,
+					true)
+				: ray_march_nested(&p.dda[i], p.max_dists[i], get,
+					WalkableBoxes {}, &p.scanned, &budget, skip, false);
 			if (r.status == RayMarchStatus::Hit) {
 				p.distances[i] = r.t;
 				if (p.want_cids) {
@@ -292,6 +299,7 @@ static int l_begin_bulk_raycast(lua_State* L)
 	}
 	params->skip_start = optional_bool(L, 1, "skip_start", false);
 	params->want_cids = optional_bool(L, 1, "want_cids", false);
+	params->liquids = optional_bool(L, 1, "liquids", false);
 	const std::size_t stride = bulk_ray_stride(params->has_origin,
 		params->shared_dist);
 	if (params->flat.size() % stride != 0) {
