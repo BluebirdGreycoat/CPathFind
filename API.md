@@ -40,7 +40,7 @@ Positions are tables with numeric `x`, `y`, `z` from `-32768` to
 `32767`. Use integer coordinates. Fractional parts truncate toward.
 `find_visible_from`'s `target` keeps its fractional parts.
 `bulk_raycast` uses a flat float array of origins and directions, not
-`{x, y, z}` tables.
+`{x, y, z}` tables. With `position`, that array is directions only.
 
 ## Immediate returns
 
@@ -650,26 +650,39 @@ local job_id, err = cpathfind.bulk_raycast({
 end, userdata)
 ```
 
+```lua
+cpathfind.bulk_raycast({
+	position = {x = 0, y = 1.5, z = 0},
+	rays = {dx1, dy1, dz1, dx2, dy2, dz2},
+	distance = 64,
+}, on_done, userdata)
+```
+
 Trace many rays at once. Walkable nodes block. Non-walkable nodes
 (air, plants, liquids) do not. Custom collision boxes only block if the
 ray hits a box; a miss passes through. Connected nodeboxes use `fixed` 
 only. The start node is occupancy-tested.
 
-`rays` is a dense 1-based array of numbers, six per ray:
-origin `x, y, z` then direction `dx, dy, dz`. Length must be a multiple
-of 6. Param `distance` is the maximum Euclidean travel in node units, the
-same for every ray. An empty `rays` list succeeds with 
-`result.distances = {}`.
+`rays` is a dense 1-based array of numbers. Omit `position` and it is
+six per ray: origin `x, y, z` then direction `dx, dy, dz` (length a
+multiple of 6). Set `position` (`{x, y, z}` float, fractional parts
+kept) and every ray starts there; `rays` is then three numbers per
+direction only (length a multiple of 3). Do not leave a 6-stride list
+in place when `position` is set: that length is also a multiple of 3,
+so it is read as extra directions. `distance` is the maximum Euclidean
+travel in node units, the same for every ray. An empty `rays` list
+succeeds with `result.distances = {}`.
 
-`result` is `nil` on API misuse, otherwise a table of named fields:
+`result` is `nil` on API misuse (number of rays times `distance` over
+150000000), otherwise a table of named fields:
 
 - `distances`: a dense 1-based array field, one entry per input ray, in
   the same order. Index `i` is the ray id. `#result.distances` equals
   the number of rays. A miss is any value `< 0` , including reaching
   `distance` with no collider. Hitting exactly at `distance` is a hit.
   A hit at the origin is `0`. For `d >= 0`, the hit position is
-  `start + (dir / |dir|) * d`. If you already passed a unit direction,
-  that is `start + dir * d`.
+  `start + (dir / |dir|) * d`. With `position`, `start` is that point.
+  If you already passed a unit direction, that is `start + dir * d`.
 
 Extra `stats` fields: `scanned`, `matches`, and `error` when `result`
 is `nil`.
@@ -678,7 +691,8 @@ is `nil`.
 
 | Field | Default | Notes |
 | --- | --- | --- |
-| `rays` | required | dense number array, six entries per ray (`x, y, z, dx, dy, dz`) |
+| `rays` | required | dense number array. Six entries per ray (`x, y, z, dx, dy, dz`) when `position` is omitted; three (`dx, dy, dz`) when it is set. |
+| `position` | omit | `{x, y, z}` float origin for every ray. Omit for per-ray origins in `rays`. |
 | `distance` | required | max Euclidean travel, finite and `> 0` |
 
 # Map cache
