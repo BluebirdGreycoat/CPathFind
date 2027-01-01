@@ -313,13 +313,14 @@ inline bool take_occ_budget(std::uint32_t* scanned, std::uint32_t* occ_budget)
 // as occluders. Boolean ray_clear* stay unchanged.
 //
 // What: resume DdaState orig→dest. Extra Skip/Solid/Custom via
-// snap_hit. occ_budget 0 yields so the job can time-slice.
+// snap_hit. occ_budget 0 yields so the job can time-slice. skip
+// nullptr tests the start voxel.
 //
 // How: dda_step; snap_hit writes parametric t; Euclidean is t*max_dist.
 template<typename BlockGetter, typename Occupancy>
 RayMarch ray_march(DdaState* s, float max_dist, BlockGetter get,
 	Occupancy occ, std::uint32_t* scanned = nullptr,
-	std::uint32_t* occ_budget = nullptr)
+	std::uint32_t* occ_budget = nullptr, const WorldPos* skip = nullptr)
 {
 	int guard = 0;
 	while (!s->done) {
@@ -331,6 +332,10 @@ RayMarch ray_march(DdaState* s, float max_dist, BlockGetter get,
 		if (!detail::voxel_to_world(s->voxel, &pos)) {
 			s->done = true;
 			return {};
+		}
+		if (skip != nullptr && pos == *skip) {
+			detail::dda_step(s);
+			continue;
 		}
 		const MapBlockSnap snap = get(world_to_block(pos));
 		if (!snap.block) {
@@ -359,12 +364,15 @@ RayMarch ray_march(DdaState* s, float max_dist, BlockGetter get,
 //
 // What: resume DdaState. Open mip2/4/8 and all-Open mapblocks
 // dda_step without snap_hit. Mixed/Closed/Extra-null test the node.
+// skip nullptr tests the start voxel; a skipped voxel is not
+// occupancy-tested and does not park.
 //
-// How: skip_open on Open; snap_hit leftover; NeedBlock if get() empty.
+// How: dda_step the skip voxel; skip_open on Open; snap_hit leftover;
+// NeedBlock if get() empty.
 template<typename BlockGetter, typename Occupancy>
 RayMarch ray_march_nested(DdaState* s, float max_dist, BlockGetter get,
 	Occupancy occ, std::uint32_t* scanned = nullptr,
-	std::uint32_t* occ_budget = nullptr)
+	std::uint32_t* occ_budget = nullptr, const WorldPos* skip = nullptr)
 {
 	int guard = 0;
 	while (!s->done) {
@@ -376,6 +384,10 @@ RayMarch ray_march_nested(DdaState* s, float max_dist, BlockGetter get,
 		if (!detail::voxel_to_world(s->voxel, &pos)) {
 			s->done = true;
 			return {};
+		}
+		if (skip != nullptr && pos == *skip) {
+			detail::dda_step(s);
+			continue;
 		}
 		const MapBlockSnap snap = get(world_to_block(pos));
 		if (!snap.block) {

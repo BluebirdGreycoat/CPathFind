@@ -232,14 +232,15 @@ void init_march(DdaState* s, Vec3f orig, Vec3f dir, float max_dist)
 	cpp::raycast::detail::dda_init(s, orig, dest);
 }
 
-RayMarch march_nested(FakeBlocks& b, DdaState* s, float max_dist)
+RayMarch march_nested(FakeBlocks& b, DdaState* s, float max_dist,
+	const WorldPos* skip = nullptr)
 {
 	auto get = [&](cpp::BlockPos bp) { return b.snap(bp); };
 	std::uint32_t scanned = 0;
 	std::uint32_t budget = 1'000'000;
 	for (;;) {
 		const RayMarch r = ray_march_nested(s, max_dist, get, TestOcc {},
-			&scanned, &budget);
+			&scanned, &budget, skip);
 		if (r.status != RayMarchStatus::Yield) {
 			return r;
 		}
@@ -247,14 +248,16 @@ RayMarch march_nested(FakeBlocks& b, DdaState* s, float max_dist)
 	}
 }
 
-RayMarch march_nested(FakeBlocks& b, Vec3f orig, Vec3f dir, float max_dist)
+RayMarch march_nested(FakeBlocks& b, Vec3f orig, Vec3f dir, float max_dist,
+	const WorldPos* skip = nullptr)
 {
 	DdaState s;
 	init_march(&s, orig, dir, max_dist);
-	return march_nested(b, &s, max_dist);
+	return march_nested(b, &s, max_dist, skip);
 }
 
-RayMarch march_grid(FakeBlocks& b, Vec3f orig, Vec3f dir, float max_dist)
+RayMarch march_grid(FakeBlocks& b, Vec3f orig, Vec3f dir, float max_dist,
+	const WorldPos* skip = nullptr)
 {
 	DdaState s;
 	init_march(&s, orig, dir, max_dist);
@@ -263,7 +266,7 @@ RayMarch march_grid(FakeBlocks& b, Vec3f orig, Vec3f dir, float max_dist)
 	std::uint32_t budget = 1'000'000;
 	for (;;) {
 		const RayMarch r = ray_march(&s, max_dist, get, TestOcc {},
-			&scanned, &budget);
+			&scanned, &budget, skip);
 		if (r.status != RayMarchStatus::Yield) {
 			return r;
 		}
@@ -860,6 +863,48 @@ BOOST_AUTO_TEST_CASE(march_start_inside_solid_is_zero)
 		Vec3f { 1.f, 0.f, 0.f }, 8.f);
 	BOOST_TEST(r.status == RayMarchStatus::Hit);
 	BOOST_TEST(std::abs(r.t) < kMarchEps);
+}
+
+BOOST_AUTO_TEST_CASE(march_skip_start_inside_solid_hits_next)
+{
+	FakeBlocks b;
+	fill_air(b, P(0, 0, 0), P(5, 0, 0));
+	b.set(P(0, 0, 0), kSolid);
+	b.set(P(2, 0, 0), kSolid);
+	install_test_occupancy(b);
+	const WorldPos skip = P(0, 0, 0);
+	const RayMarch nested = march_nested(b, Vec3f { 0.f, 0.f, 0.f },
+		Vec3f { 1.f, 0.f, 0.f }, 8.f, &skip);
+	const RayMarch grid = march_grid(b, Vec3f { 0.f, 0.f, 0.f },
+		Vec3f { 1.f, 0.f, 0.f }, 8.f, &skip);
+	BOOST_TEST(nested.status == RayMarchStatus::Hit);
+	BOOST_TEST(grid.status == RayMarchStatus::Hit);
+	BOOST_TEST(std::abs(nested.t - 1.5f) < kMarchEps);
+	BOOST_TEST(std::abs(grid.t - 1.5f) < kMarchEps);
+}
+
+BOOST_AUTO_TEST_CASE(march_skip_start_inside_solid_is_miss)
+{
+	FakeBlocks b;
+	fill_air(b, P(0, 0, 0), P(5, 0, 0));
+	b.set(P(0, 0, 0), kSolid);
+	const WorldPos skip = P(0, 0, 0);
+	const RayMarch r = march_nested(b, Vec3f { 0.f, 0.f, 0.f },
+		Vec3f { 1.f, 0.f, 0.f }, 8.f, &skip);
+	BOOST_TEST(r.status == RayMarchStatus::Miss);
+	BOOST_TEST(r.t < 0.f);
+}
+
+BOOST_AUTO_TEST_CASE(march_skip_start_still_hits_later_solid)
+{
+	FakeBlocks b;
+	fill_air(b, P(0, 0, 0), P(5, 0, 0));
+	b.set(P(2, 0, 0), kSolid);
+	const WorldPos skip = P(0, 0, 0);
+	const RayMarch r = march_nested(b, Vec3f { 0.f, 0.f, 0.f },
+		Vec3f { 1.f, 0.f, 0.f }, 10.f, &skip);
+	BOOST_TEST(r.status == RayMarchStatus::Hit);
+	BOOST_TEST(std::abs(r.t - 1.5f) < kMarchEps);
 }
 
 BOOST_AUTO_TEST_CASE(march_slab_hit_and_miss)
