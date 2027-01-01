@@ -64,14 +64,12 @@ if not cpathfind.bulk_raycast_test then
 			local look = player:get_look_dir()
 			local rays = {}
 			for _ = 1, count do
-				rays[#rays + 1] = eye.x
-				rays[#rays + 1] = eye.y
-				rays[#rays + 1] = eye.z
 				rays[#rays + 1] = look.x
 				rays[#rays + 1] = look.y
 				rays[#rays + 1] = look.z
 			end
 			local job_id, err = cpathfind.bulk_raycast({
+				position = eye,
 				rays = rays,
 				distance = distance,
 			}, callback, name)

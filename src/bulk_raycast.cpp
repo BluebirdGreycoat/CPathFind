@@ -5,8 +5,9 @@
 // register function.
 //
 // Each ray is origin + direction with a shared Euclidean max distance.
-// Dirs are normalized on the worker. WalkableBoxes occupancy; nested
-// DDA with Open skip. Missing mapblocks park; max-range is a miss.
+// Optional args.position packs only dirs (3-stride). Dirs are
+// normalized on the worker. WalkableBoxes occupancy; nested DDA with
+// Open skip. Missing mapblocks park; max-range is a miss.
 
 extern "C" {
 #include <lua.h>
@@ -47,6 +48,8 @@ constexpr std::uint32_t kRayStepsPerSlice = 4096;
 
 struct BulkRaycastParams : public MapJob {
 	std::vector<float> flat;
+	Vec3f origin {};
+	bool has_origin = false;
 	float max_dist = 0.f;
 	std::vector<DdaState> dda;
 	std::vector<char> live;
@@ -119,12 +122,13 @@ void bulk_raycast_main(BulkRaycastParams& p)
 		finish_error(p);
 		return;
 	}
-	if (p.flat.size() % 6 != 0) {
+	const std::size_t stride = p.has_origin ? 3 : 6;
+	if (p.flat.size() % stride != 0) {
 		p.error = kApiMisuse;
 		finish_error(p);
 		return;
 	}
-	const std::size_t n = p.flat.size() / 6;
+	const std::size_t n = p.flat.size() / stride;
 	if (static_cast<double>(n) * static_cast<double>(p.max_dist)
 			> static_cast<double>(kMaxWorkingVolume)) {
 		p.error = kApiMisuse;
@@ -136,9 +140,13 @@ void bulk_raycast_main(BulkRaycastParams& p)
 	p.live.assign(n, 0);
 	p.live_n = 0;
 	for (std::size_t i = 0; i < n; ++i) {
-		const float* r = p.flat.data() + i * 6;
-		const Vec3f orig { r[0], r[1], r[2] };
-		const Vec3f dir { r[3], r[4], r[5] };
+		const float* r = p.flat.data() + i * stride;
+		const Vec3f orig = p.has_origin
+			? p.origin
+			: Vec3f { r[0], r[1], r[2] };
+		const Vec3f dir = p.has_origin
+			? Vec3f { r[0], r[1], r[2] }
+			: Vec3f { r[3], r[4], r[5] };
 		const float len2 = dir.x * dir.x + dir.y * dir.y + dir.z * dir.z;
 		if (!(len2 > 0.f)) {
 			continue;
@@ -208,7 +216,17 @@ static int l_begin_bulk_raycast(lua_State* L)
 	auto params = std::make_unique<BulkRaycastParams>();
 	set_mapjob_worker(*params, bulk_raycast_main);
 	copy_named_number_list(L, 1, "rays", params->flat);
-	if (params->flat.size() % 6 != 0) {
+	lua_getfield(L, 1, "position");
+	if (!lua_isnil(L, -1)) {
+		if (!lua_istable(L, -1)) {
+			return luaL_error(L, LERR_EXPECTED_FIELD, "position");
+		}
+		params->origin = check_vec3f(L, -1);
+		params->has_origin = true;
+	}
+	lua_pop(L, 1);
+	const std::size_t stride = params->has_origin ? 3 : 6;
+	if (params->flat.size() % stride != 0) {
 		return luaL_error(L, LERR_FIELD_OUT_OF_RANGE, "rays");
 	}
 	lua_getfield(L, 1, "distance");
