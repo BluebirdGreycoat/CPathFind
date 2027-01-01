@@ -656,18 +656,20 @@ cpathfind.bulk_raycast({
 
 Trace many rays at once. Walkable nodes block. Non-walkable nodes
 (air, plants, liquids) do not. Custom collision boxes only block if the
-ray hits a box; a miss passes through. Connected nodeboxes use `fixed` 
+ray hits a box; a miss passes through. Connected nodeboxes use `fixed`
 only. The start node is occupancy-tested.
 
-`rays` is a dense 1-based array of numbers. Omit `position` and it is
-six per ray: origin `x, y, z` then direction `dx, dy, dz` (length a
-multiple of 6). Set `position` (`{x, y, z}` float, fractional parts
-kept) and every ray starts there; `rays` is then three numbers per
-direction only (length a multiple of 3). Do not leave a 6-stride list
-in place when `position` is set: that length is also a multiple of 3,
-so it is read as extra directions. `distance` is the maximum Euclidean
-travel in node units, the same for every ray. An empty `rays` list
-succeeds with `result.distances = {}`.
+`rays` is a dense 1-based number array. Length must be a multiple of the
+stride. Packing depends on which args you set (`position` is a `{x, y,
+z}` float origin for every ray; `distance` is a shared Euclidean max in
+node units):
+
+- omit `position`, set `distance` — stride 6: `x, y, z, dx, dy, dz`
+- set `position`, set `distance` — stride 3: `dx, dy, dz`
+
+`distance` is required. Omitting it to pack a per-ray max in `rays` is
+not available yet. An empty `rays` list succeeds with
+`result.distances = {}`.
 
 `result` is `nil` on API misuse (number of rays times `distance` over
 150000000), otherwise a table of named fields:
@@ -687,8 +689,8 @@ is `nil`.
 
 | Field | Default | Notes |
 | --- | --- | --- |
-| `rays` | required | dense number array. Six entries per ray (`x, y, z, dx, dy, dz`) when `position` is omitted; three (`dx, dy, dz`) when it is set. |
-| `position` | omit | `{x, y, z}` float origin for every ray. Omit for per-ray origins in `rays`. |
+| `rays` | required | dense number array; stride and packing as above |
+| `position` | omit | `{x, y, z}` float shared origin |
 | `distance` | required | max Euclidean travel, finite and `> 0` |
 
 # Map cache
