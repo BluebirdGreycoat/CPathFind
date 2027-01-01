@@ -28,6 +28,8 @@ The eight jobs (`find_path`, the six `find_*` scans, and `bulk_raycast`)
 return immediately and call you back later. Map-cache helpers are not
 jobs (see Map cache).
 
+All jobs generally look like this:
+
 ```lua
 local job_id, err = cpathfind.find_path(args, on_done, userdata)
 ```
@@ -35,12 +37,6 @@ local job_id, err = cpathfind.find_path(args, on_done, userdata)
 Every job takes the same three arguments: `args` (table), `on_done`
 (function), and optional `userdata`. `args` is read immediately and not
 mutated. Unknown fields are ignored. Omit anything you do not need.
-
-Positions are tables with numeric `x`, `y`, `z` from `-32768` to
-`32767`. Use integer coordinates. Fractional parts truncate toward.
-`find_visible_from`'s `target` keeps its fractional parts.
-`bulk_raycast` uses a flat float array of origins and directions, not
-`{x, y, z}` tables. With `position`, that array is directions only.
 
 ## Immediate returns
 
