@@ -699,8 +699,8 @@ is `nil`.
 | Field | Default | Notes |
 | --- | --- | --- |
 | `rays` | required | dense number array; stride and packing as above |
-| `position` | omit | `{x, y, z}` float shared origin |
-| `distance` | omit | shared max Euclidean travel, finite and `> 0`. Omit to pack a per-ray max in `rays`. |
+| `position` | omit | shared `{x, y, z}` float origin |
+| `distance` | omit | shared max travel, finite and `> 0`. |
 
 # Map cache
 
