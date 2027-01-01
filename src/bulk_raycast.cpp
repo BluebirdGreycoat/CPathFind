@@ -4,10 +4,11 @@
 // lua_pushcfunction / lua_setfield; luaopen_cpathfind only calls that
 // register function.
 //
-// Each ray is origin + direction with a shared Euclidean max distance.
-// Optional args.position packs only dirs (3-stride). Dirs are
-// normalized on the worker. WalkableBoxes occupancy; nested DDA with
-// Open skip. Missing mapblocks park; max-range is a miss.
+// Each ray is origin + direction with a Euclidean max distance, either
+// args.distance for every ray or a packed per-ray max. Optional
+// args.position packs only dirs. Dirs are normalized on the worker.
+// WalkableBoxes occupancy; nested DDA with Open skip. Missing
+// mapblocks park; max-range is a miss.
 
 extern "C" {
 #include <lua.h>
@@ -46,11 +47,19 @@ using raycast::ray_march_nested;
 
 constexpr std::uint32_t kRayStepsPerSlice = 4096;
 
+std::size_t bulk_ray_stride(bool has_origin, bool shared_dist)
+{
+	const std::size_t base = has_origin ? 3 : 6;
+	return shared_dist ? base : base + 1;
+}
+
 struct BulkRaycastParams : public MapJob {
 	std::vector<float> flat;
 	Vec3f origin {};
 	bool has_origin = false;
+	bool shared_dist = false;
 	float max_dist = 0.f;
+	std::vector<float> max_dists;
 	std::vector<DdaState> dda;
 	std::vector<char> live;
 	std::vector<float> distances;
@@ -122,15 +131,22 @@ void bulk_raycast_main(BulkRaycastParams& p)
 		finish_error(p);
 		return;
 	}
-	const std::size_t stride = p.has_origin ? 3 : 6;
+	const std::size_t stride = bulk_ray_stride(p.has_origin, p.shared_dist);
 	if (p.flat.size() % stride != 0) {
 		p.error = kApiMisuse;
 		finish_error(p);
 		return;
 	}
 	const std::size_t n = p.flat.size() / stride;
-	if (static_cast<double>(n) * static_cast<double>(p.max_dist)
-			> static_cast<double>(kMaxWorkingVolume)) {
+	p.max_dists.resize(n);
+	double travel = 0.0;
+	for (std::size_t i = 0; i < n; ++i) {
+		const float* r = p.flat.data() + i * stride;
+		const float md = p.shared_dist ? p.max_dist : r[stride - 1];
+		p.max_dists[i] = md;
+		travel += static_cast<double>(md);
+	}
+	if (travel > static_cast<double>(kMaxWorkingVolume)) {
 		p.error = kApiMisuse;
 		finish_error(p);
 		return;
@@ -147,15 +163,16 @@ void bulk_raycast_main(BulkRaycastParams& p)
 		const Vec3f dir = p.has_origin
 			? Vec3f { r[0], r[1], r[2] }
 			: Vec3f { r[3], r[4], r[5] };
+		const float md = p.max_dists[i];
 		const float len2 = dir.x * dir.x + dir.y * dir.y + dir.z * dir.z;
-		if (!(len2 > 0.f)) {
+		if (!(len2 > 0.f) || !(md > 0.f)) {
 			continue;
 		}
 		const float len = std::sqrt(len2);
 		const Vec3f dest {
-			orig.x + dir.x / len * p.max_dist,
-			orig.y + dir.y / len * p.max_dist,
-			orig.z + dir.z / len * p.max_dist,
+			orig.x + dir.x / len * md,
+			orig.y + dir.y / len * md,
+			orig.z + dir.z / len * md,
 		};
 		dda_init(&p.dda[i], orig, dest);
 		p.live[i] = 1;
@@ -172,7 +189,7 @@ void bulk_raycast_main(BulkRaycastParams& p)
 			if (budget == 0) {
 				break;
 			}
-			const auto r = ray_march_nested(&p.dda[i], p.max_dist, get,
+			const auto r = ray_march_nested(&p.dda[i], p.max_dists[i], get,
 				WalkableBoxes {}, &p.scanned, &budget);
 			if (r.status == RayMarchStatus::Hit) {
 				p.distances[i] = r.t;
@@ -225,18 +242,33 @@ static int l_begin_bulk_raycast(lua_State* L)
 		params->has_origin = true;
 	}
 	lua_pop(L, 1);
-	const std::size_t stride = params->has_origin ? 3 : 6;
+	lua_getfield(L, 1, "distance");
+	if (lua_isnil(L, -1)) {
+		lua_pop(L, 1);
+	} else {
+		if (!lua_isnumber(L, -1)) {
+			return luaL_error(L, LERR_EXPECTED_FIELD, "distance");
+		}
+		params->max_dist = static_cast<float>(lua_tonumber(L, -1));
+		lua_pop(L, 1);
+		if (!std::isfinite(params->max_dist) || !(params->max_dist > 0.f)) {
+			return luaL_error(L, LERR_FIELD_OUT_OF_RANGE, "distance");
+		}
+		params->shared_dist = true;
+	}
+	const std::size_t stride = bulk_ray_stride(params->has_origin,
+		params->shared_dist);
 	if (params->flat.size() % stride != 0) {
 		return luaL_error(L, LERR_FIELD_OUT_OF_RANGE, "rays");
 	}
-	lua_getfield(L, 1, "distance");
-	if (!lua_isnumber(L, -1)) {
-		return luaL_error(L, LERR_EXPECTED_FIELD, "distance");
-	}
-	params->max_dist = static_cast<float>(lua_tonumber(L, -1));
-	lua_pop(L, 1);
-	if (!std::isfinite(params->max_dist) || !(params->max_dist > 0.f)) {
-		return luaL_error(L, LERR_FIELD_OUT_OF_RANGE, "distance");
+	if (!params->shared_dist) {
+		const std::size_t n = params->flat.size() / stride;
+		for (std::size_t i = 0; i < n; ++i) {
+			const float md = params->flat[i * stride + (stride - 1)];
+			if (!(md > 0.f)) {
+				return luaL_error(L, LERR_FIELD_OUT_OF_RANGE, "rays");
+			}
+		}
 	}
 
 	std::unique_ptr<MapJob> thunk = std::move(params);
