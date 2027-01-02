@@ -9,7 +9,8 @@
 // origins. Stage 3 nested-DDA raycasts those origins to args.target
 // (Extra mips when present; Extra-null is per-voxel occ()) and keeps
 // nodes with a clear collision line. liquids uses Extra liquids
-// occupancy so non-walkable water occludes.
+// occupancy so non-walkable water occludes. open_nodes / closed_nodes
+// strip Extra and use OverrideBoxes when either list has CIDs.
 
 extern "C" {
 #include <lua.h>
@@ -47,6 +48,7 @@ namespace cpp {
 namespace {
 
 using neighbor_predicates::AlwaysHit;
+using raycast::OverrideBoxes;
 using raycast::WalkableBoxes;
 using raycast::WalkableOrLiquidBoxes;
 using raycast::emit_center_rays;
@@ -63,6 +65,10 @@ struct FindVisibleFromParams : public MapJob {
 	bool face_rays = false;
 	bool liquids = false;
 	std::vector<std::string> queries;
+	std::vector<std::string> open_queries;
+	std::vector<std::string> closed_queries;
+	ContentIDList open_cids;
+	ContentIDList closed_cids;
 	std::string error;
 	ContentIDList wanted;
 	std::vector<GroupQuery> groups;
@@ -185,11 +191,22 @@ void filter_visible(FindVisibleFromParams& p)
 		p.match_n = 0;
 		return;
 	}
-	auto get = [&p](BlockPos bp) { return snap_lookup(p, bp); };
+	const bool ignore_extra = has_cids(p.open_cids) || has_cids(p.closed_cids);
+	auto get = [&p, ignore_extra](BlockPos bp) {
+		MapBlockSnap s = snap_lookup(p, bp);
+		if (ignore_extra) {
+			s.extra = nullptr;
+		}
+		return s;
+	};
 	std::vector<char> vis;
 	const std::vector<WorldPos>* skip = p.face_rays ? nullptr
 		: &p.ray_skip;
-	if (p.liquids) {
+	if (ignore_extra) {
+		ray_clear_nested_many(p.origins, p.target, get,
+			OverrideBoxes { p.open_cids, p.closed_cids, p.liquids },
+			&vis, skip, p.liquids);
+	} else if (p.liquids) {
 		ray_clear_nested_many(p.origins, p.target, get,
 			WalkableOrLiquidBoxes {}, &vis, skip, true);
 	} else {
@@ -227,6 +244,9 @@ void find_visible_from_main(FindVisibleFromParams& p)
 		return;
 	}
 	translate_queries(p.queries, p.wanted, p.groups);
+	std::vector<GroupQuery> unused;
+	translate_queries(p.open_queries, p.open_cids, unused);
+	translate_queries(p.closed_queries, p.closed_cids, unused);
 	ensure_block_cuboid(p, p.minp, p.maxp);
 	if (have_missing_blocks(p)) {
 		yield_for_blocks(p);
@@ -266,6 +286,11 @@ static int l_begin_find_visible_from(lua_State* L)
 	params->face_rays = optional_bool(L, 1, "face_rays", false);
 	params->liquids = optional_bool(L, 1, "liquids", false);
 	if (!copy_named_string_list(L, 1, "nodenames", params->queries)) {
+		params->error = kApiMisuse;
+	}
+	if (!optional_named_string_list(L, 1, "open_nodes", params->open_queries)
+			|| !optional_named_string_list(L, 1, "closed_nodes",
+				params->closed_queries)) {
 		params->error = kApiMisuse;
 	}
 

@@ -40,6 +40,10 @@ std::string optional_string(lua_State* L, int table, const char* name);
 bool copy_string_list(lua_State* L, int index, std::vector<std::string>& out);
 bool copy_named_string_list(lua_State* L, int table, const char* name,
 	std::vector<std::string>& out);
+// Nil/missing leaves out empty and returns true. Present string or
+// dense string array copies. Wrong type returns false (no luaL_error).
+bool optional_named_string_list(lua_State* L, int table, const char* name,
+	std::vector<std::string>& out);
 
 // Dense 1-based number array. Wrong type, non-number slot, or
 // non-finite raises luaL_error. Does not pop the value at index.

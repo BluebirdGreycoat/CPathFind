@@ -59,6 +59,12 @@ void translate_queries(const std::vector<std::string>& queries,
 void copy_wanted_counts(const ContentIDList& w,
 	std::unordered_map<std::uint16_t, std::uint32_t>& out);
 
+// True if translate marked at least one CID (compact list_n, or dense).
+inline bool has_cids(const ContentIDList& w)
+{
+	return !w.compact() || w.list_n > 0;
+}
+
 namespace detail {
 
 bool starts_with_group(std::string_view s);
@@ -132,6 +138,20 @@ struct MatchCid {
 	}
 };
 
+inline bool contains_cid(const ContentIDList& w, std::uint16_t cid)
+{
+	std::size_t i = 0;
+	if (w.compact()) {
+		return match_cid<true>(w, cid, &i);
+	}
+	return match_cid<false>(w, cid, &i);
+}
+
 } // namespace detail
+
+inline bool contains_cid(const ContentIDList& w, std::uint16_t cid)
+{
+	return detail::contains_cid(w, cid);
+}
 
 } // namespace cpp

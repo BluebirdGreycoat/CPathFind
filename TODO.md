@@ -25,6 +25,8 @@ Current contract (keep unless a TODO says otherwise):
   (`dangerous_paths`). Raycast jobs hit liquids only with `liquids`.
 - `want_cids` fills `result.cids` with snapshot content ids (`-1` on a
   miss).
+- `open_nodes` / `closed_nodes` override occupancy for those CIDs.
+  Extra and mips are ignored when either list has a known CID.
 
 # Liquids occupancy
 
@@ -43,10 +45,6 @@ Solid.
 A non-walkable liquid with no collision boxes is a full cube. Still
 collision occupancy, not selection boxes.
 
-Arbitrary later CID overrides (glass passable, curtains blocking)
-cannot live in Extra. That path is Extra-null / ignore mips plus a
-job-local occupancy duck type.
-
 Done:
 
 - [x] Job option (default off) so bulk_raycast and find_visible_from
@@ -57,6 +55,22 @@ Done:
       on. Dual occupancy+mip grids on the same Extra sidecar.
 - [x] `API.md`: liquids block when the option is on. Still collision
       boxes, not selection boxes. Still no objects.
+
+# Open / closed CID overrides
+
+`open_nodes` / `closed_nodes` are optional nodename lists on
+`bulk_raycast` and `find_visible_from`. Translate runs on the worker.
+Open skips; closed collides (boxes, or a full cube); open wins if a CID
+is in both. Base walkable / liquids occupancy still applies to other
+CIDs. Extra occupancy and nested mips are stripped when either list has
+at least one CID.
+
+Done:
+
+- [x] Job options `open_nodes` / `closed_nodes` (omit/nil none).
+- [x] `OverrideBoxes` occupancy; Extra-null when either list has CIDs.
+- [x] `API.md`: open continues, closed occludes, open wins, Extra/mips
+      ignored when either list has a known CID.
 
 # Skip the start voxel and continue
 

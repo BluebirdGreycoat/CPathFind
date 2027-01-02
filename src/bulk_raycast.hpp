@@ -7,6 +7,8 @@
 // no covering AABB ensure. Lua copies the flat rays array; direction
 // normalize runs on the worker. directions_are_positions treats packed
 // dx,dy,dz as world endpoints; max travel is |endpoint-origin|.
+// open_nodes / closed_nodes are optional nodename lists; Extra-null
+// OverrideBoxes occupancy when either list has CIDs.
 
 struct lua_State;
 
