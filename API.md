@@ -667,6 +667,21 @@ cpathfind.bulk_raycast({
 }, on_done, userdata)
 ```
 
+```lua
+cpathfind.bulk_raycast({
+	directions_are_positions = true,
+	rays = {x1, y1, z1, x2, y2, z2, x3, y3, z3, x4, y4, z4},
+}, on_done, userdata)
+```
+
+```lua
+cpathfind.bulk_raycast({
+	position = {x = 0, y = 1.5, z = 0},
+	directions_are_positions = true,
+	rays = {x2, y2, z2, x3, y3, z3},
+}, on_done, userdata)
+```
+
 Trace many rays at once. Walkable nodes block. Non-walkable nodes
 (air, plants, liquids) do not. With `liquids`, non-walkable liquids
 block (full cube if the node has no collision boxes). Custom collision
@@ -685,6 +700,16 @@ ray):
 - omit `position`, omit `distance` — stride 7: `x, y, z, dx, dy, dz, d`
 - set `position`, omit `distance` — stride 4: `dx, dy, dz, d`
 
+With `directions_are_positions`, packed `dx, dy, dz` is a world
+endpoint. Max travel is `|endpoint − origin|` (the same role as a
+packed per-ray `d`). `distance` is unused: not a cap and not a stride
+switch. Packed per-ray `d` is not part of this packing:
+
+- omit `position` — stride 6: `x1, y1, z1, x2, y2, z2`
+- set `position` — stride 3: `x2, y2, z2`
+
+Coincident points are a miss (`distances[i] < 0`).
+
 A packed per-ray `d` must be finite and `> 0`. An empty `rays` list
 succeeds with `result.distances = {}`.
 
@@ -699,7 +724,8 @@ otherwise a table of named fields:
   a hit; the ray continues and a later voxel may still hit. For
   `d >= 0`, the hit position is `start + (dir / |dir|) * d`. With
   `position`, `start` is that point. If you already passed a unit
-  direction, that is `start + dir * d`.
+  direction, that is `start + dir * d`. With `directions_are_positions`,
+  `dir` is `endpoint − start`.
 - `cids`: present only if `want_cids` is true. Same length as
   `distances`. `result.cids[i]` is `-1` on a miss, otherwise the
   snapshot content id of the node that blocked ray `i`. Content ids
@@ -714,7 +740,8 @@ is `nil`.
 | --- | --- | --- |
 | `rays` | required | dense number array; stride and packing as above |
 | `position` | omit | shared `{x, y, z}` float origin |
-| `distance` | omit | shared max travel, finite and `> 0`. |
+| `distance` | omit | shared max travel, finite and `> 0`. Unused when `directions_are_positions` is true. |
+| `directions_are_positions` | `false` | if true, packed `dx, dy, dz` is a world endpoint. Max travel is `|endpoint − origin|`. |
 | `skip_start` | `false` | if true, each ray skips its start voxel and keeps marching. |
 | `want_cids` | `false` | if true, `result.cids[i]` is the snapshot content id of the hit, or `-1` on a miss. |
 | `liquids` | `false` | if true, non-walkable liquids block. Collision occupancy, not selection boxes. |

@@ -35,6 +35,7 @@ using cpp::raycast::kFaceRayOutset;
 using cpp::raycast::DdaState;
 using cpp::raycast::RayMarch;
 using cpp::raycast::RayMarchStatus;
+using cpp::raycast::detail::packed_ray_dest;
 using cpp::raycast::ray_clear;
 using cpp::raycast::ray_clear_grid;
 using cpp::raycast::ray_clear_many;
@@ -1087,4 +1088,37 @@ BOOST_AUTO_TEST_CASE(march_nested_open_matches_grid_t)
 	BOOST_TEST(grid.status == RayMarchStatus::Hit);
 	BOOST_TEST(std::abs(nested.t - grid.t) < kMarchEps);
 	BOOST_TEST(std::abs(nested.t - 19.5f) < kMarchEps);
+}
+
+BOOST_AUTO_TEST_CASE(packed_ray_dest_endpoint_equals_packed)
+{
+	Vec3f dest {};
+	float md = 0.f;
+	const Vec3f orig { 1.f, 2.f, 3.f };
+	const Vec3f end { 4.f, 6.f, 3.f };
+	BOOST_TEST(packed_ray_dest(orig, end, true, 99.f, &dest, &md));
+	BOOST_TEST(dest.x == end.x);
+	BOOST_TEST(dest.y == end.y);
+	BOOST_TEST(dest.z == end.z);
+	BOOST_TEST(std::abs(md - 5.f) < kMarchEps);
+}
+
+BOOST_AUTO_TEST_CASE(packed_ray_dest_coincident_points_fail)
+{
+	Vec3f dest {};
+	float md = 0.f;
+	const Vec3f orig { 1.f, 2.f, 3.f };
+	BOOST_TEST(!packed_ray_dest(orig, orig, true, 8.f, &dest, &md));
+}
+
+BOOST_AUTO_TEST_CASE(packed_ray_dest_direction_scales_by_max)
+{
+	Vec3f dest {};
+	float md = 0.f;
+	BOOST_TEST(packed_ray_dest(Vec3f { 0.f, 0.f, 0.f },
+		Vec3f { 3.f, 0.f, 4.f }, false, 10.f, &dest, &md));
+	BOOST_TEST(std::abs(dest.x - 6.f) < kMarchEps);
+	BOOST_TEST(std::abs(dest.y) < kMarchEps);
+	BOOST_TEST(std::abs(dest.z - 8.f) < kMarchEps);
+	BOOST_TEST(md == 10.f);
 }

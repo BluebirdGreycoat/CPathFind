@@ -7,6 +7,8 @@
 // Each ray is origin + direction with a Euclidean max distance, either
 // args.distance for every ray or a packed per-ray max. Optional
 // args.position packs only dirs. Dirs are normalized on the worker.
+// directions_are_positions treats packed dx,dy,dz as world endpoints
+// and uses |endpoint-origin| as that ray's max (distance unused).
 // WalkableBoxes occupancy; nested DDA with Open skip. Missing
 // mapblocks park; max-range is a miss. skip_start skips each ray's
 // start voxel and keeps marching. want_cids fills a parallel CID
@@ -51,9 +53,13 @@ using raycast::ray_march_nested;
 
 constexpr std::uint32_t kRayStepsPerSlice = 4096;
 
-std::size_t bulk_ray_stride(bool has_origin, bool shared_dist)
+std::size_t bulk_ray_stride(bool has_origin, bool shared_dist,
+	bool dirs_are_positions)
 {
 	const std::size_t base = has_origin ? 3 : 6;
+	if (dirs_are_positions) {
+		return base;
+	}
 	return shared_dist ? base : base + 1;
 }
 
@@ -62,6 +68,7 @@ struct BulkRaycastParams : public MapJob {
 	Vec3f origin {};
 	bool has_origin = false;
 	bool shared_dist = false;
+	bool dirs_are_positions = false;
 	bool skip_start = false;
 	bool want_cids = false;
 	bool liquids = false;
@@ -144,13 +151,15 @@ void finish_error(BulkRaycastParams& p)
 void bulk_raycast_main(BulkRaycastParams& p)
 {
 	using raycast::detail::dda_init;
+	using raycast::detail::packed_ray_dest;
 	using raycast::detail::voxel_axis;
 	using raycast::detail::voxel_to_world;
 	if (!p.error.empty()) {
 		finish_error(p);
 		return;
 	}
-	const std::size_t stride = bulk_ray_stride(p.has_origin, p.shared_dist);
+	const std::size_t stride = bulk_ray_stride(p.has_origin, p.shared_dist,
+		p.dirs_are_positions);
 	if (p.flat.size() % stride != 0) {
 		p.error = kApiMisuse;
 		finish_error(p);
@@ -161,9 +170,26 @@ void bulk_raycast_main(BulkRaycastParams& p)
 	double travel = 0.0;
 	for (std::size_t i = 0; i < n; ++i) {
 		const float* r = p.flat.data() + i * stride;
-		const float md = p.shared_dist ? p.max_dist : r[stride - 1];
-		p.max_dists[i] = md;
-		travel += static_cast<double>(md);
+		if (p.dirs_are_positions) {
+			const Vec3f orig = p.has_origin
+				? p.origin
+				: Vec3f { r[0], r[1], r[2] };
+			const Vec3f packed = p.has_origin
+				? Vec3f { r[0], r[1], r[2] }
+				: Vec3f { r[3], r[4], r[5] };
+			Vec3f dest {};
+			float md = 0.f;
+			if (packed_ray_dest(orig, packed, true, 0.f, &dest, &md)) {
+				p.max_dists[i] = md;
+				travel += static_cast<double>(md);
+			} else {
+				p.max_dists[i] = 0.f;
+			}
+		} else {
+			const float md = p.shared_dist ? p.max_dist : r[stride - 1];
+			p.max_dists[i] = md;
+			travel += static_cast<double>(md);
+		}
 	}
 	if (travel > static_cast<double>(kMaxWorkingVolume)) {
 		p.error = kApiMisuse;
@@ -182,20 +208,17 @@ void bulk_raycast_main(BulkRaycastParams& p)
 		const Vec3f orig = p.has_origin
 			? p.origin
 			: Vec3f { r[0], r[1], r[2] };
-		const Vec3f dir = p.has_origin
+		const Vec3f packed = p.has_origin
 			? Vec3f { r[0], r[1], r[2] }
 			: Vec3f { r[3], r[4], r[5] };
-		const float md = p.max_dists[i];
-		const float len2 = dir.x * dir.x + dir.y * dir.y + dir.z * dir.z;
-		if (!(len2 > 0.f) || !(md > 0.f)) {
+		const float given_md = p.dirs_are_positions ? 0.f
+			: p.max_dists[i];
+		Vec3f dest {};
+		float md = 0.f;
+		if (!packed_ray_dest(orig, packed, p.dirs_are_positions, given_md,
+				&dest, &md)) {
 			continue;
 		}
-		const float len = std::sqrt(len2);
-		const Vec3f dest {
-			orig.x + dir.x / len * md,
-			orig.y + dir.y / len * md,
-			orig.z + dir.z / len * md,
-		};
 		dda_init(&p.dda[i], orig, dest);
 		p.live[i] = 1;
 		++p.live_n;
@@ -283,29 +306,34 @@ static int l_begin_bulk_raycast(lua_State* L)
 		params->has_origin = true;
 	}
 	lua_pop(L, 1);
-	lua_getfield(L, 1, "distance");
-	if (lua_isnil(L, -1)) {
-		lua_pop(L, 1);
-	} else {
-		if (!lua_isnumber(L, -1)) {
-			return luaL_error(L, LERR_EXPECTED_FIELD, "distance");
+	params->dirs_are_positions = optional_bool(L, 1,
+		"directions_are_positions", false);
+	if (!params->dirs_are_positions) {
+		lua_getfield(L, 1, "distance");
+		if (lua_isnil(L, -1)) {
+			lua_pop(L, 1);
+		} else {
+			if (!lua_isnumber(L, -1)) {
+				return luaL_error(L, LERR_EXPECTED_FIELD, "distance");
+			}
+			params->max_dist = static_cast<float>(lua_tonumber(L, -1));
+			lua_pop(L, 1);
+			if (!std::isfinite(params->max_dist)
+					|| !(params->max_dist > 0.f)) {
+				return luaL_error(L, LERR_FIELD_OUT_OF_RANGE, "distance");
+			}
+			params->shared_dist = true;
 		}
-		params->max_dist = static_cast<float>(lua_tonumber(L, -1));
-		lua_pop(L, 1);
-		if (!std::isfinite(params->max_dist) || !(params->max_dist > 0.f)) {
-			return luaL_error(L, LERR_FIELD_OUT_OF_RANGE, "distance");
-		}
-		params->shared_dist = true;
 	}
 	params->skip_start = optional_bool(L, 1, "skip_start", false);
 	params->want_cids = optional_bool(L, 1, "want_cids", false);
 	params->liquids = optional_bool(L, 1, "liquids", false);
 	const std::size_t stride = bulk_ray_stride(params->has_origin,
-		params->shared_dist);
+		params->shared_dist, params->dirs_are_positions);
 	if (params->flat.size() % stride != 0) {
 		return luaL_error(L, LERR_FIELD_OUT_OF_RANGE, "rays");
 	}
-	if (!params->shared_dist) {
+	if (!params->shared_dist && !params->dirs_are_positions) {
 		const std::size_t n = params->flat.size() / stride;
 		for (std::size_t i = 0; i < n; ++i) {
 			const float md = params->flat[i * stride + (stride - 1)];

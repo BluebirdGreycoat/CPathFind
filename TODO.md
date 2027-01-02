@@ -103,6 +103,21 @@ Done:
 Not required to start replacing engine obstacle rays once liquids
 exist.
 
+# Packed endpoints
+
+Engine `Raycast(pos1, pos2, ...)` is a point pair. Callers that already
+have endpoints should not have to subtract them into direction vectors
+and a max travel.
+
+`bulk_raycast` `directions_are_positions` (default off) treats packed
+`dx, dy, dz` as a world endpoint. Max travel is `|endpoint − origin|`.
+Shared `position` still packs only the endpoints. `distance` is unused.
+
+Done:
+
+- [x] Job option (default off) so packed dirs are world positions.
+      Coincident points stay a miss. `API.md`.
+
 # Out of scope
 
 - Objects. Engine `objects = true` is unused if the iterator only keeps

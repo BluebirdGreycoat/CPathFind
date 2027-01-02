@@ -98,6 +98,41 @@ inline void dda_init(DdaState* s, Vec3f orig, Vec3f dest)
 	}
 }
 
+// packed is a direction, or a world endpoint when packed_is_position.
+// Position path writes dest = packed and |packed-orig|. Direction path
+// writes orig + unit(packed)*max_dist. False on zero length.
+inline bool packed_ray_dest(Vec3f orig, Vec3f packed, bool packed_is_position,
+	float max_dist, Vec3f* dest, float* out_max)
+{
+	if (packed_is_position) {
+		const Vec3f dir {
+			packed.x - orig.x,
+			packed.y - orig.y,
+			packed.z - orig.z,
+		};
+		const float len2 = dir.x * dir.x + dir.y * dir.y + dir.z * dir.z;
+		if (!(len2 > 0.f)) {
+			return false;
+		}
+		*dest = packed;
+		*out_max = std::sqrt(len2);
+		return true;
+	}
+	const float len2 = packed.x * packed.x + packed.y * packed.y
+		+ packed.z * packed.z;
+	if (!(len2 > 0.f) || !(max_dist > 0.f)) {
+		return false;
+	}
+	const float len = std::sqrt(len2);
+	*dest = Vec3f {
+		orig.x + packed.x / len * max_dist,
+		orig.y + packed.y / len * max_dist,
+		orig.z + packed.z / len * max_dist,
+	};
+	*out_max = max_dist;
+	return true;
+}
+
 inline void dda_step(DdaState* s)
 {
 	const float tnext = std::min(s->t_max[0],
