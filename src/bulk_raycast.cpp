@@ -149,13 +149,11 @@ void read_packed(const BulkRaycastParams& p, const float* r, Vec3f* orig,
 }
 
 bool fill_rays(BulkRaycastParams& p, std::size_t stride, std::size_t n,
-	std::vector<Vec3f>& origs, std::vector<Vec3f>& dests,
-	std::vector<char>& ready)
+	std::vector<Vec3f>& origs, std::vector<Vec3f>& dests)
 {
 	using raycast::detail::packed_ray_dest;
 	origs.assign(n, {});
 	dests.assign(n, {});
-	ready.assign(n, 0);
 	p.max_dists.assign(n, 0.f);
 	double travel = 0.0;
 	for (std::size_t i = 0; i < n; ++i) {
@@ -169,6 +167,8 @@ bool fill_rays(BulkRaycastParams& p, std::size_t stride, std::size_t n,
 		float md = 0.f;
 		const bool ok = packed_ray_dest(orig, packed, p.dirs_are_positions,
 			given_md, &dest, &md);
+		origs[i] = orig;
+		dests[i] = ok ? dest : orig;
 		if (p.dirs_are_positions) {
 			if (ok) {
 				p.max_dists[i] = md;
@@ -177,11 +177,6 @@ bool fill_rays(BulkRaycastParams& p, std::size_t stride, std::size_t n,
 		} else {
 			p.max_dists[i] = given_md;
 			travel += static_cast<double>(given_md);
-		}
-		if (ok) {
-			origs[i] = orig;
-			dests[i] = dest;
-			ready[i] = 1;
 		}
 	}
 	if (travel > static_cast<double>(kMaxWorkingVolume)) {
@@ -192,8 +187,7 @@ bool fill_rays(BulkRaycastParams& p, std::size_t stride, std::size_t n,
 }
 
 void init_rays(BulkRaycastParams& p, std::size_t n,
-	const std::vector<Vec3f>& origs, const std::vector<Vec3f>& dests,
-	const std::vector<char>& ready)
+	const std::vector<Vec3f>& origs, const std::vector<Vec3f>& dests)
 {
 	using raycast::detail::dda_init;
 	p.distances.assign(n, -1.f);
@@ -204,7 +198,7 @@ void init_rays(BulkRaycastParams& p, std::size_t n,
 	p.live.assign(n, 0);
 	p.live_n = 0;
 	for (std::size_t i = 0; i < n; ++i) {
-		if (!ready[i]) {
+		if (origs[i] == dests[i]) {
 			continue;
 		}
 		dda_init(&p.dda[i], origs[i], dests[i]);
@@ -306,12 +300,11 @@ void bulk_raycast_main(BulkRaycastParams& p)
 	const std::size_t n = p.flat.size() / stride;
 	std::vector<Vec3f> origs;
 	std::vector<Vec3f> dests;
-	std::vector<char> ready;
-	if (!fill_rays(p, stride, n, origs, dests, ready)) {
+	if (!fill_rays(p, stride, n, origs, dests)) {
 		finish_error(p);
 		return;
 	}
-	init_rays(p, n, origs, dests, ready);
+	init_rays(p, n, origs, dests);
 	march_rays(p, n);
 	finish_ok(p);
 }
