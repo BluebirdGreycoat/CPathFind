@@ -14,6 +14,9 @@
 // start voxel and keeps marching. want_cids fills a parallel CID
 // array (-1 on a miss). liquids uses Extra liquids occupancy so
 // non-walkable water blocks.
+//
+// Stage 1 fills per-ray max travel. Stage 2 inits DDA. Stage 3
+// marches live rays and parks for missing mapblocks.
 
 extern "C" {
 #include <lua.h>
@@ -135,48 +138,26 @@ void finish_error(BulkRaycastParams& p)
 	bulk_raycast_post(p);
 }
 
-// March live rays; park once for the wave's missing mapblocks.
-//
-// Why: rays are long and sparse. A covering AABB or full-segment
-// ensure would load mapblocks the DDA never enters. Parking per ray
-// would be one VoxelManip round-trip each.
-//
-// What: keep DdaState on params. Advance every unfinished ray until
-// hit, miss, NeedBlock, or the slice budget. Collect unique missing
-// BlockPos, ensure_block_list, yield_for_blocks once. Time-slice
-// with yield_slice when occupancy tests exhaust the budget.
-//
-// How: MapJob friends ensure_block_list / yield_for_blocks /
-// yield_slice. settle_after_work parks on park_map.
-void bulk_raycast_main(BulkRaycastParams& p)
+void read_packed(const BulkRaycastParams& p, const float* r, Vec3f* orig,
+	Vec3f* packed)
 {
-	using raycast::detail::dda_init;
+	*orig = p.has_origin ? p.origin : Vec3f { r[0], r[1], r[2] };
+	*packed = p.has_origin
+		? Vec3f { r[0], r[1], r[2] }
+		: Vec3f { r[3], r[4], r[5] };
+}
+
+bool fill_max_dists(BulkRaycastParams& p, std::size_t stride, std::size_t n)
+{
 	using raycast::detail::packed_ray_dest;
-	using raycast::detail::voxel_axis;
-	using raycast::detail::voxel_to_world;
-	if (!p.error.empty()) {
-		finish_error(p);
-		return;
-	}
-	const std::size_t stride = bulk_ray_stride(p.has_origin, p.shared_dist,
-		p.dirs_are_positions);
-	if (p.flat.size() % stride != 0) {
-		p.error = kApiMisuse;
-		finish_error(p);
-		return;
-	}
-	const std::size_t n = p.flat.size() / stride;
 	p.max_dists.resize(n);
 	double travel = 0.0;
 	for (std::size_t i = 0; i < n; ++i) {
 		const float* r = p.flat.data() + i * stride;
 		if (p.dirs_are_positions) {
-			const Vec3f orig = p.has_origin
-				? p.origin
-				: Vec3f { r[0], r[1], r[2] };
-			const Vec3f packed = p.has_origin
-				? Vec3f { r[0], r[1], r[2] }
-				: Vec3f { r[3], r[4], r[5] };
+			Vec3f orig {};
+			Vec3f packed {};
+			read_packed(p, r, &orig, &packed);
 			Vec3f dest {};
 			float md = 0.f;
 			if (packed_ray_dest(orig, packed, true, 0.f, &dest, &md)) {
@@ -193,9 +174,15 @@ void bulk_raycast_main(BulkRaycastParams& p)
 	}
 	if (travel > static_cast<double>(kMaxWorkingVolume)) {
 		p.error = kApiMisuse;
-		finish_error(p);
-		return;
+		return false;
 	}
+	return true;
+}
+
+void init_rays(BulkRaycastParams& p, std::size_t stride, std::size_t n)
+{
+	using raycast::detail::dda_init;
+	using raycast::detail::packed_ray_dest;
 	p.distances.assign(n, -1.f);
 	if (p.want_cids) {
 		p.cids.assign(n, -1);
@@ -205,12 +192,9 @@ void bulk_raycast_main(BulkRaycastParams& p)
 	p.live_n = 0;
 	for (std::size_t i = 0; i < n; ++i) {
 		const float* r = p.flat.data() + i * stride;
-		const Vec3f orig = p.has_origin
-			? p.origin
-			: Vec3f { r[0], r[1], r[2] };
-		const Vec3f packed = p.has_origin
-			? Vec3f { r[0], r[1], r[2] }
-			: Vec3f { r[3], r[4], r[5] };
+		Vec3f orig {};
+		Vec3f packed {};
+		read_packed(p, r, &orig, &packed);
 		const float given_md = p.dirs_are_positions ? 0.f
 			: p.max_dists[i];
 		Vec3f dest {};
@@ -223,6 +207,25 @@ void bulk_raycast_main(BulkRaycastParams& p)
 		p.live[i] = 1;
 		++p.live_n;
 	}
+}
+
+// March live rays; park once for the wave's missing mapblocks.
+//
+// Why: rays are long and sparse. A covering AABB or full-segment
+// ensure would load mapblocks the DDA never enters. Parking per ray
+// would be one VoxelManip round-trip each.
+//
+// What: keep DdaState on params. Advance every unfinished ray until
+// hit, miss, NeedBlock, or the slice budget. Collect unique missing
+// BlockPos, ensure_block_list, yield_for_blocks once. Time-slice
+// with yield_slice when occupancy tests exhaust the budget.
+//
+// How: MapJob friends ensure_block_list / yield_for_blocks /
+// yield_slice. settle_after_work parks on park_map.
+void march_rays(BulkRaycastParams& p, std::size_t n)
+{
+	using raycast::detail::voxel_axis;
+	using raycast::detail::voxel_to_world;
 	auto get = [&p](BlockPos bp) { return snap_lookup(p, bp); };
 	while (p.live_n > 0) {
 		std::unordered_set<BlockPos, BlockPosHash> need;
@@ -281,6 +284,28 @@ void bulk_raycast_main(BulkRaycastParams& p)
 			yield_slice(p);
 		}
 	}
+}
+
+void bulk_raycast_main(BulkRaycastParams& p)
+{
+	if (!p.error.empty()) {
+		finish_error(p);
+		return;
+	}
+	const std::size_t stride = bulk_ray_stride(p.has_origin, p.shared_dist,
+		p.dirs_are_positions);
+	if (p.flat.size() % stride != 0) {
+		p.error = kApiMisuse;
+		finish_error(p);
+		return;
+	}
+	const std::size_t n = p.flat.size() / stride;
+	if (!fill_max_dists(p, stride, n)) {
+		finish_error(p);
+		return;
+	}
+	init_rays(p, stride, n);
+	march_rays(p, n);
 	finish_ok(p);
 }
 
