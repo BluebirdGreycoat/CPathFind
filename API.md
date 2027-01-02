@@ -603,6 +603,15 @@ a box; a miss passes through. Connected nodeboxes use the post
 (`fixed`) only. By default the matched node is not tested against
 itself. With `face_rays`, it is.
 
+`open_nodes` and `closed_nodes` override that occupancy for listed CIDs
+(same string or list shape as `nodenames`; unknown names are skipped).
+Open continues through a walkable node. Closed occludes a non-walkable
+node (collision boxes, or a full cube if the node has none). If a CID
+is in both, open wins. With `liquids`, liquids still occlude unless
+they appear in `open_nodes`. These lists apply to the raycast, not the
+nodenames scan. When either list has at least one known CID, Extra
+occupancy and mip skip are ignored and each ray walks every voxel.
+
 `target` keeps fractional coordinates (player eye or feet). `minp` and
 `maxp` are integer node positions.
 
@@ -630,6 +639,8 @@ Extra `stats` fields: `scanned`, `matches`, `skipped`, `candidates`, and
 | `want_names` | `false` | if true, `result.names[i]` is the registered nodename of `result.positions[i]`. |
 | `face_rays` | `false` | if true, each candidate emits rays from faces that can see `target` (at most three). The candidate itself can occlude. |
 | `liquids` | `false` | if true, non-walkable liquids occlude. Collision occupancy, not selection boxes. |
+| `open_nodes` | omit | node/group names that never occlude. Extra/mips ignored if this or `closed_nodes` has a known CID. |
+| `closed_nodes` | omit | node/group names that always occlude (collision boxes, or a full cube). Open wins if a CID is in both. |
 
 # cpathfind.bulk_raycast
 
@@ -689,6 +700,15 @@ boxes only block if the ray hits a box; a miss passes through.
 Connected nodeboxes use `fixed` only. The start node is occupancy-tested
 unless `skip_start` is true.
 
+`open_nodes` and `closed_nodes` override that occupancy for listed CIDs
+(same string or list shape as find-nodes `nodenames`; unknown names are
+skipped). Open continues through a walkable node. Closed occludes a
+non-walkable node (collision boxes, or a full cube if the node has
+none). If a CID is in both, open wins. With `liquids`, liquids still
+block unless they appear in `open_nodes`. When either list has at least
+one known CID, Extra occupancy and mip skip are ignored and each ray
+walks every voxel.
+
 `rays` is a dense 1-based number array. Length must be a multiple of the
 stride. Packing depends on which args you set (`position` is a `{x, y,
 z}` float origin for every ray; `distance` is a shared Euclidean max in
@@ -745,6 +765,8 @@ is `nil`.
 | `skip_start` | `false` | if true, each ray skips its start voxel and keeps marching. |
 | `want_cids` | `false` | if true, `result.cids[i]` is the snapshot content id of the hit, or `-1` on a miss. |
 | `liquids` | `false` | if true, non-walkable liquids block. Collision occupancy, not selection boxes. |
+| `open_nodes` | omit | node/group names that never block. Extra/mips ignored if this or `closed_nodes` has a known CID. |
+| `closed_nodes` | omit | node/group names that always block (collision boxes, or a full cube). Open wins if a CID is in both. |
 
 # Map cache
 

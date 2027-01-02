@@ -13,7 +13,9 @@
 // mapblocks park; max-range is a miss. skip_start skips each ray's
 // start voxel and keeps marching. want_cids fills a parallel CID
 // array (-1 on a miss). liquids uses Extra liquids occupancy so
-// non-walkable water blocks.
+// non-walkable water blocks. open_nodes / closed_nodes are job-local
+// CID occupancy overrides; Extra and mips are stripped when either
+// list is nonempty.
 //
 // Stage 1 fills origs, dests, and per-ray max travel. Stage 2 inits
 // DDA from those dests. Stage 3 marches live rays and parks for
@@ -27,6 +29,7 @@ extern "C" {
 #include "aabb.hpp"
 #include "bulk_raycast.hpp"
 #include "common.hpp"
+#include "content_id_list.hpp"
 #include "l_utils.hpp"
 #include "lua_errors.hpp"
 #include "macro_common.hpp"
@@ -50,6 +53,7 @@ namespace cpp {
 namespace {
 
 using raycast::DdaState;
+using raycast::OverrideBoxes;
 using raycast::RayMarchStatus;
 using raycast::WalkableBoxes;
 using raycast::WalkableOrLiquidBoxes;
@@ -76,6 +80,10 @@ struct BulkRaycastParams : public MapJob {
 	bool skip_start = false;
 	bool want_cids = false;
 	bool liquids = false;
+	std::vector<std::string> open_queries;
+	std::vector<std::string> closed_queries;
+	ContentIDList open_cids;
+	ContentIDList closed_cids;
 	float max_dist = 0.f;
 	std::vector<float> max_dists;
 	std::vector<DdaState> dda;
@@ -224,7 +232,14 @@ void march_rays(BulkRaycastParams& p, std::size_t n)
 {
 	using raycast::detail::voxel_axis;
 	using raycast::detail::voxel_to_world;
-	auto get = [&p](BlockPos bp) { return snap_lookup(p, bp); };
+	const bool ignore_extra = has_cids(p.open_cids) || has_cids(p.closed_cids);
+	auto get = [&p, ignore_extra](BlockPos bp) {
+		MapBlockSnap s = snap_lookup(p, bp);
+		if (ignore_extra) {
+			s.extra = nullptr;
+		}
+		return s;
+	};
 	while (p.live_n > 0) {
 		std::unordered_set<BlockPos, BlockPosHash> need;
 		std::uint32_t budget = kRayStepsPerSlice;
@@ -247,12 +262,19 @@ void march_rays(BulkRaycastParams& p, std::size_t n)
 					skip = &skip_pos;
 				}
 			}
-			const auto r = p.liquids
-				? ray_march_nested(&p.dda[i], p.max_dists[i], get,
+			raycast::RayMarch r;
+			if (ignore_extra) {
+				r = ray_march_nested(&p.dda[i], p.max_dists[i], get,
+					OverrideBoxes { p.open_cids, p.closed_cids, p.liquids },
+					&p.scanned, &budget, skip, p.liquids);
+			} else if (p.liquids) {
+				r = ray_march_nested(&p.dda[i], p.max_dists[i], get,
 					WalkableOrLiquidBoxes {}, &p.scanned, &budget, skip,
-					true)
-				: ray_march_nested(&p.dda[i], p.max_dists[i], get,
+					true);
+			} else {
+				r = ray_march_nested(&p.dda[i], p.max_dists[i], get,
 					WalkableBoxes {}, &p.scanned, &budget, skip, false);
+			}
 			if (r.status == RayMarchStatus::Hit) {
 				p.distances[i] = r.t;
 				if (p.want_cids) {
@@ -298,6 +320,9 @@ void bulk_raycast_main(BulkRaycastParams& p)
 		return;
 	}
 	const std::size_t n = p.flat.size() / stride;
+	std::vector<GroupQuery> unused;
+	translate_queries(p.open_queries, p.open_cids, unused);
+	translate_queries(p.closed_queries, p.closed_cids, unused);
 	std::vector<Vec3f> origs;
 	std::vector<Vec3f> dests;
 	if (!fill_rays(p, stride, n, origs, dests)) {
@@ -353,6 +378,14 @@ static int l_begin_bulk_raycast(lua_State* L)
 	params->skip_start = optional_bool(L, 1, "skip_start", false);
 	params->want_cids = optional_bool(L, 1, "want_cids", false);
 	params->liquids = optional_bool(L, 1, "liquids", false);
+	if (!optional_named_string_list(L, 1, "open_nodes",
+			params->open_queries)) {
+		return luaL_error(L, LERR_EXPECTED_FIELD, "open_nodes");
+	}
+	if (!optional_named_string_list(L, 1, "closed_nodes",
+			params->closed_queries)) {
+		return luaL_error(L, LERR_EXPECTED_FIELD, "closed_nodes");
+	}
 	const std::size_t stride = bulk_ray_stride(params->has_origin,
 		params->shared_dist, params->dirs_are_positions);
 	if (params->flat.size() % stride != 0) {

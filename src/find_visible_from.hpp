@@ -7,7 +7,8 @@
 //
 // Stage 1 is find_common scan_area. Stage 2 emits center or culled
 // face origins. Stage 3 is nested DDA LOS (Extra mips when present;
-// Extra-null is per-voxel occ()). Lua
+// Extra-null is per-voxel occ()). open_nodes / closed_nodes strip
+// Extra and use OverrideBoxes when either list has CIDs. Lua
 // copies nodenames as-is; name/group -> CID runs on the worker.
 // Optional want_names fills result.names from CidLibrary::name
 // (registered nodenames, not group query strings).

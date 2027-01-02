@@ -2,6 +2,7 @@
 
 #include "aabb.hpp"
 #include "cid_boxes.hpp"
+#include "content_id_list.hpp"
 #include "face_rays.hpp"
 #include "fake_blocks.hpp"
 #include "occupancy_grid.hpp"
@@ -109,6 +110,35 @@ struct TestOcc {
 				node.param2, out, cap);
 		}
 		return 0;
+	}
+};
+
+struct TestOverride {
+	cpp::ContentIDList open;
+	cpp::ContentIDList closed;
+
+	VoxelClass classify(const MapNode& node) const
+	{
+		if (cpp::contains_cid(open, node.param0)) {
+			return VoxelClass::Skip;
+		}
+		if (cpp::contains_cid(closed, node.param0)) {
+			const auto c = TestOcc {}.classify(node);
+			return c == VoxelClass::Skip ? VoxelClass::Solid : c;
+		}
+		return TestOcc {}.classify(node);
+	}
+
+	int operator()(WorldPos pos, const MapNode& node, Aabb* out, int cap) const
+	{
+		if (cpp::contains_cid(open, node.param0)) {
+			return 0;
+		}
+		if (cpp::contains_cid(closed, node.param0)) {
+			const int n = TestOcc {}(pos, node, out, cap);
+			return n == 0 ? -1 : n;
+		}
+		return TestOcc {}(pos, node, out, cap);
 	}
 };
 
@@ -1121,4 +1151,78 @@ BOOST_AUTO_TEST_CASE(packed_ray_dest_direction_scales_by_max)
 	BOOST_TEST(std::abs(dest.y) < kMarchEps);
 	BOOST_TEST(std::abs(dest.z - 8.f) < kMarchEps);
 	BOOST_TEST(md == 10.f);
+}
+
+BOOST_AUTO_TEST_CASE(contains_cid_compact_and_dense)
+{
+	const cpp::ContentIDList empty {};
+	BOOST_TEST(!cpp::contains_cid(empty, 1));
+	BOOST_TEST(!cpp::has_cids(empty));
+	const auto compact = test::compact_wanted({ 1, 2, 5 });
+	BOOST_TEST(cpp::contains_cid(compact, 1));
+	BOOST_TEST(cpp::contains_cid(compact, 5));
+	BOOST_TEST(!cpp::contains_cid(compact, 3));
+	BOOST_TEST(cpp::has_cids(compact));
+	const auto dense = test::dense_wanted({ 1, 40000 });
+	BOOST_TEST(cpp::contains_cid(dense, 1));
+	BOOST_TEST(cpp::contains_cid(dense, 40000));
+	BOOST_TEST(!cpp::contains_cid(dense, 2));
+	BOOST_TEST(cpp::has_cids(dense));
+}
+
+BOOST_AUTO_TEST_CASE(override_open_needs_extra_null)
+{
+	FakeBlocks b;
+	fill_air(b, P(0, 0, 0), P(5, 0, 0));
+	b.set(P(2, 0, 0), kSolid);
+	install_test_occupancy(b);
+	TestOverride occ;
+	occ.open = test::compact_wanted({ kSolid });
+	auto get = [&](cpp::BlockPos bp) { return b.snap(bp); };
+	auto get_null = [&](cpp::BlockPos bp) {
+		auto s = b.snap(bp);
+		s.extra = nullptr;
+		return s;
+	};
+	const Vec3f orig { 0.f, 0.f, 0.f };
+	const Vec3f dest { 5.f, 0.f, 0.f };
+	BOOST_TEST(!ray_clear_nested(orig, dest, nullptr, get, occ, false));
+	BOOST_TEST(ray_clear_nested(orig, dest, nullptr, get_null, occ, false));
+}
+
+BOOST_AUTO_TEST_CASE(override_closed_needs_extra_null)
+{
+	FakeBlocks b;
+	fill_air(b, P(0, 0, 0), P(5, 0, 0));
+	b.set(P(2, 0, 0), kGhost);
+	install_test_occupancy(b);
+	TestOverride occ;
+	occ.closed = test::compact_wanted({ kGhost });
+	auto get = [&](cpp::BlockPos bp) { return b.snap(bp); };
+	auto get_null = [&](cpp::BlockPos bp) {
+		auto s = b.snap(bp);
+		s.extra = nullptr;
+		return s;
+	};
+	const Vec3f orig { 0.f, 0.f, 0.f };
+	const Vec3f dest { 5.f, 0.f, 0.f };
+	BOOST_TEST(ray_clear_nested(orig, dest, nullptr, get, occ, false));
+	BOOST_TEST(!ray_clear_nested(orig, dest, nullptr, get_null, occ, false));
+}
+
+BOOST_AUTO_TEST_CASE(override_open_wins_over_closed)
+{
+	FakeBlocks b;
+	fill_air(b, P(0, 0, 0), P(5, 0, 0));
+	b.set(P(2, 0, 0), kSolid);
+	TestOverride occ;
+	occ.open = test::compact_wanted({ kSolid });
+	occ.closed = test::compact_wanted({ kSolid });
+	auto get_null = [&](cpp::BlockPos bp) {
+		auto s = b.snap(bp);
+		s.extra = nullptr;
+		return s;
+	};
+	BOOST_TEST(ray_clear_nested(Vec3f { 0.f, 0.f, 0.f },
+		Vec3f { 5.f, 0.f, 0.f }, nullptr, get_null, occ, false));
 }

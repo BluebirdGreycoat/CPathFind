@@ -219,6 +219,20 @@ bool copy_named_string_list(lua_State* L, int table, const char* name,
 	return ok;
 }
 
+bool optional_named_string_list(lua_State* L, int table, const char* name,
+	std::vector<std::string>& out)
+{
+	table = absindex(L, table);
+	lua_getfield(L, table, name);
+	if (lua_isnil(L, -1)) {
+		lua_pop(L, 1);
+		return true;
+	}
+	const bool ok = copy_string_list(L, -1, out);
+	lua_pop(L, 1);
+	return ok;
+}
+
 void copy_number_list(lua_State* L, int index, std::vector<float>& out,
 	const char* name)
 {
