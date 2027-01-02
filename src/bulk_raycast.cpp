@@ -15,8 +15,9 @@
 // array (-1 on a miss). liquids uses Extra liquids occupancy so
 // non-walkable water blocks.
 //
-// Stage 1 fills per-ray max travel. Stage 2 inits DDA. Stage 3
-// marches live rays and parks for missing mapblocks.
+// Stage 1 fills origs, dests, and per-ray max travel. Stage 2 inits
+// DDA from those dests. Stage 3 marches live rays and parks for
+// missing mapblocks.
 
 extern "C" {
 #include <lua.h>
@@ -147,29 +148,40 @@ void read_packed(const BulkRaycastParams& p, const float* r, Vec3f* orig,
 		: Vec3f { r[3], r[4], r[5] };
 }
 
-bool fill_max_dists(BulkRaycastParams& p, std::size_t stride, std::size_t n)
+bool fill_rays(BulkRaycastParams& p, std::size_t stride, std::size_t n,
+	std::vector<Vec3f>& origs, std::vector<Vec3f>& dests,
+	std::vector<char>& ready)
 {
 	using raycast::detail::packed_ray_dest;
-	p.max_dists.resize(n);
+	origs.assign(n, {});
+	dests.assign(n, {});
+	ready.assign(n, 0);
+	p.max_dists.assign(n, 0.f);
 	double travel = 0.0;
 	for (std::size_t i = 0; i < n; ++i) {
 		const float* r = p.flat.data() + i * stride;
+		Vec3f orig {};
+		Vec3f packed {};
+		read_packed(p, r, &orig, &packed);
+		const float given_md = p.dirs_are_positions ? 0.f
+			: (p.shared_dist ? p.max_dist : r[stride - 1]);
+		Vec3f dest {};
+		float md = 0.f;
+		const bool ok = packed_ray_dest(orig, packed, p.dirs_are_positions,
+			given_md, &dest, &md);
 		if (p.dirs_are_positions) {
-			Vec3f orig {};
-			Vec3f packed {};
-			read_packed(p, r, &orig, &packed);
-			Vec3f dest {};
-			float md = 0.f;
-			if (packed_ray_dest(orig, packed, true, 0.f, &dest, &md)) {
+			if (ok) {
 				p.max_dists[i] = md;
 				travel += static_cast<double>(md);
-			} else {
-				p.max_dists[i] = 0.f;
 			}
 		} else {
-			const float md = p.shared_dist ? p.max_dist : r[stride - 1];
-			p.max_dists[i] = md;
-			travel += static_cast<double>(md);
+			p.max_dists[i] = given_md;
+			travel += static_cast<double>(given_md);
+		}
+		if (ok) {
+			origs[i] = orig;
+			dests[i] = dest;
+			ready[i] = 1;
 		}
 	}
 	if (travel > static_cast<double>(kMaxWorkingVolume)) {
@@ -179,10 +191,11 @@ bool fill_max_dists(BulkRaycastParams& p, std::size_t stride, std::size_t n)
 	return true;
 }
 
-void init_rays(BulkRaycastParams& p, std::size_t stride, std::size_t n)
+void init_rays(BulkRaycastParams& p, std::size_t n,
+	const std::vector<Vec3f>& origs, const std::vector<Vec3f>& dests,
+	const std::vector<char>& ready)
 {
 	using raycast::detail::dda_init;
-	using raycast::detail::packed_ray_dest;
 	p.distances.assign(n, -1.f);
 	if (p.want_cids) {
 		p.cids.assign(n, -1);
@@ -191,19 +204,10 @@ void init_rays(BulkRaycastParams& p, std::size_t stride, std::size_t n)
 	p.live.assign(n, 0);
 	p.live_n = 0;
 	for (std::size_t i = 0; i < n; ++i) {
-		const float* r = p.flat.data() + i * stride;
-		Vec3f orig {};
-		Vec3f packed {};
-		read_packed(p, r, &orig, &packed);
-		const float given_md = p.dirs_are_positions ? 0.f
-			: p.max_dists[i];
-		Vec3f dest {};
-		float md = 0.f;
-		if (!packed_ray_dest(orig, packed, p.dirs_are_positions, given_md,
-				&dest, &md)) {
+		if (!ready[i]) {
 			continue;
 		}
-		dda_init(&p.dda[i], orig, dest);
+		dda_init(&p.dda[i], origs[i], dests[i]);
 		p.live[i] = 1;
 		++p.live_n;
 	}
@@ -300,11 +304,14 @@ void bulk_raycast_main(BulkRaycastParams& p)
 		return;
 	}
 	const std::size_t n = p.flat.size() / stride;
-	if (!fill_max_dists(p, stride, n)) {
+	std::vector<Vec3f> origs;
+	std::vector<Vec3f> dests;
+	std::vector<char> ready;
+	if (!fill_rays(p, stride, n, origs, dests, ready)) {
 		finish_error(p);
 		return;
 	}
-	init_rays(p, stride, n);
+	init_rays(p, n, origs, dests, ready);
 	march_rays(p, n);
 	finish_ok(p);
 }
