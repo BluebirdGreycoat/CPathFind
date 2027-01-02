@@ -5,7 +5,8 @@
 // register_* for Lua fields, one call from luaopen_cpathfind.
 // Independent origin+direction rays. Missing mapblocks park; there is
 // no covering AABB ensure. Lua copies the flat rays array; direction
-// normalize runs on the worker.
+// normalize runs on the worker. directions_are_positions treats packed
+// dx,dy,dz as world endpoints; max travel is |endpoint-origin|.
 
 struct lua_State;
 
